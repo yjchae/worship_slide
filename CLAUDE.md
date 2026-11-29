@@ -27,6 +27,7 @@ flutter test test/move_pages_test.dart # 발표 보기 페이지 옮기기·나�
 flutter test test/conti_text_parse_test.dart # 콘티 한번에 넣기: 콘티 글 → 번호·제목·조·(or 곡) + 곡 찾기
 flutter test test/extra_language_test.dart # 추가 보조 언어(세 번째 줄) 페이지·콘티 저장·스타일·설교자 화면
 flutter test test/page_format_test.dart # 페이지별 글자 서식(page_format): JSON·clamp·withPageFormat 키·저장·.wsconti 왕복·PPTX page_styles
+flutter test test/conti_autosave_test.dart # 작업 콘티 자동 저장본: 왕복·목록/클라우드에서 숨김·하나만·비우면 없음·저장본 연결
 flutter test test/conti_group_test.dart # 콘티 항목 그룹: item_group 칸 추가(옛 DB)·저장·불러오기·이름 정규화
 flutter test test/slide_group_test.dart # 발표 보기 격자 그룹 구간·머리줄 높이 계산(그룹 끝 '그룹 없음' 머리줄)
 flutter test test/conti_tree_test.dart test/conti_tree_page_test.dart # 콘티 폴더 트리: 순수 함수·불변식·끌어 넣기/빼기/그룹째/접기 위젯·실제 페이지
@@ -486,6 +487,11 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
   행 위 DragTarget 오버레이이고 가장 안쪽 DragTarget 이 이겨서 패널 전체 '맨 끝에 놓기'·더블클릭·담기 버튼(맨 끝)은 행 밖·기존 길에서만 일한다(`test/conti_insert_target_test.dart`). 콘티 항목 순서 바꾸기·그룹 이동은 위 폴더 트리가 같은 `ContiInsertTarget` 으로 받는다.
   성경은 놓은 뒤 DB 를 읽는 동안 콘티가 바뀔 수 있어 **자리를 읽은 뒤 기준 uid 로 다시 찾고** 없으면 맨 끝. 그룹은 기준 항목의 것을 이어받고, 여백은 예전 순서 바꾸기처럼 앞 항목의 '여백 없음' 표시만 풀어 사이에 둔다(끝에 넣을 땐 안 건드림).
   발표 중이면 보던 슬라이드를 `_slideInfoKey` 로 다시 찾아 관객 화면은 그대로이고 싱어 '다음'만 갱신한다. 놓은 항목은 2초 강조(`_contiFlashUids`, 발표 보기용 `_flashInserted` 와 별개). 되돌리기는 없다.
+- **작업 콘티 자동 저장** (`saveAutosave`·`loadAutosave`·`clearAutosave`): 작업 콘티를 DB 의 숨은 콘티 하나(uid `autosave`)에 늘 덮어쓴다 — 저장 형식은 `saveConti` 그대로.
+  uid 가 32자리 hex 가 아니라 클라우드·`.wsconti` 로 못 나가고 `listContis`(불러오기 목록·`contisByUid`)에서 뺀다. 이어진 저장본 uid 는 이름 칸(`자동 저장본:<uid>`)에 싣는다.
+  메인 화면 `setState` 를 덮어 첫 변경 3초 뒤 쓰고(다시 잡지 않음), 원래 상태(항목 목록·지운 표시·메모·배경·여백·그룹·서식·연결)가 지난번과 같으면 안 쓴다. 앱 종료 요청 때 남은 것을 쓴다.
+  켤 때 자동 저장본이 있으면 **정상 종료여도 늘** '되살리기 / 버리기'를 묻고(사용자 결정), 묻기 전엔 쓰지 않는다(빈 작업 콘티가 지우지 않게). 버리면 지운다.
+  가사 수정 창 안에서 '저장' 전에 입력 중이던 글은 안 살아난다(사용자가 필요 없다고 함). `flutter test`(`FLUTTER_TEST`)에선 끈다 — 위젯 테스트가 실행 파일 옆 DB 하나를 같이 쓴다
 - **새 콘티** (콘티 순서 머리줄 ⋯ '콘티 관리' 메뉴 — 저장·불러오기도 거기, `_newConti`): 확인 후 담긴 항목만 비운다(`_replaceConti`, 불러오기와 같은 초기화). 저장한 콘티는 그대로고 발표 중에는 막는다
 - **콘티 불러오기 뒤에 붙이기** (`_appendConti`): 항목이 있으면 취소·뒤에 붙이기·교체를 묻는다. 붙이기는 불러온 항목·메모·배경·여백 없음을 맨 끝에 더할 뿐이라 기존 항목 표시·원본 감시·보던 페이지·저장본 연결(`_linkedConti`)이 그대로고, 빠진 항목 수는 `_linkedMissing` 에 더한다. 발표 중에도 된다(관객 화면은 그대로, 싱어 '다음'만 갱신)
 - **OBS 자막** (기획 `planning/obs-overlay/`, 1단계): 방송 PC 의 OBS '브라우저' 소스에 `http://<IP>:8766/obs?k=<키>` 를 넣으면

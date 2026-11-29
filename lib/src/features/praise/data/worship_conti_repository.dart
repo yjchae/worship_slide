@@ -252,6 +252,87 @@ class WorshipContiRepository {
     return savedId;
   }
 
+  /// 작업 콘티 자동 저장본의 uid. 32자리 hex 가 아니라 클라우드·`.wsconti` 로 나가지 않고,
+  /// [listContis](불러오기 목록·[contisByUid])에서 빠진다.
+  static const autosaveUid = 'autosave';
+  static const _autosaveName = '자동 저장본';
+
+  /// 작업 콘티를 자동 저장본 하나에 덮어쓴다. 항목이 없으면 지운다.
+  /// [linkedUid] = 작업 콘티가 이어진 저장본(되살린 뒤에도 '덮어쓰기'가 되게) — 이름 칸에 싣는다.
+  Future<void> saveAutosave(
+    List<({int uid, StagingItem item})> stagingItems, {
+    Map<String, String> notes = const {},
+    Map<int, SlideBackground> backgrounds = const {},
+    Set<int> noSpacerUids = const {},
+    Map<int, String> itemGroups = const {},
+    Map<int, PageFormat> pageFormats = const {},
+    String? linkedUid,
+  }) async {
+    if (stagingItems.isEmpty) return clearAutosave();
+    final db = await _db.database;
+    final exists = await db.query(
+      'worship_contis',
+      columns: ['id'],
+      where: 'uid = ?',
+      whereArgs: [autosaveUid],
+    );
+    if (exists.isEmpty) {
+      await db.insert('worship_contis', {
+        'name': _autosaveName,
+        'created_at': 0,
+        'uid': autosaveUid,
+      });
+    }
+    await saveConti(
+      linkedUid == null ? _autosaveName : '$_autosaveName:$linkedUid',
+      stagingItems,
+      notes: notes,
+      backgrounds: backgrounds,
+      noSpacerUids: noSpacerUids,
+      itemGroups: itemGroups,
+      pageFormats: pageFormats,
+      overwriteUid: autosaveUid,
+    );
+  }
+
+  /// 자동 저장본(없거나 비었으면 null). [startUid] 는 [loadConti] 와 같다.
+  Future<({LoadContiResult result, String? linkedUid, DateTime savedAt})?>
+  loadAutosave(int startUid) async {
+    final db = await _db.database;
+    final rows = await db.query(
+      'worship_contis',
+      where: 'uid = ?',
+      whereArgs: [autosaveUid],
+    );
+    if (rows.isEmpty) return null;
+    final result = await loadConti(rows.first['id'] as int, startUid);
+    if (result.items.isEmpty) return null;
+    final name = rows.first['name'] as String;
+    final colon = name.indexOf(':');
+    final linked = colon < 0 ? null : name.substring(colon + 1);
+    return (
+      result: result,
+      linkedUid: linked != null && isValidContiUid(linked) ? linked : null,
+      savedAt: DateTime.fromMillisecondsSinceEpoch(
+        rows.first['created_at'] as int,
+      ),
+    );
+  }
+
+  Future<void> clearAutosave() async {
+    final db = await _db.database;
+    await db.transaction((txn) async {
+      for (final r in await txn.query(
+        'worship_contis',
+        columns: ['id'],
+        where: 'uid = ?',
+        whereArgs: [autosaveUid],
+      )) {
+        await _deleteContiRows(txn, r['id'] as int);
+      }
+    });
+  }
+
   Future<List<WorshipConti>> listContis() async {
     final db = await _db.database;
     final rows = await db.rawQuery('''
@@ -259,6 +340,7 @@ class WorshipContiRepository {
              COUNT(wci.id) AS item_count
       FROM worship_contis wc
       LEFT JOIN worship_conti_items wci ON wci.conti_id = wc.id
+      WHERE wc.uid IS NULL OR wc.uid != '$autosaveUid'
       GROUP BY wc.id
       ORDER BY wc.created_at DESC
     ''');

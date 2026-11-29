@@ -317,6 +317,18 @@ class _VoiceUndo {
   }
 }
 
+// 자동 저장 비교용 작업 콘티 원래 상태.
+typedef _AutosaveState = ({
+  List<({int uid, StagingItem item})> items,
+  Set<String> deleted,
+  Map<String, String> notes,
+  Map<int, SlideBackground> backgrounds,
+  Set<int> noSpacer,
+  Map<int, String> groups,
+  Map<int, PageFormat> formats,
+  String? linkedUid,
+});
+
 class _PraiseHomePageState extends State<PraiseHomePage>
     with SingleTickerProviderStateMixin {
   static const MethodChannel _savePanelChannel = MethodChannel(
@@ -498,6 +510,13 @@ class _PraiseHomePageState extends State<PraiseHomePage>
   WorshipConti? _linkedConti;
   // 불러올 때 빠진 항목 수. 덮어쓰면 저장본에서도 사라지므로 저장 창이 경고한다.
   int _linkedMissing = 0;
+  // 작업 콘티 자동 저장: 화면이 바뀌면(setState) 첫 변경 3초 뒤 한 번. 켤 때 되살리기를 묻기 전엔 쓰지 않는다
+  // (빈 작업 콘티가 지난 자동 저장본을 지우지 않게).
+  bool _autosaveReady = false;
+  Timer? _autosaveTimer;
+  Future<void> _autosaveRun = Future.value();
+  // 마지막으로 쓴 상태(같으면 다시 안 쓴다).
+  _AutosaveState? _autosaveLast;
   // 저장 스낵바에서 시작한 올리기가 도는 중(겹쳐 시작하지 않게).
   bool _isUploadingSaved = false;
 
@@ -582,6 +601,8 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       onExitRequested: () async {
         // 무슨 일이 있어도 앱은 닫혀야 한다.
         await Future.wait([
+          // 바뀐 게 없으면 진행 중인 쓰기(_autosaveRun)를 돌려주므로 그것도 기다린다.
+          if (_autosaveReady) _autosaveNow(),
           _singerWeb.stop(),
           _obs.stop(),
           if (_obsSaveTimer?.isActive ?? false) _obsStore.save(_obsConfig),
@@ -605,7 +626,9 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     _loadSongs();
     _repository.onSongsChanged = _sync.markLocalChanged;
     // 자동으로 하는 건 켤 때 한 번 서버를 보는 것뿐이다.
-    _sync.load().then((_) => _checkServerOnStartup());
+    // 지난 작업 콘티 되살리기를 먼저 묻는다(동기화 알림 창과 겹치지 않게).
+    final restored = _offerAutosaveRestore();
+    _sync.load().then((_) => restored).then((_) => _checkServerOnStartup());
     // 기본 틀 배경 = 전역 배경이라 스타일을 읽은 뒤에.
     _loadSavedStyle().whenComplete(() async {
       ({List<PageTemplate> templates, bool broken}) loaded;
@@ -671,8 +694,143 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     if (mounted) setState(() {});
   }
 
+  // 이 화면의 상태는 모두 setState 를 지나므로 여기서 자동 저장을 건다.
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    // 첫 변경 3초 뒤 그때 상태를 쓴다(계속 바뀌어도 밀리지 않게 다시 잡지 않는다).
+    if (!_autosaveReady || (_autosaveTimer?.isActive ?? false)) return;
+    _autosaveTimer = Timer(const Duration(seconds: 3), _autosaveNow);
+  }
+
+  _AutosaveState _autosaveState() => (
+    items: List.of(_stagingItems),
+    deleted: Set.of(_deletedSlideKeys),
+    notes: Map.of(_slideNotes),
+    backgrounds: Map.of(_itemBackgrounds),
+    noSpacer: Set.of(_noSpacerUids),
+    groups: Map.of(_itemGroups),
+    formats: Map.of(_itemFormats),
+    linkedUid: _linkedConti?.uid,
+  );
+
+  /// 작업 콘티를 자동 저장본에 쓴다. 겹치지 않게 차례로, 실패해도 조용히(로그만).
+  Future<void> _autosaveNow() {
+    _autosaveTimer?.cancel();
+    // 콘티와 상관없는 화면 변화(검색·탭·마우스 올림)면 쓰지 않는다. 원래 상태로 비교한다 —
+    // 항목은 바뀔 때 새 객체가 되고, 저장용 값(_effectiveStagingItems)은 부를 때마다 새로 만들어질 수 있다.
+    final raw = _autosaveState();
+    final last = _autosaveLast;
+    if (last != null &&
+        listEquals(last.items, raw.items) &&
+        setEquals(last.deleted, raw.deleted) &&
+        mapEquals(last.notes, raw.notes) &&
+        mapEquals(last.backgrounds, raw.backgrounds) &&
+        setEquals(last.noSpacer, raw.noSpacer) &&
+        mapEquals(last.groups, raw.groups) &&
+        mapEquals(last.formats, raw.formats) &&
+        last.linkedUid == raw.linkedUid) {
+      return _autosaveRun;
+    }
+    _autosaveLast = raw;
+    final items = _effectiveStagingItems;
+    final notes = _effectiveSlideNotes;
+    final backgrounds = savedBackgrounds(
+      _stagingItems,
+      _itemBackgrounds,
+      _deletedSlideKeys,
+    );
+    final noSpacer = raw.noSpacer;
+    final groups = raw.groups;
+    final formats = _liveFormats(items);
+    final linkedUid = raw.linkedUid;
+    return _autosaveRun = _autosaveRun.then((_) async {
+      try {
+        await _contiRepository.saveAutosave(
+          items,
+          notes: notes,
+          backgrounds: backgrounds,
+          noSpacerUids: noSpacer,
+          itemGroups: groups,
+          pageFormats: formats,
+          linkedUid: linkedUid,
+        );
+      } catch (e, st) {
+        _autosaveLast = null; // 다음 변경 때 다시 쓴다
+        await AppLogger.instance.error('[autosave] 작업 콘티 자동 저장 실패', e, st);
+      }
+    });
+  }
+
+  /// 켤 때: 자동 저장본이 있으면 되살릴지 묻는다(정상 종료여도 — 저장 안 하고 끈 콘티도 살린다).
+  Future<void> _offerAutosaveRestore() async {
+    // 위젯 테스트는 실행 파일 옆 DB 하나를 같이 써서, 켜 두면 앞 테스트 콘티가 다음 테스트에 되살아난다.
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return;
+    try {
+      final saved = await _contiRepository.loadAutosave(_nextUid);
+      if (saved == null || !mounted) return;
+      final t = saved.savedAt;
+      final when =
+          '${t.month}/${t.day} ${t.hour < 12 ? '오전' : '오후'} '
+          '${(t.hour % 12 == 0 ? 12 : t.hour % 12)}:${t.minute.toString().padLeft(2, '0')}';
+      final restore = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          title: const Text('지난번 작업하던 콘티가 있습니다'),
+          content: Text(
+            '항목 ${saved.result.items.length}개 · 마지막 저장 $when\n'
+            '되살리지 않으면 이 작업 내용은 지워집니다. 저장한 콘티는 그대로 남습니다.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('버리기'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('되살리기'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      if (restore != true) {
+        await _contiRepository.clearAutosave();
+        return;
+      }
+      // 묻는 사이 손으로 담은 게 있으면 덮지 않는다.
+      if (_stagingItems.isNotEmpty) return;
+      final linked = saved.linkedUid == null
+          ? null
+          : (await _contiRepository.contisByUid())[saved.linkedUid];
+      if (!mounted) return;
+      final r = saved.result;
+      _replaceConti(
+        r.items,
+        noSpacerUids: r.noSpacerUids,
+        itemGroups: r.itemGroups,
+        notes: r.notes,
+        backgrounds: r.backgrounds,
+        formats: r.pageFormats,
+        linked: linked,
+        missing: r.missingCount,
+      );
+      unawaited(_restoreOfferingBackgrounds());
+      unawaited(_restoreFreePages());
+    } catch (e, st) {
+      await AppLogger.instance.error('[autosave] 자동 저장본 되살리기 실패', e, st);
+    } finally {
+      // 지금 상태를 기준으로 둔다 — 실제로 바뀌어야 쓴다. 되살리기가 실패해도 빈 작업 콘티가
+      // 첫 화면 변화에 저장본을 지우지 않고, 되살린 직후 같은 내용을 다시 쓰지도 않는다.
+      _autosaveLast = _autosaveState();
+      _autosaveReady = true;
+    }
+  }
+
   @override
   void dispose() {
+    _autosaveTimer?.cancel();
     _insertFlashTimer?.cancel();
     _contiFlashTimer?.cancel();
     _bubbleTimer?.cancel();
