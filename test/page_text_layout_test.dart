@@ -6,10 +6,10 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_quill/flutter_quill.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/domain/page_element.dart';
-import 'package:worship_slides/src/features/praise/presentation/page_canvas.dart';
-import 'package:worship_slides/src/features/praise/presentation/page_rich_text.dart';
-import 'package:worship_slides/src/features/praise/presentation/page_text_editor.dart';
+import 'package:hana_slide/src/features/praise/domain/page_element.dart';
+import 'package:hana_slide/src/features/praise/presentation/page_canvas.dart';
+import 'package:hana_slide/src/features/praise/presentation/page_rich_text.dart';
+import 'package:hana_slide/src/features/praise/presentation/page_text_editor.dart';
 
 /// 캔버스 안 편집기(Quill)와 굽기(PageTextBlock)가 같은 자리에 같은 줄로 글을 놓는지.
 /// 글자(RenderParagraph)마다 화면 위치·크기·줄 수를 비교한다.

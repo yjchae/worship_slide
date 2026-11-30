@@ -2,10 +2,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:worship_slides/src/features/praise/data/praise_database.dart';
-import 'package:worship_slides/src/features/praise/data/worship_conti_repository.dart';
-import 'package:worship_slides/src/features/praise/domain/praise_song.dart';
-import 'package:worship_slides/src/features/praise/domain/staging_item.dart';
+import 'package:hana_slide/src/features/praise/data/praise_database.dart';
+import 'package:hana_slide/src/features/praise/data/worship_conti_repository.dart';
+import 'package:hana_slide/src/features/praise/domain/praise_song.dart';
+import 'package:hana_slide/src/features/praise/domain/staging_item.dart';
 
 /// 작업 콘티 자동 저장본: 왕복·목록에서 숨김·하나만 남음·비우면 없음·저장본 연결.
 void main() {

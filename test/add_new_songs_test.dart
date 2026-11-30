@@ -2,9 +2,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:worship_slides/src/features/praise/data/praise_database.dart';
-import 'package:worship_slides/src/features/praise/data/praise_repository.dart';
-import 'package:worship_slides/src/features/praise/domain/praise_song.dart';
+import 'package:hana_slide/src/features/praise/data/praise_database.dart';
+import 'package:hana_slide/src/features/praise/data/praise_repository.dart';
+import 'package:hana_slide/src/features/praise/domain/praise_song.dart';
 
 /// 폴더 다시 가져오기: 원본/보조 나누기만 바뀐 곡은 중복으로 넣지 않고 고친다.
 void main() {

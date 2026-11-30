@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/data/font_library.dart';
+import 'package:hana_slide/src/features/praise/data/font_library.dart';
 
 void main() {
   test('폰트 파일에서 family 이름·한국어 이름·굵기를 읽는다', () {

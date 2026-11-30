@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/domain/chord_lyrics.dart';
-import 'package:worship_slides/src/features/praise/domain/lyrics_text.dart';
-import 'package:worship_slides/src/features/praise/domain/praise_song.dart';
+import 'package:hana_slide/src/features/praise/domain/chord_lyrics.dart';
+import 'package:hana_slide/src/features/praise/domain/lyrics_text.dart';
+import 'package:hana_slide/src/features/praise/domain/praise_song.dart';
 
 void main() {
   group('isChordName (§3-1 표)', () {

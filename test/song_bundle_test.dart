@@ -3,9 +3,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:worship_slides/src/features/praise/data/praise_database.dart';
-import 'package:worship_slides/src/features/praise/data/praise_repository.dart';
-import 'package:worship_slides/src/features/praise/domain/praise_song.dart';
+import 'package:hana_slide/src/features/praise/data/praise_database.dart';
+import 'package:hana_slide/src/features/praise/data/praise_repository.dart';
+import 'package:hana_slide/src/features/praise/domain/praise_song.dart';
 
 /// 곡 모음 내보내기/가져오기: 같은 제목은 새로 넣지 않고 빠진 보조 가사만 채운다.
 void main() {

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/presentation/heard_bubble.dart';
+import 'package:hana_slide/src/features/praise/presentation/heard_bubble.dart';
 
 void main() {
   testWidgets('partial → final → 사라짐, 빈 글은 바로 없음', (tester) async {

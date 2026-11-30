@@ -8,13 +8,13 @@ import 'package:flutter_test/flutter_test.dart';
 // ignore: depend_on_referenced_packages
 import 'package:sqflite_common/sqflite_logger.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:worship_slides/src/features/praise/data/praise_repository.dart';
-import 'package:worship_slides/src/features/praise/domain/export_style.dart';
-import 'package:worship_slides/src/features/praise/domain/page_element.dart';
-import 'package:worship_slides/src/features/praise/domain/praise_song.dart';
-import 'package:worship_slides/src/features/praise/presentation/page_to_free.dart';
-import 'package:worship_slides/src/features/praise/presentation/praise_home_page.dart';
-import 'package:worship_slides/src/features/praise/presentation/slide_render_view.dart';
+import 'package:hana_slide/src/features/praise/data/praise_repository.dart';
+import 'package:hana_slide/src/features/praise/domain/export_style.dart';
+import 'package:hana_slide/src/features/praise/domain/page_element.dart';
+import 'package:hana_slide/src/features/praise/domain/praise_song.dart';
+import 'package:hana_slide/src/features/praise/presentation/page_to_free.dart';
+import 'package:hana_slide/src/features/praise/presentation/praise_home_page.dart';
+import 'package:hana_slide/src/features/praise/presentation/slide_render_view.dart';
 
 /// 발표 보기 '자유 편집 페이지로 바꾸기': 요소 목록 만들기(순수) + 곡이 앞/편집/뒤로 나뉘고 ⌘Z 로 돌아오는지.
 void main() {

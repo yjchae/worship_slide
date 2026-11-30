@@ -4,11 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:worship_slides/src/features/praise/data/praise_database.dart';
-import 'package:worship_slides/src/features/praise/data/worship_conti_repository.dart';
-import 'package:worship_slides/src/features/praise/domain/praise_song.dart';
-import 'package:worship_slides/src/features/praise/domain/slide_background.dart';
-import 'package:worship_slides/src/features/praise/domain/staging_item.dart';
+import 'package:hana_slide/src/features/praise/data/praise_database.dart';
+import 'package:hana_slide/src/features/praise/data/worship_conti_repository.dart';
+import 'package:hana_slide/src/features/praise/domain/praise_song.dart';
+import 'package:hana_slide/src/features/praise/domain/slide_background.dart';
+import 'package:hana_slide/src/features/praise/domain/staging_item.dart';
 
 /// 콘티 파일 내보내기 → 다른 PC(빈 DB) 에서 가져오기 왕복.
 void main() {

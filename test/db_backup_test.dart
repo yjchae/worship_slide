@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:worship_slides/src/features/praise/data/praise_database.dart';
+import 'package:hana_slide/src/features/praise/data/praise_database.dart';
 
 /// 업데이트로 DB 스키마를 올리기 전 자동 백업(`backupBeforeUpgrade`).
 void main() {

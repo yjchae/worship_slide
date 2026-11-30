@@ -1,10 +1,12 @@
 # Project-level configuration.
 cmake_minimum_required(VERSION 3.14)
-project(worship_slides LANGUAGES CXX)
+project(hana_slide LANGUAGES CXX)
 
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
-set(BINARY_NAME "worship_slides")
+# CMake 대상 이름은 영문·숫자만 된다(CMP0037). 배포용 이름 '하나슬라이드.exe' 는
+# scripts/build.ps1 이 배포 폴더를 만들 때 바꿔 붙인다.
+set(BINARY_NAME "hana_slide")
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.

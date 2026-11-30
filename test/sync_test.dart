@@ -5,20 +5,20 @@ import 'dart:isolate';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:worship_slides/src/features/bible/data/bible_repository.dart';
-import 'package:worship_slides/src/features/praise/data/conti_cloud_repository.dart';
-import 'package:worship_slides/src/features/praise/data/praise_database.dart';
-import 'package:worship_slides/src/features/praise/data/praise_repository.dart';
-import 'package:worship_slides/src/features/praise/data/song_sync_repository.dart';
-import 'package:worship_slides/src/features/praise/data/sync_service.dart';
-import 'package:worship_slides/src/features/praise/data/sync_snapshot.dart';
-import 'package:worship_slides/src/features/praise/data/sync_store.dart';
-import 'package:worship_slides/src/features/praise/data/worship_conti_repository.dart';
-import 'package:worship_slides/src/features/praise/domain/chord_lyrics.dart';
-import 'package:worship_slides/src/features/praise/domain/praise_song.dart';
-import 'package:worship_slides/src/features/praise/domain/song_form.dart';
-import 'package:worship_slides/src/features/praise/domain/staging_item.dart';
-import 'package:worship_slides/src/features/praise/domain/worship_conti.dart';
+import 'package:hana_slide/src/features/bible/data/bible_repository.dart';
+import 'package:hana_slide/src/features/praise/data/conti_cloud_repository.dart';
+import 'package:hana_slide/src/features/praise/data/praise_database.dart';
+import 'package:hana_slide/src/features/praise/data/praise_repository.dart';
+import 'package:hana_slide/src/features/praise/data/song_sync_repository.dart';
+import 'package:hana_slide/src/features/praise/data/sync_service.dart';
+import 'package:hana_slide/src/features/praise/data/sync_snapshot.dart';
+import 'package:hana_slide/src/features/praise/data/sync_store.dart';
+import 'package:hana_slide/src/features/praise/data/worship_conti_repository.dart';
+import 'package:hana_slide/src/features/praise/domain/chord_lyrics.dart';
+import 'package:hana_slide/src/features/praise/domain/praise_song.dart';
+import 'package:hana_slide/src/features/praise/domain/song_form.dart';
+import 'package:hana_slide/src/features/praise/domain/staging_item.dart';
+import 'package:hana_slide/src/features/praise/domain/worship_conti.dart';
 
 /// PC 한 대: 자기 DB + 자기 설정 폴더. 공유 폴더 하나를 여러 대가 같이 쓴다.
 class _Pc {

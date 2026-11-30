@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/domain/chord_lyrics.dart';
-import 'package:worship_slides/src/features/praise/domain/praise_song.dart';
-import 'package:worship_slides/src/features/praise/presentation/chord_key_controls.dart';
-import 'package:worship_slides/src/features/praise/presentation/chord_sheet_view.dart';
-import 'package:worship_slides/src/features/praise/presentation/singer_view_data.dart';
+import 'package:hana_slide/src/features/praise/domain/chord_lyrics.dart';
+import 'package:hana_slide/src/features/praise/domain/praise_song.dart';
+import 'package:hana_slide/src/features/praise/presentation/chord_key_controls.dart';
+import 'package:hana_slide/src/features/praise/presentation/chord_sheet_view.dart';
+import 'package:hana_slide/src/features/praise/presentation/singer_view_data.dart';
 
 /// 코드 악보 그리기(ChordSheetView 조각)·싱어 JSON 모양·조 표시 (기획 planning/chord-lyrics §3-3·§3-11).
 void main() {

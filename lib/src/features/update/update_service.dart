@@ -165,25 +165,36 @@ class UpdateService {
 
   Future<void> _applyMacos(String zipPath) async {
     final exe = Platform.resolvedExecutable;
-    // exe = <installDir>/Worship Slides.app/Contents/MacOS/worship_slides
+    // exe = <installDir>/하나슬라이드.app/Contents/MacOS/하나슬라이드
+    // (예전 설치본은 Worship Slides.app — 아래 스크립트가 새 이름으로 옮긴다)
     final appBundle = p.dirname(p.dirname(p.dirname(exe)));
     final installDir = p.dirname(appBundle);
 
+    // zip 맨 위 폴더는 이름을 바꾼 뒤에도 worship_slides 다 — 옛 앱의 업데이터가 그 폴더를 찾는다.
+    // 안의 .app 이름은 판마다 다를 수 있어 이름으로 찾지 않고 첫 .app 을 쓴다.
+    // 새 이름과 지금 번들 이름이 다르면(옛 Worship Slides.app) 새 이름으로 깔고 옛 번들은 지운다.
     final scriptPath = p.join(p.dirname(zipPath), 'ws_update.sh');
     await File(scriptPath).writeAsString('''
 #!/bin/bash
 sleep 2
 tmpDir="\$(mktemp -d)"
 unzip -o "$zipPath" -d "\$tmpDir"
-newApp="\$tmpDir/worship_slides/Worship Slides.app"
+newApp=""
+for app in "\$tmpDir/worship_slides/"*.app; do
+  if [ -d "\$app" ]; then newApp="\$app"; break; fi
+done
 newPython="\$tmpDir/worship_slides/python"
-if [ -d "\$newApp" ]; then
-  ditto "\$newApp" "$appBundle"
+target="$appBundle"
+if [ -n "\$newApp" ]; then
+  target="$installDir/\$(basename "\$newApp")"
+  if ditto "\$newApp" "\$target" && [ "\$target" != "$appBundle" ]; then
+    rm -rf "$appBundle"
+  fi
 fi
 if [ -d "\$newPython" ]; then
   cp -R "\$newPython/" "$installDir/python/"
 fi
-open -n "$appBundle"
+open -n "\$target"
 rm -rf "\$tmpDir"
 rm -f "$zipPath"
 rm -f "$scriptPath"
@@ -228,6 +239,7 @@ rm -f "$scriptPath"
     if (tar.exitCode != 0) {
       throw Exception('압축 풀기 실패: ${tar.stderr}');
     }
+    // zip 맨 위 폴더 이름은 하나슬라이드로 바꾼 뒤에도 worship_slides 그대로다(옛 업데이터 호환).
     final src = p.join(extractDir, 'worship_slides');
     if (!Directory(src).existsSync()) {
       throw Exception('업데이트 파일에 worship_slides 폴더가 없습니다.');

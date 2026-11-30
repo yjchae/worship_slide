@@ -5,14 +5,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:worship_slides/src/features/praise/data/praise_database.dart';
-import 'package:worship_slides/src/features/praise/data/worship_conti_repository.dart';
-import 'package:worship_slides/src/features/praise/domain/export_style.dart';
-import 'package:worship_slides/src/features/praise/domain/page_element.dart';
-import 'package:worship_slides/src/features/praise/domain/slide_background.dart';
-import 'package:worship_slides/src/features/praise/domain/staging_item.dart';
-import 'package:worship_slides/src/features/praise/presentation/page_canvas.dart';
-import 'package:worship_slides/src/features/praise/presentation/praise_home_page.dart';
+import 'package:hana_slide/src/features/praise/data/praise_database.dart';
+import 'package:hana_slide/src/features/praise/data/worship_conti_repository.dart';
+import 'package:hana_slide/src/features/praise/domain/export_style.dart';
+import 'package:hana_slide/src/features/praise/domain/page_element.dart';
+import 'package:hana_slide/src/features/praise/domain/slide_background.dart';
+import 'package:hana_slide/src/features/praise/domain/staging_item.dart';
+import 'package:hana_slide/src/features/praise/presentation/page_canvas.dart';
+import 'package:hana_slide/src/features/praise/presentation/praise_home_page.dart';
 
 // 편집 페이지 클릭 단계(appear): JSON 왕복·단계 나누기·다시 매기기·단계별 굽기·저장·나눈 조각.
 void main() {

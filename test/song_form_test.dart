@@ -4,14 +4,14 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:worship_slides/src/features/praise/data/praise_database.dart';
-import 'package:worship_slides/src/features/praise/data/praise_repository.dart';
-import 'package:worship_slides/src/features/praise/data/worship_conti_repository.dart';
-import 'package:worship_slides/src/features/praise/domain/page_format.dart';
-import 'package:worship_slides/src/features/praise/domain/praise_song.dart';
-import 'package:worship_slides/src/features/praise/domain/song_form.dart';
-import 'package:worship_slides/src/features/praise/domain/staging_item.dart';
-import 'package:worship_slides/src/features/praise/presentation/singer_view_data.dart';
+import 'package:hana_slide/src/features/praise/data/praise_database.dart';
+import 'package:hana_slide/src/features/praise/data/praise_repository.dart';
+import 'package:hana_slide/src/features/praise/data/worship_conti_repository.dart';
+import 'package:hana_slide/src/features/praise/domain/page_format.dart';
+import 'package:hana_slide/src/features/praise/domain/praise_song.dart';
+import 'package:hana_slide/src/features/praise/domain/song_form.dart';
+import 'package:hana_slide/src/features/praise/domain/staging_item.dart';
+import 'package:hana_slide/src/features/praise/presentation/singer_view_data.dart';
 
 /// 곡 송폼: 이름 표·짝짓기(숨김, 지우지 않음)·순서 줄·저장·콘티 스냅샷·.wsconti·칸 추가.
 void main() {

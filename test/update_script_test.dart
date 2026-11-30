@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
-import 'package:worship_slides/src/features/update/update_service.dart';
+import 'package:hana_slide/src/features/update/update_service.dart';
 
 void main() {
   test('새 파일을 덮어쓰고 설치 폴더의 다른 파일(DB)은 남긴다', () {

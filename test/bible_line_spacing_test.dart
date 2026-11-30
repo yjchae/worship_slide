@@ -4,10 +4,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/data/export_style_store.dart';
-import 'package:worship_slides/src/features/praise/domain/export_style.dart';
-import 'package:worship_slides/src/features/praise/presentation/slide_page_data.dart';
-import 'package:worship_slides/src/features/praise/presentation/slide_text_layout.dart';
+import 'package:hana_slide/src/features/praise/data/export_style_store.dart';
+import 'package:hana_slide/src/features/praise/domain/export_style.dart';
+import 'package:hana_slide/src/features/praise/presentation/slide_page_data.dart';
+import 'package:hana_slide/src/features/praise/presentation/slide_text_layout.dart';
 
 ExportStyle _style([Map<String, dynamic> extra = const {}]) =>
     ExportStyle.fromJson({'font_size': 20, 'bible_font_size': 20, ...extra});

@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/data/background_image_library.dart';
+import 'package:hana_slide/src/features/praise/data/background_image_library.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

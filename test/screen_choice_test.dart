@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/data/screen_choice_store.dart';
+import 'package:hana_slide/src/features/praise/data/screen_choice_store.dart';
 
 void main() {
   ScreenInfo s(int i, String name) => ScreenInfo(

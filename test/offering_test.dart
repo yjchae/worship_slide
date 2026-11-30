@@ -3,11 +3,11 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/data/offering_background_composer.dart';
-import 'package:worship_slides/src/features/praise/domain/export_style.dart';
-import 'package:worship_slides/src/features/praise/domain/offering_design.dart';
-import 'package:worship_slides/src/features/praise/domain/slide_background.dart';
-import 'package:worship_slides/src/features/praise/presentation/offering_overlay_painter.dart';
+import 'package:hana_slide/src/features/praise/data/offering_background_composer.dart';
+import 'package:hana_slide/src/features/praise/domain/export_style.dart';
+import 'package:hana_slide/src/features/praise/domain/offering_design.dart';
+import 'package:hana_slide/src/features/praise/domain/slide_background.dart';
+import 'package:hana_slide/src/features/praise/presentation/offering_overlay_painter.dart';
 
 /// PNG 를 디코딩해 (x, y) 픽셀 색을 돌려준다.
 Future<Color> _pixelAt(List<int> png, int x, int y) async {

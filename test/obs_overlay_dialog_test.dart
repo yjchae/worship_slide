@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/data/obs_overlay_server.dart';
-import 'package:worship_slides/src/features/praise/data/obs_overlay_store.dart';
-import 'package:worship_slides/src/features/praise/domain/obs_caption.dart';
-import 'package:worship_slides/src/features/praise/presentation/obs_overlay_dialog.dart';
+import 'package:hana_slide/src/features/praise/data/obs_overlay_server.dart';
+import 'package:hana_slide/src/features/praise/data/obs_overlay_store.dart';
+import 'package:hana_slide/src/features/praise/domain/obs_caption.dart';
+import 'package:hana_slide/src/features/praise/presentation/obs_overlay_dialog.dart';
 
 void main() {
   testWidgets('연결·디자인 탭이 넘치지 않고, 바꾼 값이 onChanged 로 간다', (tester) async {

@@ -5,9 +5,11 @@
 // 'flutter create' template.
 
 // The application's name. By default this is also the title of the Flutter window.
-PRODUCT_NAME = Worship Slides
+PRODUCT_NAME = 하나슬라이드
 
 // The application's bundle identifier
+// 이름을 하나슬라이드로 바꿨어도 번들 id 는 그대로 둔다 — Application Support 폴더(설정·동기화 키·
+// 배경·페이지 그림)가 이 id 로 정해져서, 바꾸면 기존 사용자 설정이 모두 사라진다.
 PRODUCT_BUNDLE_IDENTIFIER = com.example.worshipSlides
 
 // The copyright displayed in application information

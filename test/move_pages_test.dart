@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/domain/chord_lyrics.dart';
-import 'package:worship_slides/src/features/praise/domain/praise_song.dart';
-import 'package:worship_slides/src/features/praise/domain/staging_item.dart';
-import 'package:worship_slides/src/features/praise/presentation/praise_home_page.dart';
+import 'package:hana_slide/src/features/praise/domain/chord_lyrics.dart';
+import 'package:hana_slide/src/features/praise/domain/praise_song.dart';
+import 'package:hana_slide/src/features/praise/domain/staging_item.dart';
+import 'package:hana_slide/src/features/praise/presentation/praise_home_page.dart';
 
 // 발표 보기 페이지 나누기·복사·옮기기가 같이 쓰는 "일부 페이지만 담은 항목" 만들기.
 void main() {

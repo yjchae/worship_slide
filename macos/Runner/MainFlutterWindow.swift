@@ -1496,7 +1496,7 @@ class MainFlutterWindow: NSWindow {
       let panel = NSSavePanel()
       panel.title = arguments?["title"] as? String ?? "Save PPTX"
       let ext = arguments?["extension"] as? String ?? "pptx"
-      panel.nameFieldStringValue = arguments?["fileName"] as? String ?? "worship_slides.\(ext)"
+      panel.nameFieldStringValue = arguments?["fileName"] as? String ?? "하나슬라이드.\(ext)"
       panel.allowedContentTypes = [UTType(filenameExtension: ext) ?? .data]
       panel.allowsOtherFileTypes = false
       panel.isExtensionHidden = false

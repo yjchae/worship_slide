@@ -5,8 +5,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:worship_slides/src/features/praise/data/drive_sync_store.dart';
-import 'package:worship_slides/src/features/praise/data/sync_store.dart';
+import 'package:hana_slide/src/features/praise/data/drive_sync_store.dart';
+import 'package:hana_slide/src/features/praise/data/sync_store.dart';
 
 /// Drive REST 를 흉내 내는 아주 작은 서버(폴더 하나).
 class _FakeDrive {

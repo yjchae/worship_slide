@@ -1,4 +1,4 @@
-# CLAUDE.md — Worship Slides
+# CLAUDE.md — 하나슬라이드 (Hana Slide, 옛 이름 Worship Slides)
 
 ## 프로젝트 개요
 
@@ -77,7 +77,7 @@ python3 python/test_pptx_layout.py       # PPT → 편집 페이지 요소(layou
 
 ```
 lib/
-  main.dart                          -- sqflite FFI 초기화 후 WorshipSlidesApp 실행
+  main.dart                          -- sqflite FFI 초기화 후 HanaSlideApp 실행
   src/app.dart                       -- MaterialApp
   src/app_theme.dart                 -- 앱 화면 테마 7종(`AppThemeKind`: 밝은·어두운·레몬·아이보리·스카이·라벤더·미드나잇), Pretendard
   src/app_colors.dart                -- 앱 화면 색·둥글기 토큰 (슬라이드·발표 창·PPTX 색과 무관)
@@ -304,6 +304,15 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
 
 ## 중요 설계 결정
 
+- **이름 (하나슬라이드)**: 표시 이름·macOS `.app`·Windows 배포 exe 는 `하나슬라이드`, Dart 패키지는 `hana_slide`
+  (pub 패키지 이름은 하이픈을 못 쓴다), 릴리즈 zip 은 `hana-slide-<os>-<태그>.zip`. **옛 이름 `worship_slides` 로 남겨 둔 것** — 바꾸면 기존 사용자 데이터·업데이트가 깨진다:
+  - DB 파일 `worship_slides.db`, Python 캐시 폴더(`ppt_slides`·`ppt_import_cache` 의 `worship_slides`), 파일 형식 표시(`worship_slides_conti`·`_songs`·`_song_sync`)·동기화 폴더 이름, MethodChannel 이름(내부용)
+  - macOS 번들 id `com.example.worshipSlides`, Windows `Runner.rc` 의 `CompanyName`·`ProductName`(`Worship Slides`) — 둘 다 Application Support 폴더 경로를 정한다
+  - zip 맨 위 폴더 `worship_slides/` — 옛 판 업데이터가 이 폴더를 찾는다
+  - Windows: CMake 대상 이름은 영문만 돼서(CMP0037) 빌드 산출물은 `hana_slide.exe`, `build.ps1` 이 배포 폴더에서 `하나슬라이드.exe` 로 바꾸고
+    **옛 이름 사본 `worship_slides.exe` 도 같이 둔다**(옛 판 업데이터가 덮어쓴 뒤 그 이름을 다시 띄우고, 바로 가기도 그 이름을 가리킨다)
+  - macOS: 옛 판 업데이터는 zip 안 `Worship Slides.app` 만 찾아서 **이름을 바꾼 첫 판은 자동 업데이트가 안 되고 손으로 한 번 받아야 한다**.
+    새 업데이터(`_applyMacos`)는 zip 안 첫 `.app` 을 새 이름으로 깔고 이름이 다른 옛 번들은 지운다
 - **Python 실행 방식**: PyInstaller 실행 파일만 탐색·호출한다 (`.py`를 직접 실행하지 않는다).
   탐색 경로는 CWD·실행 파일 위치·`$PWD`의 모든 상위 폴더 아래 `python/[ppt_tool/]ppt_tool`
 - **onefile이 아니라 onedir**: onefile은 호출마다 아카이브를 임시폴더에 풀고 macOS가 매번 검사해서
@@ -1015,8 +1024,8 @@ ESC = 고르기 취소, ⌘/Ctrl+C·V = 복사·붙여 넣기(`_handleEditKey`).
 
 ## 배포
 
-- `scripts/build.sh` / `build.ps1` → `dist/worship_slides/` (앱 + `python/ppt_tool/`)
-- macOS 배포본에는 Gatekeeper 해제용 `Unlock Worship Slides.command`와 안내 txt가 함께 들어간다 (서명 없음)
+- `scripts/build.sh` / `build.ps1` → `dist/worship_slides/` (앱 + `python/ppt_tool/`, 폴더 이름은 업데이트 호환 때문에 옛 이름 그대로)
+- macOS 배포본에는 Gatekeeper 해제용 `하나슬라이드 잠금 해제.command`와 안내 txt가 함께 들어간다 (서명 없음)
 - `v*` 태그를 푸시하면 `.github/workflows`가 macOS/Windows zip을 만들어 Release에 올린다
 - **PR 을 열면 같은 워크플로가 자동으로 돈다**(문서만 바뀐 PR 은 제외). Swift·C++ 발표 창 코드는
   여기서만 실제로 컴파일되므로 네이티브 쪽 사실상 유일한 검증 수단이다. 브랜치를 직접 빌드해

@@ -1,6 +1,6 @@
 {
-    "name": "Worship Slides",
-    "short_name": "Worship Slides",
+    "name": "하나슬라이드",
+    "short_name": "하나슬라이드",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

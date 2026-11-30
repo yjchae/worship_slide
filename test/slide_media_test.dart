@@ -1,9 +1,9 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/domain/slide_media.dart';
-import 'package:worship_slides/src/features/praise/domain/staging_item.dart';
-import 'package:worship_slides/src/features/praise/presentation/media_player_html.dart';
+import 'package:hana_slide/src/features/praise/domain/slide_media.dart';
+import 'package:hana_slide/src/features/praise/domain/staging_item.dart';
+import 'package:hana_slide/src/features/praise/presentation/media_player_html.dart';
 
 void main() {
   test('유튜브 주소 모양마다 영상 id 를 꺼낸다', () {

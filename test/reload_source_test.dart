@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/presentation/praise_home_page.dart';
+import 'package:hana_slide/src/features/praise/presentation/praise_home_page.dart';
 
 /// 원본 PPT 를 다시 구워 장 수가 바뀔 때 지운 페이지·메모가 엉뚱한 페이지로 가지 않는지.
 void main() {

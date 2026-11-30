@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
-import 'package:worship_slides/src/features/praise/data/source_file_watcher.dart';
+import 'package:hana_slide/src/features/praise/data/source_file_watcher.dart';
 
 void main() {
   late Directory dir;

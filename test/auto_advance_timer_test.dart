@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/presentation/auto_advance_box.dart';
-import 'package:worship_slides/src/features/praise/presentation/auto_advance_timer.dart';
+import 'package:hana_slide/src/features/praise/presentation/auto_advance_box.dart';
+import 'package:hana_slide/src/features/praise/presentation/auto_advance_timer.dart';
 
 // testWidgets 는 Timer 를 가짜 시간으로 돌린다. DateTime.now 는 안 따라가므로
 // pump 한 만큼 같이 미는 가짜 시계를 넣는다.

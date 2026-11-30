@@ -2,10 +2,10 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/data/conti_cloud_repository.dart';
-import 'package:worship_slides/src/features/praise/data/sync_service.dart';
-import 'package:worship_slides/src/features/praise/domain/worship_conti.dart';
-import 'package:worship_slides/src/features/praise/presentation/cloud_conti_dialog.dart';
+import 'package:hana_slide/src/features/praise/data/conti_cloud_repository.dart';
+import 'package:hana_slide/src/features/praise/data/sync_service.dart';
+import 'package:hana_slide/src/features/praise/domain/worship_conti.dart';
+import 'package:hana_slide/src/features/praise/presentation/cloud_conti_dialog.dart';
 
 class FakeCloudService extends SyncService {
   final listing =

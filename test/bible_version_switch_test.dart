@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/bible/domain/bible_text_search.dart';
+import 'package:hana_slide/src/features/bible/domain/bible_text_search.dart';
 
 void main() {
   const versions = ['개역개정', '새번역', 'KJV', '쉬운성경 간추림'];

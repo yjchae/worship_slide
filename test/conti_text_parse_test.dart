@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/domain/conti_text_parse.dart';
-import 'package:worship_slides/src/features/praise/domain/praise_song.dart';
+import 'package:hana_slide/src/features/praise/domain/conti_text_parse.dart';
+import 'package:hana_slide/src/features/praise/domain/praise_song.dart';
 
 PraiseSong _song(int id, String title, {String lyrics = '가사'}) => PraiseSong(
   id: id,

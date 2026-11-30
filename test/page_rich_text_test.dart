@@ -2,8 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/domain/page_element.dart';
-import 'package:worship_slides/src/features/praise/presentation/page_rich_text.dart';
+import 'package:hana_slide/src/features/praise/domain/page_element.dart';
+import 'package:hana_slide/src/features/praise/presentation/page_rich_text.dart';
 
 void main() {
   const rect = Rect.fromLTWH(0, 0, 0.5, 0.5);

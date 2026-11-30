@@ -1,5 +1,5 @@
-name: worship_slides
-description: "A new Flutter project."
+name: hana_slide
+description: "하나슬라이드 — 찬양·성경 예배 슬라이드 도구"
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: "none" # Remove this line if you wish to publish to pub.dev

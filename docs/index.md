@@ -1,4 +1,4 @@
-# Worship Slides
+# 하나슬라이드
 
 예배 찬양 가사·성경 슬라이드를 만들고 발표하는 데스크톱 앱(macOS/Windows)입니다.
 

@@ -5,13 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_quill/flutter_quill.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/domain/export_style.dart';
-import 'package:worship_slides/src/features/praise/domain/page_element.dart';
-import 'package:worship_slides/src/features/praise/domain/slide_background.dart';
-import 'package:worship_slides/src/features/praise/presentation/lyrics_overlay_renderer.dart';
-import 'package:worship_slides/src/features/praise/presentation/page_canvas.dart';
-import 'package:worship_slides/src/features/praise/presentation/page_editor_dialog.dart';
-import 'package:worship_slides/src/features/praise/presentation/page_editor_ribbon.dart';
+import 'package:hana_slide/src/features/praise/domain/export_style.dart';
+import 'package:hana_slide/src/features/praise/domain/page_element.dart';
+import 'package:hana_slide/src/features/praise/domain/slide_background.dart';
+import 'package:hana_slide/src/features/praise/presentation/lyrics_overlay_renderer.dart';
+import 'package:hana_slide/src/features/praise/presentation/page_canvas.dart';
+import 'package:hana_slide/src/features/praise/presentation/page_editor_dialog.dart';
+import 'package:hana_slide/src/features/praise/presentation/page_editor_ribbon.dart';
 
 // 2단계 도형: 모델(JSON·clamp·선 끝점), 굽기 픽셀, 편집 창(넣기·서식·안 글·끝점·범위 고르기·맞춤).
 

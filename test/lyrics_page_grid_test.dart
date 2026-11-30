@@ -5,14 +5,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/app_theme.dart';
-import 'package:worship_slides/src/features/praise/domain/chord_lyrics.dart';
-import 'package:worship_slides/src/features/praise/domain/export_style.dart';
-import 'package:worship_slides/src/features/praise/domain/praise_song.dart';
-import 'package:worship_slides/src/features/praise/presentation/lyrics_editor_dialog.dart';
-import 'package:worship_slides/src/features/praise/presentation/lyrics_page_grid.dart';
-import 'package:worship_slides/src/features/praise/presentation/slide_page_data.dart';
-import 'package:worship_slides/src/features/praise/presentation/slide_text_layout.dart';
+import 'package:hana_slide/src/app_theme.dart';
+import 'package:hana_slide/src/features/praise/domain/chord_lyrics.dart';
+import 'package:hana_slide/src/features/praise/domain/export_style.dart';
+import 'package:hana_slide/src/features/praise/domain/praise_song.dart';
+import 'package:hana_slide/src/features/praise/presentation/lyrics_editor_dialog.dart';
+import 'package:hana_slide/src/features/praise/presentation/lyrics_page_grid.dart';
+import 'package:hana_slide/src/features/praise/presentation/slide_page_data.dart';
+import 'package:hana_slide/src/features/praise/presentation/slide_text_layout.dart';
 
 /// 가사 수정 창의 페이지 표(행 = 한 장, 열 = 원본·보조·추가 보조)와 넘침 측정.
 void main() {

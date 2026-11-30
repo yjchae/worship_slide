@@ -1,4 +1,4 @@
-# Worship Slides
+# 하나슬라이드
 
 예배 찬양 가사·성경 슬라이드를 한 곳에서 준비하고 바로 띄우는 데스크톱 앱 (macOS · Windows).
 
@@ -7,7 +7,7 @@
 
 ![전체 화면](docs/images/full.png)
 
-- **다운로드**: [Releases](https://github.com/yjchae/worship_slide/releases) 에서 `worship_slides-macos-*.zip` / `worship_slides-windows-*.zip`
+- **다운로드**: [Releases](https://github.com/yjchae/worship_slide/releases) 에서 `hana-slide-macos-*.zip` / `hana-slide-windows-*.zip`
 - **사용 설명서**: [docs/user-manual.html](docs/user-manual.html) · [예배슬라이드_사용자설명서.pdf](예배슬라이드_사용자설명서.pdf)
 - **개인정보처리방침**: [docs/privacy.md](docs/privacy.md)
 
@@ -60,8 +60,8 @@
 ## 설치 (사용자)
 
 1. [Releases](https://github.com/yjchae/worship_slide/releases) 에서 OS 에 맞는 zip 을 받아 풉니다.
-2. **macOS**: 코드 서명이 없어 Gatekeeper 가 막으므로, 폴더 안 `Unlock Worship Slides.command` 를 우클릭 → 열기로 한 번 실행한 뒤 `Worship Slides.app` 을 엽니다.
-   **Windows**: `worship_slides.exe` 를 실행합니다.
+2. **macOS**: 코드 서명이 없어 Gatekeeper 가 막으므로, 폴더 안 `하나슬라이드 잠금 해제.command` 를 우클릭 → 열기로 한 번 실행한 뒤 `하나슬라이드.app` 을 엽니다.
+   **Windows**: `하나슬라이드.exe` 를 실행합니다(옛 바로 가기용 `worship_slides.exe` 도 같은 앱입니다).
 3. 업데이트는 앱 안 배너로 받습니다. 곡·콘티 DB(`worship_slides.db`)는 앱 폴더 안에 있으니 폴더를 지우지 마세요.
 
 ### 선택 프로그램 (없으면 그 기능만 꺼짐. LibreOffice·cloudflared 는 앱 안 '자동 설치' 버튼 제공)

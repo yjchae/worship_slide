@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/presentation/slide_group.dart';
+import 'package:hana_slide/src/features/praise/presentation/slide_group.dart';
 
 void main() {
   test('같은 이름이 이어진 것만 한 구간, 떨어진 같은 이름은 별개', () {

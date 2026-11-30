@@ -6,15 +6,15 @@ import 'package:flutter_quill/flutter_quill.dart'
 import 'app_theme.dart';
 import 'features/praise/presentation/praise_home_page.dart';
 
-class WorshipSlidesApp extends StatelessWidget {
-  const WorshipSlidesApp({super.key});
+class HanaSlideApp extends StatelessWidget {
+  const HanaSlideApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder(
       valueListenable: appThemeKind,
       builder: (context, kind, _) => MaterialApp(
-        title: 'Worship Slides',
+        title: '하나슬라이드',
         debugShowCheckedModeBanner: false,
         theme: kind.theme,
         // Quill 의 색·크기 팝업은 showDialog(앱 루트)로 열려 창 안 Localizations.override 밖이다.

@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/domain/worship_conti.dart';
-import 'package:worship_slides/src/features/praise/presentation/praise_home_page.dart';
+import 'package:hana_slide/src/features/praise/domain/worship_conti.dart';
+import 'package:hana_slide/src/features/praise/presentation/praise_home_page.dart';
 
 // 콘티 저장 창: 상태별 버튼·경고, Enter 동작. 스낵바·올리기 흐름은 실제 앱에서 확인한다.
 void main() {

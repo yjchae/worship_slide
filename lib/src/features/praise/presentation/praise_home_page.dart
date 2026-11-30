@@ -6183,7 +6183,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       try {
         return await _savePanelChannel.invokeMethod<String>(
           'showPptxSavePanel',
-          const {'title': '저장할 PPTX 파일 선택', 'fileName': 'worship_slides.pptx'},
+          const {'title': '저장할 PPTX 파일 선택', 'fileName': '하나슬라이드.pptx'},
         );
       } on MissingPluginException {
         // Fall through to file_picker for non-standard runners.
@@ -6193,7 +6193,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     await FilePicker.skipEntitlementsChecks();
     return FilePicker.saveFile(
       dialogTitle: '저장할 PPTX 파일 선택',
-      fileName: 'worship_slides.pptx',
+      fileName: '하나슬라이드.pptx',
       type: FileType.custom,
       allowedExtensions: ['pptx'],
     );

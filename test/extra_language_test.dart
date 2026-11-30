@@ -4,16 +4,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:worship_slides/src/features/bible/domain/bible_text_search.dart';
-import 'package:worship_slides/src/features/bible/domain/bible_verse.dart';
-import 'package:worship_slides/src/features/praise/data/praise_database.dart';
-import 'package:worship_slides/src/features/praise/data/worship_conti_repository.dart';
-import 'package:worship_slides/src/features/praise/domain/export_style.dart';
-import 'package:worship_slides/src/features/praise/domain/praise_song.dart';
-import 'package:worship_slides/src/features/praise/domain/staging_item.dart';
-import 'package:worship_slides/src/features/praise/presentation/praise_home_page.dart';
-import 'package:worship_slides/src/features/praise/presentation/slide_page_data.dart';
-import 'package:worship_slides/src/features/praise/presentation/slide_text_layout.dart';
+import 'package:hana_slide/src/features/bible/domain/bible_text_search.dart';
+import 'package:hana_slide/src/features/bible/domain/bible_verse.dart';
+import 'package:hana_slide/src/features/praise/data/praise_database.dart';
+import 'package:hana_slide/src/features/praise/data/worship_conti_repository.dart';
+import 'package:hana_slide/src/features/praise/domain/export_style.dart';
+import 'package:hana_slide/src/features/praise/domain/praise_song.dart';
+import 'package:hana_slide/src/features/praise/domain/staging_item.dart';
+import 'package:hana_slide/src/features/praise/presentation/praise_home_page.dart';
+import 'package:hana_slide/src/features/praise/presentation/slide_page_data.dart';
+import 'package:hana_slide/src/features/praise/presentation/slide_text_layout.dart';
 
 /// 추가 보조 언어(관객 화면 세 번째 줄): 페이지 짝짓기, 나누기·복사, 콘티 저장(DB version 18),
 /// .wsconti 왕복, 스타일 저장값.

@@ -16,5 +16,5 @@ Future<void> main() async {
   } catch (_) {}
   await loadThemeMode();
   UpdateService.cleanupWindowsLeftovers();
-  runApp(const WorshipSlidesApp());
+  runApp(const HanaSlideApp());
 }

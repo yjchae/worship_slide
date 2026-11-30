@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/domain/export_style.dart';
-import 'package:worship_slides/src/features/praise/domain/slide_media.dart';
-import 'package:worship_slides/src/features/praise/presentation/praise_home_page.dart';
-import 'package:worship_slides/src/features/praise/presentation/slide_page_data.dart';
-import 'package:worship_slides/src/features/praise/presentation/slide_render_view.dart';
+import 'package:hana_slide/src/features/praise/domain/export_style.dart';
+import 'package:hana_slide/src/features/praise/domain/slide_media.dart';
+import 'package:hana_slide/src/features/praise/presentation/praise_home_page.dart';
+import 'package:hana_slide/src/features/praise/presentation/slide_page_data.dart';
+import 'package:hana_slide/src/features/praise/presentation/slide_render_view.dart';
 
 // 발표 보기에서 동영상·음악·유튜브 페이지를 알아보게 하는 표시.
 void main() {

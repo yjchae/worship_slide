@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/presentation/presenter_pin_dialog.dart';
+import 'package:hana_slide/src/features/praise/presentation/presenter_pin_dialog.dart';
 
 void main() {
   Future<String?> Function() openDialog(WidgetTester tester) {

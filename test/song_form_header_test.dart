@@ -6,11 +6,11 @@ import 'package:flutter_test/flutter_test.dart';
 // ignore: depend_on_referenced_packages
 import 'package:sqflite_common/sqflite_logger.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:worship_slides/src/features/praise/data/praise_repository.dart';
-import 'package:worship_slides/src/features/praise/domain/page_format.dart';
-import 'package:worship_slides/src/features/praise/domain/praise_song.dart';
-import 'package:worship_slides/src/features/praise/domain/song_form.dart';
-import 'package:worship_slides/src/features/praise/presentation/praise_home_page.dart';
+import 'package:hana_slide/src/features/praise/data/praise_repository.dart';
+import 'package:hana_slide/src/features/praise/domain/page_format.dart';
+import 'package:hana_slide/src/features/praise/domain/praise_song.dart';
+import 'package:hana_slide/src/features/praise/domain/song_form.dart';
+import 'package:hana_slide/src/features/praise/presentation/praise_home_page.dart';
 
 /// 송폼 라벨이 붙은 곡의 발표 보기 머리줄(현재 슬라이드 + 라벨 배지 + '다음')이 좁은 창에서도 넘치지 않는다.
 void main() {

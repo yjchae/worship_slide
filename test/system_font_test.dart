@@ -4,8 +4,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/data/font_library.dart';
-import 'package:worship_slides/src/features/praise/presentation/lyrics_overlay_renderer.dart';
+import 'package:hana_slide/src/features/praise/data/font_library.dart';
+import 'package:hana_slide/src/features/praise/presentation/lyrics_overlay_renderer.dart';
 
 // PPT 가져오기 '이 PC 글꼴': name 테이블(모든 언어·TTC)·TTC 한 글꼴 떼기·시스템 폴더에서 이름으로 찾아 올리기.
 void main() {

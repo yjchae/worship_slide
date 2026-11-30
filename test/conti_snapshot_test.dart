@@ -3,15 +3,15 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:worship_slides/src/features/praise/data/praise_database.dart';
-import 'package:worship_slides/src/features/praise/data/praise_repository.dart';
-import 'package:worship_slides/src/features/praise/data/song_sync_repository.dart';
-import 'package:worship_slides/src/features/praise/data/sync_service.dart';
-import 'package:worship_slides/src/features/praise/data/sync_snapshot.dart';
-import 'package:worship_slides/src/features/praise/data/sync_store.dart';
-import 'package:worship_slides/src/features/praise/data/worship_conti_repository.dart';
-import 'package:worship_slides/src/features/praise/domain/praise_song.dart';
-import 'package:worship_slides/src/features/praise/domain/staging_item.dart';
+import 'package:hana_slide/src/features/praise/data/praise_database.dart';
+import 'package:hana_slide/src/features/praise/data/praise_repository.dart';
+import 'package:hana_slide/src/features/praise/data/song_sync_repository.dart';
+import 'package:hana_slide/src/features/praise/data/sync_service.dart';
+import 'package:hana_slide/src/features/praise/data/sync_snapshot.dart';
+import 'package:hana_slide/src/features/praise/data/sync_store.dart';
+import 'package:hana_slide/src/features/praise/data/worship_conti_repository.dart';
+import 'package:hana_slide/src/features/praise/domain/praise_song.dart';
+import 'package:hana_slide/src/features/praise/domain/staging_item.dart';
 
 /// 저장한 콘티는 라이브러리 곡이 바뀌어도(직접 수정·동기화) 저장 당시 그대로 불러온다.
 void main() {

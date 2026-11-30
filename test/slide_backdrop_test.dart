@@ -4,13 +4,13 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/data/worship_conti_repository.dart';
-import 'package:worship_slides/src/features/praise/domain/export_style.dart';
-import 'package:worship_slides/src/features/praise/domain/slide_background.dart';
-import 'package:worship_slides/src/features/praise/domain/slide_media.dart';
-import 'package:worship_slides/src/features/praise/presentation/lyrics_overlay_renderer.dart';
-import 'package:worship_slides/src/features/praise/presentation/slide_backdrop.dart';
-import 'package:worship_slides/src/features/praise/presentation/slide_page_data.dart';
+import 'package:hana_slide/src/features/praise/data/worship_conti_repository.dart';
+import 'package:hana_slide/src/features/praise/domain/export_style.dart';
+import 'package:hana_slide/src/features/praise/domain/slide_background.dart';
+import 'package:hana_slide/src/features/praise/domain/slide_media.dart';
+import 'package:hana_slide/src/features/praise/presentation/lyrics_overlay_renderer.dart';
+import 'package:hana_slide/src/features/praise/presentation/slide_backdrop.dart';
+import 'package:hana_slide/src/features/praise/presentation/slide_page_data.dart';
 
 const _style = ExportStyle(
   fontSize: 30,

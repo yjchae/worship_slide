@@ -1,9 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:worship_slides/src/features/bible/data/bible_repository.dart';
-import 'package:worship_slides/src/features/bible/domain/bible_text_search.dart';
-import 'package:worship_slides/src/features/bible/domain/bible_verse.dart';
-import 'package:worship_slides/src/features/praise/data/praise_database.dart';
+import 'package:hana_slide/src/features/bible/data/bible_repository.dart';
+import 'package:hana_slide/src/features/bible/domain/bible_text_search.dart';
+import 'package:hana_slide/src/features/bible/domain/bible_verse.dart';
+import 'package:hana_slide/src/features/praise/data/praise_database.dart';
 
 /// 성경 본문 검색: 띄어쓰기 무시·낱말 AND·범위·LIKE escape, 강조 위치, 여러 장 선택의 페이지 나누기.
 void main() {

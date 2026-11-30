@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/data/presenter_pin_store.dart';
+import 'package:hana_slide/src/features/praise/data/presenter_pin_store.dart';
 
 void main() {
   test('처음엔 4자리를 만들어 남기고, 다음엔 같은 값을 읽는다', () async {

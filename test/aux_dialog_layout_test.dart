@@ -1,21 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/presentation/conti_group_widgets.dart';
-import 'package:worship_slides/src/features/praise/presentation/ppt_layout_dialog.dart';
-import 'package:worship_slides/src/features/praise/domain/ppt_layout.dart';
-import 'package:worship_slides/src/features/praise/presentation/libreoffice_install_dialog.dart';
-import 'package:worship_slides/src/features/praise/presentation/cloud_conti_dialog.dart';
-import 'package:worship_slides/src/features/praise/presentation/presenter_pin_dialog.dart';
-import 'package:worship_slides/src/features/praise/presentation/conti_text_import_dialog.dart';
-import 'package:worship_slides/src/features/praise/presentation/page_template_dialog.dart';
-import 'package:worship_slides/src/features/praise/presentation/praise_home_page.dart';
-import 'package:worship_slides/src/features/praise/presentation/sync_dialog.dart';
-import 'package:worship_slides/src/features/praise/data/sync_service.dart';
-import 'package:worship_slides/src/features/praise/presentation/chord_edit_widgets.dart';
-import 'package:worship_slides/src/features/praise/presentation/chord_key_controls.dart';
-import 'package:worship_slides/src/features/praise/presentation/style_fields.dart';
-import 'package:worship_slides/src/features/praise/domain/praise_song.dart';
+import 'package:hana_slide/src/features/praise/presentation/conti_group_widgets.dart';
+import 'package:hana_slide/src/features/praise/presentation/ppt_layout_dialog.dart';
+import 'package:hana_slide/src/features/praise/domain/ppt_layout.dart';
+import 'package:hana_slide/src/features/praise/presentation/libreoffice_install_dialog.dart';
+import 'package:hana_slide/src/features/praise/presentation/cloud_conti_dialog.dart';
+import 'package:hana_slide/src/features/praise/presentation/presenter_pin_dialog.dart';
+import 'package:hana_slide/src/features/praise/presentation/conti_text_import_dialog.dart';
+import 'package:hana_slide/src/features/praise/presentation/page_template_dialog.dart';
+import 'package:hana_slide/src/features/praise/presentation/praise_home_page.dart';
+import 'package:hana_slide/src/features/praise/presentation/sync_dialog.dart';
+import 'package:hana_slide/src/features/praise/data/sync_service.dart';
+import 'package:hana_slide/src/features/praise/presentation/chord_edit_widgets.dart';
+import 'package:hana_slide/src/features/praise/presentation/chord_key_controls.dart';
+import 'package:hana_slide/src/features/praise/presentation/style_fields.dart';
+import 'package:hana_slide/src/features/praise/domain/praise_song.dart';
 
 void main() {
   final connectedService = SyncService()

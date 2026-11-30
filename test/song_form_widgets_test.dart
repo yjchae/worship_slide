@@ -1,14 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/app_theme.dart';
-import 'package:worship_slides/src/features/praise/domain/export_style.dart';
-import 'package:worship_slides/src/features/praise/domain/page_format.dart';
-import 'package:worship_slides/src/features/praise/domain/praise_song.dart';
-import 'package:worship_slides/src/features/praise/domain/song_form.dart';
-import 'package:worship_slides/src/features/praise/presentation/lyrics_editor_dialog.dart';
-import 'package:worship_slides/src/features/praise/presentation/lyrics_page_grid.dart';
-import 'package:worship_slides/src/features/praise/presentation/song_form_widgets.dart';
+import 'package:hana_slide/src/app_theme.dart';
+import 'package:hana_slide/src/features/praise/domain/export_style.dart';
+import 'package:hana_slide/src/features/praise/domain/page_format.dart';
+import 'package:hana_slide/src/features/praise/domain/praise_song.dart';
+import 'package:hana_slide/src/features/praise/domain/song_form.dart';
+import 'package:hana_slide/src/features/praise/presentation/lyrics_editor_dialog.dart';
+import 'package:hana_slide/src/features/praise/presentation/lyrics_page_grid.dart';
+import 'package:hana_slide/src/features/praise/presentation/song_form_widgets.dart';
 
 /// 송폼 편집 규칙(순수 함수)과 가사 수정 창의 송폼 칩 바·라벨 줄·순서 줄·확인 경고.
 void main() {

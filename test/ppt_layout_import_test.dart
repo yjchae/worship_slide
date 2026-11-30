@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/domain/page_element.dart';
-import 'package:worship_slides/src/features/praise/domain/ppt_layout.dart';
-import 'package:worship_slides/src/features/praise/presentation/ppt_layout_dialog.dart';
+import 'package:hana_slide/src/features/praise/domain/page_element.dart';
+import 'package:hana_slide/src/features/praise/domain/ppt_layout.dart';
+import 'package:hana_slide/src/features/praise/presentation/ppt_layout_dialog.dart';
 
 // PPT 를 편집 페이지로 가져오기: `ppt_tool layout` 계약 JSON(가짜) → 페이지·배경·요소·그룹, 결과 창(s6).
 void main() {

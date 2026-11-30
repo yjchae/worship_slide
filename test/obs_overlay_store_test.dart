@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/data/obs_overlay_store.dart';
+import 'package:hana_slide/src/features/praise/data/obs_overlay_store.dart';
 
 void main() {
   late Directory dir;

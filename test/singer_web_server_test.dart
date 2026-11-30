@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/data/singer_web_server.dart';
+import 'package:hana_slide/src/features/praise/data/singer_web_server.dart';
 
 const testPin = '1234';
 

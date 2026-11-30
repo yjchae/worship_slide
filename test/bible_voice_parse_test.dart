@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/bible/domain/bible_voice_parse.dart';
+import 'package:hana_slide/src/features/bible/domain/bible_voice_parse.dart';
 
 const versions = ['NIV', '개역개정', '새번역'];
 

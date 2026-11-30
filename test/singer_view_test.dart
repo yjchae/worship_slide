@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/presentation/singer_view_data.dart';
+import 'package:hana_slide/src/features/praise/presentation/singer_view_data.dart';
 
 void main() {
   test('싱어 화면 데이터는 현재·다음 페이지와 번호를 싣는다', () {

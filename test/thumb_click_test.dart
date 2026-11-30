@@ -2,7 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:worship_slides/src/features/praise/presentation/thumb_select.dart';
+import 'package:hana_slide/src/features/praise/presentation/thumb_select.dart';
 
 // 발표 보기 썸네일과 같은 겹침(빈 곳 탭 > 스크롤 > Draggable > 탭·더블탭)에서
 // 원클릭 = 고르기, 더블클릭 = 이동, 끌기 = 끌기가 서로 안 막는지 본다.
