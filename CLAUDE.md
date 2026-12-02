@@ -22,6 +22,7 @@ flutter test test/drive_sync_store_test.dart # 구글 드라이브 저장소(가
 flutter test test/db_backup_test.dart # 스키마 올리기 전 DB 자동 백업
 flutter test test/bible_search_test.dart # 성경 본문 검색(띄어쓰기 무시·범위·강조·페이지 나누기)
 flutter test test/bible_line_spacing_test.dart # 성경 줄 간격(bible_line_spacing) 저장·미리보기 줄 높이·넘침 + 찬양 낱말 단위 줄바꿈
+flutter test test/bible_panel_layout_test.dart test/bible_display_title_test.dart # 성경 '역본 나란히': 넘침·제목 크기·절 사이 틈·굵기·제목·보조·추가 색·리본 제목 크기·색 칸·보조 색 칸 + 제목(`이사야 19장 1~2절`·시편 `편`·`Isaiah 19:1-2`)·bible_layout/bible_accent_color JSON·PPTX payload 이름표
 flutter test test/bible_voice_parse_test.dart # 성경 음성 검색: 말 → 역본·책·장·절 (한글 수사·범위·이어 말하기·SRGS 문법)
 flutter test test/move_pages_test.dart # 발표 보기 페이지 옮기기·나누기
 flutter test test/conti_text_parse_test.dart # 콘티 한번에 넣기: 콘티 글 → 번호·제목·조·(or 곡) + 곡 찾기
@@ -55,6 +56,7 @@ python3 python/test_export_text.py       # 가사 줄바꿈 self-check (LibreOff
 python3 python/test_export_position.py   # 본문·제목 세로 미세 조정 self-check (LibreOffice 불필요)
 python3 python/test_export_page_format.py # 페이지별 글자 서식(page_styles) self-check (LibreOffice 불필요)
 python3 python/test_export_extra.py      # 추가 보조 언어(셋째 줄) 문단·색·크기 self-check (LibreOffice 불필요)
+python3 python/test_export_bible_panel.py # 성경 '역본 나란히'(bible_layout panel) 제목·구분선·이름표·강조색 번호·내어쓰기 self-check (LibreOffice 불필요)
 python3 python/test_split_language.py    # 한/보조 언어 줄 나누기 self-check (LibreOffice 불필요)
 python3 python/test_sheet_lyrics.py      # 악보 가사 추출 self-check (Tesseract 없으면 OCR 부분만 skip)
 python3 python/test_media.py             # PPT 안 동영상 꺼내기 self-check (LibreOffice 불필요)
@@ -408,6 +410,15 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
 - **성경 줄 간격** (기획 `.claude-office/work/20261125-2345-bible-line-spacing/`): `ExportStyle.bibleLineSpacing`(JSON `bible_line_spacing`, 배율 기본 1.0, 0.8~2.0, `fromJson`·`ExportStyleStore` 두 곳) = 리본 성경 탭 '본문' 묶음 '줄 간격 %'.
   성경 본문·보조·추가 줄의 지금 줄 높이(본문 1.25·보조 1.3)에 곱한다. 렌더러 네 곳(미리보기 `SlideTextLayout.bodySpan`·넘침 측정, macOS·Windows 발표 창, PPTX)이 같은 키를 읽고 찬양엔 안 쓴다.
   **줄바꿈은 낱말 단위**: Flutter 는 한글을 음절 사이에서 끊으므로 미리보기는 낱말 안에 word joiner(U+2060, `SlideTextLayout.keepWords`, 한글 음절 사이와 한글↔ASCII 숫자·영문 사이에만(`3천명`·`Jesus께서`) — 영문끼리·이모지·결합 문자·NFD 자모는 건드리지 않는다)를 넣는다 — 성경은 `_splitNum`, 찬양은 `bodySpan`(이중으로 넣지 않는다). 상자보다 긴 낱말만 억지로 끊는다
+- **성경 '역본 나란히' 레이아웃** (기획 `.claude-office/work/20261202-1945-bible-layout/`): `ExportStyle.bibleLayout`(`enum BibleLayout { classic, panel }`, JSON `bible_layout`, 모르는 값 = classic)·`bibleAccentColor`(JSON `bible_accent_color`, 기본 `#D9C27A`) — `fromJson`·`ExportStyleStore` 두 곳. 전역 값이고 classic 은 예전 모양 그대로.
+  panel = 왼쪽 위 제목(`bibleDisplayTitle`: `이사야 19장 1~2절`, 시편은 `편`, 한글 없는 책은 `Isaiah 19:1-2`) + 구분선 + 역본마다 이름표(강조색) 블록, 절 번호는 강조색·마침표 없음·내어쓰기, 보조·추가 블록은 본문 색 72% 를 배경에 섞은 색. **소제목(단락 제목)은 없다**(대표 결정 — DB·콘티 저장 형식 그대로).
+  PPTX 는 `python_bridge` 가 성경 항목에 `display_title`·`version_label`·`sub_label`·`extra_label` 을 싣고(참조를 `exportPresentation(bibleVersions:)` 로 못 풀면 제목 = 참조, 이름표 없음) `ppt_tool.py` `_add_bible_panel_slide` 가 글 상자·선으로 그린다(자동 축소 없음). 배치 수치는 기획 폴더 `01-디자인.md`.
+  발표 창은 panel 성경을 투명 `textOnly` PNG 로 구워 그림 페이지로 보낸다(`_presentablePage`, 배경은 네이티브가 깐다). 싱어·휴대폰·OBS 는 글 그대로 받는다.
+  제목 크기는 본문(`bibleFontSize`)과 따로 `biblePanelTitleFontSize`(JSON `bible_panel_title_font_size`, 기본 42, 16~120 clamp, `fromJson`·`ExportStyleStore` 두 곳; PPTX 는 키가 없으면 본문 × 1.4). 제목 상자 높이 = max(0.8in, 크기 × 1.25pt)이고 0.8in 를 넘은 만큼 구분선(1.35in)·본문 시작(1.6in)을 내린다(본문 끝 7.1in·자동 축소 없음 그대로).
+  제목 색도 따로 `biblePanelTitleTextColor`(JSON `bible_panel_title_text_color`, 기본 null = 본문 색 `bibleTextColor` 을 따름 — null 이면 JSON 에 안 쓴다, `fromJson`·`ExportStyleStore` 두 곳, 화면은 `effectiveBiblePanelTitleColor`; PPTX 도 키가 없으면 본문 색).
+  보조·추가 블록 색도 따로 `biblePanelSubTextColor`·`biblePanelExtraTextColor`(JSON `bible_panel_sub_text_color`·`bible_panel_extra_text_color`, 기본 null = 본문 색 72%, null 이면 JSON 에 안 쓴다, 화면은 `effectiveBiblePanelSubColor`·`effectiveBiblePanelExtraColor` → `panelBlocks`). 주 역본 블록은 `bibleTextColor`. 찬양과 같이 쓰는 `englishTextColor`·`extraTextColor` 는 panel 에 안 쓰인다.
+  절 사이 틈 = 그 블록 글자 크기 × 0.4(둘째 절부터·번호 있는 줄만, PPTX `spcBef`). 굵기: 제목·본문·절 번호는 보통(w400), 역본 이름표만 굵게(미리보기·발표 w600, PPTX bold).
+  리본 성경 탭: '레이아웃' 묶음 = 모양·강조색(panel 일 때만). 제목 크기·색은 따로 칸을 두지 않고 **'제목' 묶음의 크기 칸·색 칸 하나씩**이 panel 이면 `biblePanelTitleFontSize`(16~120)·`effectiveBiblePanelTitleColor`(바꾸면 `biblePanelTitleTextColor`)를, classic 이면 `bibleTitleFontSize`(8~28)·`bibleTitleTextColor` 를 보이고 바꾼다(panel 제목은 표시 스위치와 무관하게 늘 보여 두 칸은 안 잠근다. 한 번 바꾼 panel 제목 색을 '본문 색 따르기'로 되돌리는 칸은 없다). 본문 '색상' 줄의 보조·추가 칸도 같은 방식 — panel 이면 `effectiveBiblePanelSub/ExtraColor` 를 보이고 `biblePanelSub/ExtraTextColor` 를 바꾸며, classic 이면 찬양 공통 `englishTextColor`·`extraTextColor`(칸을 새로 만들지 않는다). panel 에서 '제목' 묶음의 나머지(표시·위치·미세 조정)와 본문 위치·정렬은 흐리게 잠근다(한 번만 흐림, 안내 '역본 나란히에서는 제목 크기·색만 바꿀 수 있습니다.').
 - **발표 보기 성경 본문 역본 바꾸기** (기획 `planning/conti-tree-dnd-version/`, A 단계): 현재 슬라이드가 성경 페이지(자동 여백 제외)일 때만 머리줄 '역본 ○○ ▾' 칩이 나온다. 고르면 `_changeBibleVersion` 이 그 항목의 참조 앞 역본·본문을 새 역본 같은 장으로 다시 만들고(`switchBibleVersion`, `bible_text_search.dart` 순수 함수 — 그 역본에 없는 절은 참조에서 빼고 알림, 하나도 없으면 안 바꿈), 보조·추가 칸은 **전역** `bibleSubVersion`/`bibleExtraVersion` 기준으로 다시 읽는다(새 주 역본과 같으면 비고, 되돌리면 다시 찬다). uid·배경·메모·그룹·위치는 그대로, 보던 슬라이드는 슬라이드 키로 다시 찾고 `_sendCurrentSlide` 로 관객 화면에 반영. 66권이 아닌 역본은 메뉴에서 비활성(`_bibleBookCounts`). 손으로 고친 본문은 구별할 수 없어 확인창 대신 스낵바 '되돌리기'·⌘/Ctrl+Z 로 돌린다 — `_moveUndo`/`_undoSeq` 스택을 같이 써서(직전 1회, 그 사이 콘티가 바뀌었으면 되돌리지 않고 알림) 엉뚱한 삭제·옮기기가 먼저 돌아가지 않는다. 항목 스냅샷이 바뀔 뿐이라 저장·`.wsconti`·PPTX 는 그대로. 읽는 사이 항목이 고쳐졌으면 덮지 않는다. `test/bible_version_switch_test.dart`
 - **성경 음성 검색** (기획 `planning/bible-voice-search/plan.md`): 발표 보기 툴바의 말하는 사람 아이콘. 켜 두면 계속 듣고
   "다니엘 3장 1절에서 10절"·"시편 107편 5절"·"17절"(앞 책·장 이어 말하기)을 들으면 그 구절 페이지를 **현재 페이지 바로 뒤**에 넣는다

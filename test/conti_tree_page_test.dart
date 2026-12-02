@@ -183,13 +183,16 @@ void main() {
     expect(find.text('틀 관리'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('design-tab-bible')));
     await settle(tester);
+    // 성경 탭 맨 앞은 '레이아웃' 묶음 — 본문 묶음을 연다.
+    await tester.tap(find.byKey(const ValueKey('design-group-bible-1')));
+    await settle(tester);
     expect(find.text('줄 간격 %'), findsOneWidget);
     expect(find.text('가로 정렬'), findsOneWidget);
     expect(tester.takeException(), isNull);
     for (final entry in <String, int>{
       'common': 5,
       'song': 2,
-      'bible': 2,
+      'bible': 3,
     }.entries) {
       await tester.tap(find.byKey(ValueKey('design-tab-${entry.key}')));
       await settle(tester);
@@ -200,7 +203,7 @@ void main() {
       }
     }
     // Tab 으로 리본 슬라이더에 들어가면 발표 중 ←/→ 를 빼앗긴다 — 리본은 Tab 순서에서 빠진다.
-    await tester.tap(find.byKey(const ValueKey('design-group-bible-0')));
+    await tester.tap(find.byKey(const ValueKey('design-group-bible-1')));
     await settle(tester);
     bool inSlider(FocusNode n) =>
         n.context?.findAncestorWidgetOfExactType<Slider>() != null;
@@ -220,6 +223,8 @@ void main() {
     await tester.tap(find.text('발표 보기'));
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('design-tab-bible')));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('design-group-bible-1')));
     await settle(tester);
     final bar = find.byKey(const ValueKey('design-group-scrollbar'));
     final controller = tester.widget<Scrollbar>(bar).controller!;

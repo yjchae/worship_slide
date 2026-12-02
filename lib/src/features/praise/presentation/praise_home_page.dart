@@ -133,6 +133,7 @@ class _SlideInfo {
     this.chordSong,
     this.pageFormat,
     this.formText = '',
+    this.bibleHeader,
   });
   final int stagingUid;
   final String mainText;
@@ -161,6 +162,8 @@ class _SlideInfo {
   final PageEntry? pageFormat;
   // 이 페이지 송폼 라벨 글(`V2,PC`). 발표 보기·싱어만 쓴다 — 관객 쪽 SlidePageData 로는 안 간다.
   final String formText;
+  // 성경 '역본 나란히' 제목·이름표. 관객 화면·미리보기만 쓴다.
+  final BibleHeader? bibleHeader;
   List<SectionLabel> get formLabels => labelsFromText(formText);
 
   /// 전역 [base] 위에 항목 배경과 이 페이지 서식을 입힌 스타일.
@@ -1460,6 +1463,13 @@ class _PraiseHomePageState extends State<PraiseHomePage>
             pageIndexInItem: 0,
             background: background,
             pageFormat: format?.forText(item.text),
+            bibleHeader: bibleHeaderFor(
+              reference: item.reference,
+              subText: item.subText,
+              extraText: item.extraText,
+              style: _style,
+              versions: _bibleVersions,
+            ),
           ),
         );
         // 말씀 다음이 말씀이면 빈 페이지 삽입 안 함
@@ -1492,6 +1502,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     // 항목·배경은 바뀔 때 새 객체로 갈아 끼우므로 identity 로 충분하다.
     final signature = Object.hash(
       identityHashCode(_style),
+      identityHashCode(_bibleVersions), // '역본 나란히' 이름표
       Object.hashAll([
         for (final e in _stagingItems) ...[e.uid, identityHashCode(e.item)],
       ]),
@@ -1528,6 +1539,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
         totalPages: slides.length,
         style: slide.styleOn(_style),
         imagePath: slide.imagePath,
+        bibleHeader: slide.bibleHeader,
       );
       if (SlideTextLayout.overflows(page)) {
         counts.update(slides[i].stagingUid, (n) => n + 1, ifAbsent: () => 1);
@@ -1577,11 +1589,14 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       media: slide?.media,
       mediaGroup: slide == null ? null : _mediaGroupOf(slide.stagingUid),
       backdrop: _backdropFor(slide, checkFile: true),
+      bibleHeader: slide?.bibleHeader,
     );
   }
 
   /// 발표 창에 보낼 페이지. 배경 영상이 걸린 페이지면 가사 PNG 를 구워 싣는다
   /// (못 구우면 평소 슬라이드). 다음 페이지 것도 미리 굽기 시작한다 — 넘길 때 기다리지 않게.
+  /// 성경 '역본 나란히' 페이지도 같은 PNG(투명 바탕)로 구워 그림 페이지로 보낸다 — 발표 창은 이 모양을
+  /// 모르고, 그림 페이지는 배경 색·그림 위에 얹힌다. 못 구우면 기본 모양 글 페이지.
   ///
   /// [isStale] 이 있으면 아직 안 구운 페이지는 잠깐 기다렸다가, 그 사이 더 새 요청이 왔으면
   /// 굽지 않고 null — 디자인 슬라이더를 끄는 동안 값마다 1920x1080 PNG 를 굽지 않게.
@@ -1592,7 +1607,9 @@ class _PraiseHomePageState extends State<PraiseHomePage>
   }) async {
     final page = _buildSlidePageData(index, slides);
     final backdrop = page.backdrop;
-    if (backdrop == null) return page;
+    bool baked(SlidePageData p) =>
+        p.backdrop != null || SlideTextLayout.isPanel(p);
+    if (!baked(page)) return page;
     if (isStale != null && !_lyricsOverlays.isCached(page)) {
       await Future<void>.delayed(const Duration(milliseconds: 60));
       if (isStale()) return null;
@@ -1600,7 +1617,15 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     final overlay = await _lyricsOverlays.render(page);
     if (index + 1 < slides.length) {
       final next = _buildSlidePageData(index + 1, slides);
-      if (next.backdrop != null) unawaited(_lyricsOverlays.render(next));
+      if (baked(next)) unawaited(_lyricsOverlays.render(next));
+    }
+    if (backdrop == null) {
+      if (overlay == null) {
+        unawaited(
+          AppLogger.instance.info('[overlay] 성경 역본 나란히 PNG 없음 — 기본 모양으로 보냄'),
+        );
+      }
+      return overlay == null ? page : page.withImage(overlay);
     }
     return page.withBackdrop(
       overlay == null ? null : backdrop.withOverlay(overlay),
@@ -6145,6 +6170,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
             .toList(),
         pageFormats: [for (final e in effective) live[e.uid]],
         style: _style,
+        bibleVersions: _bibleVersions,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(
@@ -8113,6 +8139,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                                         previewBackground,
                                       ),
                                       previewItem: previewItem,
+                                      bibleVersions: _bibleVersions,
                                     ),
                               offeringDesign: _offeringDesign,
                               onEditOffering: _editOfferingDesign,
@@ -11905,7 +11932,88 @@ class _DesignRibbonState extends State<_DesignRibbon> {
   // ── 성경 본문 ──
 
   List<_RibbonGroup> _bibleGroups() {
+    final panel = _style.bibleLayout == BibleLayout.panel;
+    // '역본 나란히'에서 안 쓰는 칸은 숨기지 않고 흐리게 잠근다(리본이 출렁이지 않게).
+    Widget panelLock(Widget child, String message) => panel
+        ? Tooltip(
+            message: message,
+            child: IgnorePointer(child: Opacity(opacity: 0.38, child: child)),
+          )
+        : child;
+    const unused = '역본 나란히에서는 쓰지 않습니다.';
+    // 반대로 '역본 나란히'에서만 쓰는 칸(강조색)은 기본 모양에서 흐리게.
+    Widget panelOnly(Widget child) => IgnorePointer(
+      ignoring: !panel,
+      child: Opacity(opacity: panel ? 1 : 0.38, child: child),
+    );
+    // 제목 크기·색 칸은 하나 — 값만 레이아웃을 따른다(역본 나란히 제목은 다른 키).
+    final title = _titleGroup(
+      visible: _style.showBibleTitle,
+      fontSize: panel
+          ? _style.biblePanelTitleFontSize
+          : _style.bibleTitleFontSize,
+      minFontSize: panel ? 16 : 8,
+      maxFontSize: panel ? 120 : 28,
+      lockOthers: panel
+          ? (w) => panelLock(w, '역본 나란히에서는 제목 크기·색만 바꿀 수 있습니다.')
+          : null,
+      color: panel
+          ? _style.effectiveBiblePanelTitleColor
+          : _style.bibleTitleTextColor,
+      horizontal: _style.bibleTitleHorizontalPosition,
+      vertical: _style.bibleTitleVerticalPosition,
+      offsetY: _style.bibleTitleOffsetY,
+      onVisible: (v) => _update(_style.copyWith(showBibleTitle: v)),
+      onFontSize: (v) => _update(
+        panel
+            ? _style.copyWith(biblePanelTitleFontSize: v)
+            : _style.copyWith(bibleTitleFontSize: v),
+      ),
+      onColor: (c) => _update(
+        panel
+            ? _style.copyWith(biblePanelTitleTextColor: c)
+            : _style.copyWith(bibleTitleTextColor: c),
+      ),
+      onHorizontal: (v) =>
+          _update(_style.copyWith(bibleTitleHorizontalPosition: v)),
+      onVertical: (v) =>
+          _update(_style.copyWith(bibleTitleVerticalPosition: v)),
+      onOffsetY: (v) => _update(_style.copyWith(bibleTitleOffsetY: v)),
+    );
     return [
+      _RibbonGroup(
+        label: '레이아웃',
+        columns: [
+          _column([
+            _PropertyRow(
+              label: '모양',
+              child: _OptionSegments<BibleLayout>(
+                values: BibleLayout.values,
+                selected: _style.bibleLayout,
+                labelOf: (v) => switch (v) {
+                  BibleLayout.classic => '기본',
+                  BibleLayout.panel => '역본 나란히',
+                },
+                onSelected: (v) => _update(_style.copyWith(bibleLayout: v)),
+              ),
+            ),
+            _PropertyRow(
+              label: '강조색',
+              child: panelOnly(
+                ColorField(
+                  caption: '이름표·번호',
+                  dialogTitle: '강조색 (역본 이름표·절 번호)',
+                  color: _style.bibleAccentColor,
+                  colors: widget.textSwatches,
+                  onSelected: (c) =>
+                      _update(_style.copyWith(bibleAccentColor: c)),
+                ),
+              ),
+            ),
+            if (panel) const _HintText('제목은 늘 위에, 본문은 왼쪽 정렬로 고정됩니다.'),
+          ]),
+        ],
+      ),
       _RibbonGroup(
         label: '본문',
         columns: [
@@ -11934,19 +12042,39 @@ class _DesignRibbonState extends State<_DesignRibbon> {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  // 보조·추가 색은 찬양과 같은 값이다(렌더러가 한 키로 읽는다).
+                  // 보조·추가 색: 기본 모양은 찬양과 같은 값(렌더러가 한 키로 읽는다),
+                  // '역본 나란히'는 그 모양 전용 키(없으면 본문 색 72%)를 보이고 바꾼다.
                   Expanded(
                     child: ColorField(
                       caption: '보조',
-                      dialogTitle: '보조 역본 색상 (찬양과 공통)',
-                      color: _style.englishTextColor,
+                      dialogTitle: panel
+                          ? '보조 역본 색상 (역본 나란히)'
+                          : '보조 역본 색상 (찬양과 공통)',
+                      color: panel
+                          ? _style.effectiveBiblePanelSubColor
+                          : _style.englishTextColor,
                       colors: widget.textSwatches,
-                      onSelected: (c) =>
-                          _update(_style.copyWith(englishTextColor: c)),
+                      onSelected: (c) => _update(
+                        panel
+                            ? _style.copyWith(biblePanelSubTextColor: c)
+                            : _style.copyWith(englishTextColor: c),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 6),
-                  Expanded(child: _extraColorField()),
+                  Expanded(
+                    child: panel
+                        ? ColorField(
+                            caption: '추가',
+                            dialogTitle: '추가 역본 색상 (역본 나란히)',
+                            color: _style.effectiveBiblePanelExtraColor,
+                            colors: widget.textSwatches,
+                            onSelected: (c) => _update(
+                              _style.copyWith(biblePanelExtraTextColor: c),
+                            ),
+                          )
+                        : _extraColorField(),
+                  ),
                 ],
               ),
             ),
@@ -11971,14 +12099,15 @@ class _DesignRibbonState extends State<_DesignRibbon> {
                     ),
             ),
           ], width: _threeColorColumnWidth),
-          ..._positionColumns(
+          for (final c in _positionColumns(
             vertical: _style.bibleTextPosition,
             offsetY: _style.bibleTextOffsetY,
             align: _style.bibleTextAlign,
             onVertical: (v) => _update(_style.copyWith(bibleTextPosition: v)),
             onOffsetY: (v) => _update(_style.copyWith(bibleTextOffsetY: v)),
             onAlign: (v) => _update(_style.copyWith(bibleTextAlign: v)),
-          ),
+          ))
+            panelLock(c, unused),
           _column([
             _PropertyRow(
               label: '추가 역본',
@@ -12036,22 +12165,7 @@ class _DesignRibbonState extends State<_DesignRibbon> {
           ]),
         ],
       ),
-      _titleGroup(
-        visible: _style.showBibleTitle,
-        fontSize: _style.bibleTitleFontSize,
-        color: _style.bibleTitleTextColor,
-        horizontal: _style.bibleTitleHorizontalPosition,
-        vertical: _style.bibleTitleVerticalPosition,
-        offsetY: _style.bibleTitleOffsetY,
-        onVisible: (v) => _update(_style.copyWith(showBibleTitle: v)),
-        onFontSize: (v) => _update(_style.copyWith(bibleTitleFontSize: v)),
-        onColor: (c) => _update(_style.copyWith(bibleTitleTextColor: c)),
-        onHorizontal: (v) =>
-            _update(_style.copyWith(bibleTitleHorizontalPosition: v)),
-        onVertical: (v) =>
-            _update(_style.copyWith(bibleTitleVerticalPosition: v)),
-        onOffsetY: (v) => _update(_style.copyWith(bibleTitleOffsetY: v)),
-      ),
+      title,
     ];
   }
 
@@ -12203,38 +12317,49 @@ class _DesignRibbonState extends State<_DesignRibbon> {
     required ValueChanged<HorizontalPosition> onHorizontal,
     required ValueChanged<VerticalTextPosition> onVertical,
     required ValueChanged<double> onOffsetY,
+    double minFontSize = 8,
+    double maxFontSize = 28,
+    // 주면 크기·색 칸만 빼고 모든 칸을 이것으로 잠근다(성경 '역본 나란히').
+    Widget Function(Widget)? lockOthers,
   }) {
-    Widget lockable(Widget child) => IgnorePointer(
-      ignoring: !visible,
-      child: Opacity(opacity: visible ? 1 : 0.38, child: child),
+    // 잠긴 칸은 한 번만 흐리게 — '역본 나란히' 잠금이 제목 표시 잠금을 대신한다.
+    Widget lockable(Widget child) =>
+        lockOthers?.call(child) ??
+        IgnorePointer(
+          ignoring: !visible,
+          child: Opacity(opacity: visible ? 1 : 0.38, child: child),
+        );
+    // '역본 나란히' 제목은 표시 스위치와 상관없이 늘 보이므로 크기·색 칸은 안 잠근다.
+    Widget styleRow(Widget child) =>
+        lockOthers == null ? lockable(child) : child;
+    final sizeRow = _PropertyRow(
+      label: '크기',
+      child: _FontSizeField(
+        value: fontSize,
+        min: minFontSize,
+        max: maxFontSize,
+        onChanged: onFontSize,
+      ),
     );
 
     return _RibbonGroup(
       label: '제목',
       columns: [
         _column([
-          _PropertyRow(
-            label: '제목 표시',
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: SizedBox(
-                height: 26,
-                child: _compactSwitch(visible, onVisible),
-              ),
-            ),
-          ),
-          lockable(
+          (lockOthers ?? (Widget w) => w)(
             _PropertyRow(
-              label: '크기',
-              child: _FontSizeField(
-                value: fontSize,
-                min: 8,
-                max: 28,
-                onChanged: onFontSize,
+              label: '제목 표시',
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: SizedBox(
+                  height: 26,
+                  child: _compactSwitch(visible, onVisible),
+                ),
               ),
             ),
           ),
-          lockable(
+          styleRow(sizeRow),
+          styleRow(
             _PropertyRow(
               label: '색상',
               child: ColorField(
@@ -12815,10 +12940,16 @@ class _HintText extends StatelessWidget {
 // ── PreviewBox ────────────────────────────────────────────────────────────
 
 class _PreviewBox extends StatelessWidget {
-  const _PreviewBox({required this.style, required this.previewItem});
+  const _PreviewBox({
+    required this.style,
+    required this.previewItem,
+    this.bibleVersions = const [],
+  });
 
   final ExportStyle style;
   final StagingItem? previewItem;
+  // 성경 '역본 나란히' 제목·이름표를 풀 역본 목록. 비면 제목 = 참조, 이름표 없음.
+  final List<String> bibleVersions;
 
   @override
   Widget build(BuildContext context) {
@@ -12895,6 +13026,16 @@ class _PreviewBox extends StatelessWidget {
               totalPages: 1,
               style: style,
               imagePath: imagePath,
+              bibleHeader: switch (previewItem) {
+                final BibleStagingItem b => bibleHeaderFor(
+                  reference: b.reference,
+                  subText: b.subText,
+                  extraText: b.extraText,
+                  style: style,
+                  versions: bibleVersions,
+                ),
+                _ => null,
+              },
             ),
           ),
         ),
@@ -15963,6 +16104,7 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
       imagePath: info.imagePath,
       media: info.media,
       backdrop: _backdropFor(info),
+      bibleHeader: info.bibleHeader,
     );
   }
 

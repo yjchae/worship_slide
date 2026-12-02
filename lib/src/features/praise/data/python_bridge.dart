@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
+import '../../bible/domain/bible_text_search.dart';
+import '../../bible/domain/bible_voice_parse.dart' show composeHangul;
 import '../domain/export_style.dart';
 import '../domain/page_format.dart';
 import '../domain/ppt_layout.dart';
@@ -396,18 +398,50 @@ class PythonBridge {
     // stagingItems 와 같은 순서의 페이지 서식(없으면 null). 생략하면 서식 없음.
     List<PageFormat?>? pageFormats,
     required ExportStyle style,
+    // 성경 참조(`역본 책 장:절`)를 풀 역본 이름 목록. 비면 성경 제목은 참조 그대로, 이름표 없음.
+    List<String> bibleVersions = const [],
   }) async {
     final payload = exportPayload(
       outputPath: outputPath,
       stagingItems: stagingItems,
       pageFormats: pageFormats,
       style: style,
+      bibleVersions: bibleVersions,
     );
 
     final result = await _runTool(['export', payload]);
 
     final json = jsonDecode(result.stdout as String) as Map<String, dynamic>;
     return json['output_path'] as String;
+  }
+
+  /// 성경 '역본 나란히' 레이아웃용 제목·이름표. 참조를 못 풀면 제목 = 참조, 이름표는 모두 ''.
+  static Map<String, String> _bibleLabels(
+    String reference,
+    String subText,
+    String extraText,
+    ExportStyle style,
+    List<String> versions,
+  ) {
+    final ref = parseBibleReference(reference, versions);
+    if (ref == null) {
+      return {
+        'display_title': reference,
+        'version_label': '',
+        'sub_label': '',
+        'extra_label': '',
+      };
+    }
+    return {
+      'display_title': bibleDisplayTitle(ref.book, ref.chapter, ref.verses),
+      'version_label': composeHangul(ref.version),
+      'sub_label': subText.trim().isEmpty
+          ? ''
+          : composeHangul(style.bibleSubVersion),
+      'extra_label': extraText.trim().isEmpty
+          ? ''
+          : composeHangul(style.bibleExtraVersion),
+    };
   }
 
   /// `ppt_tool export` 에 넘길 JSON. 곡은 제목·원본·보조·추가 보조 가사만 싣는다 —
@@ -420,6 +454,7 @@ class PythonBridge {
     stagingItems,
     List<PageFormat?>? pageFormats,
     required ExportStyle style,
+    List<String> bibleVersions = const [],
   }) {
     return jsonEncode({
       'output_path': outputPath,
@@ -445,6 +480,13 @@ class PythonBridge {
               'lyrics': text,
               'english_lyrics': subText,
               'extra_lyrics': extraText,
+              ..._bibleLabels(
+                reference,
+                subText,
+                extraText,
+                style,
+                bibleVersions,
+              ),
             },
           BlankStagingItem(
             :final mainText,

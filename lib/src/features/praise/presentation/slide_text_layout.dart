@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../domain/export_style.dart';
@@ -156,6 +158,224 @@ class SlideTextLayout {
     );
   }
 
+  // ── 성경 '역본 나란히'(BibleLayout.panel) ── 인치. PPTX(`ppt_tool.py` `_PANEL_*`)와 같은 값.
+  static const double panelSide = 0.6;
+  static const double panelTitleTop = 0.45;
+  static const double panelTitleH = 0.8;
+  static const double panelRuleY = 1.35;
+  static const double panelBodyTop = 1.6;
+  static const double panelBodyBottom = 7.1;
+  static const double panelBodyW = slideW - panelSide * 2;
+
+  /// 제목 상자 높이(인치). 제목이 커지면 상자가 자라고 구분선·본문 시작이 그만큼 내려간다(본문 아래는 고정).
+  static double panelTitleHeight(ExportStyle style) =>
+      math.max(panelTitleH, style.biblePanelTitleFontSize * 1.25 / 72);
+
+  static double panelRuleYFor(ExportStyle style) =>
+      panelRuleY + (panelTitleHeight(style) - panelTitleH);
+
+  static double panelBodyTopFor(ExportStyle style) =>
+      panelBodyTop + (panelTitleHeight(style) - panelTitleH);
+
+  static bool isPanel(SlidePageData data) =>
+      data.isBible && data.style.bibleLayout == BibleLayout.panel;
+
+  /// 절 줄 `1. 본문` → ('1', '본문'). 번호 꼴이 아니면 번호 없이 줄 전체(PPTX 와 같은 규칙).
+  static final _verseLine = RegExp(r'^(\d+)\.\s*(.*)$');
+
+  @visibleForTesting
+  static (String, String) panelVerse(String line) {
+    final m = _verseLine.firstMatch(line.trim());
+    return m == null ? ('', line.trim()) : (m.group(1)!, m.group(2)!);
+  }
+
+  /// 역본 블록(본문 → 보조 → 추가): 이름표('' = 없음)·절 줄·글자·번호·이름표 스타일·번호 칸 폭.
+  /// 글이 빈 블록은 뺀다. [fontScale] 은 이름표·번호·틈까지 같이 줄인다(제목·구분선은 안 탐).
+  @visibleForTesting
+  static List<
+    ({
+      String label,
+      List<(String, String)> lines,
+      TextStyle text,
+      TextStyle number,
+      TextStyle labelStyle,
+      double numberW,
+      double verseGap,
+    })
+  >
+  panelBlocks(
+    SlidePageData data, {
+    double fontScale = 1,
+    bool originalOnly = false,
+  }) {
+    final style = data.style;
+    final header = data.bibleHeader;
+    final body = style.bibleFontSize;
+    final spacing = style.bibleLineSpacing;
+    final sources = [
+      (
+        header?.label ?? '',
+        data.mainText,
+        body,
+        style.bibleTextColor,
+        _mainHeight,
+        false,
+      ),
+      if (showsSub(data))
+        (
+          header?.subLabel ?? '',
+          data.englishText,
+          style.subFontSizeFor(isBible: true),
+          style.effectiveBiblePanelSubColor,
+          _subHeight,
+          true,
+        ),
+      if (showsExtra(data))
+        (
+          header?.extraLabel ?? '',
+          data.extraText,
+          style.extraFontSizeFor(isBible: true),
+          style.effectiveBiblePanelExtraColor,
+          _subHeight,
+          true,
+        ),
+    ];
+    TextStyle ts(Color color, double size, double? height, FontWeight w) =>
+        TextStyle(
+          color: color,
+          fontSize: size * fontScale,
+          fontFamily: style.fontFamily,
+          fontWeight: w,
+          height: height,
+        );
+    return [
+      for (final (label, text, size, color, height, hideable) in sources)
+        if (text.trim().isNotEmpty)
+          () {
+            Color c(Color v) =>
+                originalOnly && hideable ? Colors.transparent : v;
+            return (
+              label: label,
+              lines: [
+                for (final line in text.split('\n'))
+                  if (line.trim().isNotEmpty) panelVerse(line),
+              ],
+              text: ts(c(color), size, height * spacing, FontWeight.w400),
+              number: ts(
+                c(style.bibleAccentColor),
+                size * 0.75,
+                height * spacing,
+                FontWeight.w400,
+              ),
+              labelStyle: ts(
+                c(style.bibleAccentColor),
+                body * 0.6,
+                _mainHeight,
+                FontWeight.w600,
+              ),
+              numberW: size * 1.7 * fontScale,
+              verseGap: size * _panelVerseGap * fontScale,
+            );
+          }(),
+    ];
+  }
+
+  /// '역본 나란히' 본문 영역(이름표·번호·내어쓴 본문). 폭은 [panelBodyW], 위에서부터 쌓는다.
+  static Widget panelBody(
+    SlidePageData data, {
+    double fontScale = 1,
+    bool originalOnly = false,
+  }) {
+    final blocks = panelBlocks(
+      data,
+      fontScale: fontScale,
+      originalOnly: originalOnly,
+    );
+    final body = data.style.bibleFontSize * fontScale;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var b = 0; b < blocks.length; b++) ...[
+          if (b > 0) SizedBox(height: body * _panelBlockGap),
+          if (blocks[b].label.isNotEmpty) ...[
+            Text(blocks[b].label, style: blocks[b].labelStyle, softWrap: false),
+            SizedBox(height: body * _panelLabelGap),
+          ],
+          for (final (i, (number, verse)) in blocks[b].lines.indexed) ...[
+            if (_gapBefore(i, number)) SizedBox(height: blocks[b].verseGap),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                SizedBox(
+                  width: blocks[b].numberW,
+                  child: Text(
+                    number,
+                    style: blocks[b].number,
+                    softWrap: false,
+                    overflow: TextOverflow.visible,
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    keepWords(verse),
+                    style: blocks[b].text,
+                    textAlign: TextAlign.left,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+
+  static const double _panelBlockGap = 0.8;
+  static const double _panelLabelGap = 0.3;
+
+  /// 한 블록 안 절 사이 틈 = 블록 글자 크기 × 이 값(PPTX space_before 와 같은 값).
+  static const double _panelVerseGap = 0.4;
+
+  /// 둘째 절부터, 번호 있는 줄 앞에만 틈을 둔다(이어진 줄·첫 절 앞은 없음).
+  static bool _gapBefore(int index, String number) =>
+      index > 0 && number.isNotEmpty;
+
+  /// '역본 나란히' 본문 영역 높이 대비 글자 높이.
+  static double _panelHeightRatio(SlidePageData data, double scale) {
+    final blocks = panelBlocks(data, fontScale: scale);
+    if (blocks.isEmpty) return 0;
+    final body = data.style.bibleFontSize * scale;
+    double measure(String text, TextStyle style, double maxWidth) {
+      final p = TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: maxWidth);
+      final h = p.height;
+      p.dispose();
+      return h;
+    }
+
+    var height = (blocks.length - 1) * body * _panelBlockGap;
+    for (final b in blocks) {
+      if (b.label.isNotEmpty) {
+        height +=
+            measure(b.label, b.labelStyle, double.infinity) +
+            body * _panelLabelGap;
+      }
+      for (final (i, (number, verse)) in b.lines.indexed) {
+        if (_gapBefore(i, number)) height += b.verseGap;
+        height += measure(
+          keepWords(verse),
+          b.text,
+          panelBodyW * 72 - b.numberW,
+        );
+      }
+    }
+    return height / ((panelBodyBottom - panelBodyTopFor(data.style)) * 72);
+  }
+
   static bool showsSub(SlidePageData data) =>
       data.style.includeEnglishLyrics && data.englishText.isNotEmpty;
 
@@ -177,6 +397,7 @@ class SlideTextLayout {
   /// 글자 크기를 [scale] 배로 했을 때 가사 상자 높이 대비 글자 높이.
   static double _heightRatio(SlidePageData data, double scale) {
     if (data.imagePath != null) return 0;
+    if (isPanel(data)) return _panelHeightRatio(data, scale);
     if (data.mainText.isEmpty && !showsSub(data) && !showsExtra(data)) {
       return 0;
     }
@@ -255,6 +476,10 @@ class SlideTextLayout {
       style.includeEnglishLyrics,
       style.includeExtraLyrics,
       data.isBible ? style.bibleLineSpacing : 1.0,
+      // '역본 나란히'만 이름표·제목 크기가 본문 높이를 바꾼다.
+      isPanel(data),
+      isPanel(data) ? data.bibleHeader : null,
+      isPanel(data) ? style.biblePanelTitleFontSize : null,
     );
   }
 

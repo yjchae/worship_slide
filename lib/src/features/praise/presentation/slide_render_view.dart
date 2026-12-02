@@ -218,6 +218,8 @@ class SlideRenderView extends StatelessWidget {
       );
     }
 
+    if (SlideTextLayout.isPanel(data)) return _buildBiblePanel(backgroundImage);
+
     final bodyTextPosition = isBible
         ? style.bibleTextPosition
         : style.textPosition;
@@ -349,6 +351,98 @@ class SlideRenderView extends StatelessWidget {
                     ),
                   ),
                 ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// 성경 '역본 나란히': 왼쪽 위 제목 + 구분선 + 역본 블록. 위치·정렬·미세 조정·제목 디자인 값은 안 쓴다.
+  /// 넘치면 본문 블록만 줄이고 제목·구분선은 그대로다.
+  Widget _buildBiblePanel(File? backgroundImage) {
+    final style = data.style;
+    const side = SlideTextLayout.panelSide;
+    const bodyW = SlideTextLayout.panelBodyW;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth;
+        final h = constraints.maxHeight;
+        if (!w.isFinite || !h.isFinite || w <= 0 || h <= 0) {
+          return const SizedBox.shrink();
+        }
+        final fontScale = h / (_slideH * 72);
+        double x(double inch) => w * inch / _slideW;
+        double y(double inch) => h * inch / _slideH;
+        final rule = fontScale; // 1pt
+        return Container(
+          color: textOnly ? null : style.backgroundColor,
+          child: Stack(
+            clipBehavior: Clip.hardEdge,
+            children: [
+              if (backgroundImage != null)
+                Positioned.fill(
+                  child: Image.file(backgroundImage, fit: BoxFit.cover),
+                ),
+              Positioned(
+                left: x(side),
+                top: y(SlideTextLayout.panelTitleTop),
+                width: x(bodyW),
+                height: y(SlideTextLayout.panelTitleHeight(style)),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    data.bibleHeader?.title ?? data.title ?? '',
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(
+                      color: style.effectiveBiblePanelTitleColor,
+                      fontSize: style.biblePanelTitleFontSize * fontScale,
+                      fontFamily: style.fontFamily,
+                      fontWeight: FontWeight.w400,
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: x(side),
+                top: y(SlideTextLayout.panelRuleYFor(style)) - rule / 2,
+                width: x(bodyW),
+                height: rule,
+                child: ColoredBox(
+                  color: style.bibleTextColor.withValues(
+                    alpha: style.bibleTextColor.a * 0.25,
+                  ),
+                ),
+              ),
+              Positioned(
+                left: x(side),
+                top: y(SlideTextLayout.panelBodyTopFor(style)),
+                width: x(bodyW),
+                height: y(
+                  SlideTextLayout.panelBodyBottom -
+                      SlideTextLayout.panelBodyTopFor(style),
+                ),
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.topLeft,
+                    child: SizedBox(
+                      width: x(bodyW),
+                      child: DefaultTextStyle(
+                        style: const TextStyle(),
+                        child: SlideTextLayout.panelBody(
+                          data,
+                          fontScale: fontScale * SlideTextLayout.fitScale(data),
+                          originalOnly: data.originalOnly,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ],
           ),
         );

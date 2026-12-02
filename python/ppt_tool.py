@@ -20,6 +20,7 @@ from pathlib import Path
 from lxml import etree
 from pptx import Presentation
 from pptx.dml.color import RGBColor
+from pptx.enum.shapes import MSO_CONNECTOR
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.oxml.ns import qn
 from pptx.oxml.xmlchemy import OxmlElement
@@ -1805,14 +1806,14 @@ def _set_run_font(run, font_name="Pretendard"):
         font.set("typeface", font_name)
 
 
-def _style_run(run, font_size, color, font_name):
+def _style_run(run, font_size, color, font_name, bold=True):
     _set_run_font(run, font_name)
     run.font.size = font_size
-    run.font.bold = True
+    run.font.bold = bold
     run.font.color.rgb = color
 
 
-def _add_line_break(paragraph, font_size, color, font_name):
+def _add_line_break(paragraph, font_size, color, font_name, bold=True):
     """문단 안 줄바꿈(<a:br/>).
 
     <a:br> 에도 글꼴·크기를 넣는다. 비워 두면 줄 높이가 기본 18pt 로 잡혀서
@@ -1821,7 +1822,7 @@ def _add_line_break(paragraph, font_size, color, font_name):
     br = paragraph._p.add_br()
     rpr = br.get_or_add_rPr()
     rpr.set("sz", str(int(round(font_size.pt * 100))))
-    rpr.set("b", "1")
+    rpr.set("b", "1" if bold else "0")
     # CT_TextCharacterProperties 는 fill 이 latin/ea/cs 보다 먼저 와야 한다.
     fill = OxmlElement("a:solidFill")
     srgb = OxmlElement("a:srgbClr")
@@ -1834,7 +1835,7 @@ def _add_line_break(paragraph, font_size, color, font_name):
         rpr.append(font)
 
 
-def _add_text_run(paragraph, text, font_size, color, font_name="Pretendard"):
+def _add_text_run(paragraph, text, font_size, color, font_name="Pretendard", bold=True):
     """한 문단에 여러 줄을 넣는다.
 
     줄바꿈은 반드시 <a:br/> 로 넣는다. 한 run 의 <a:t> 안에 날 줄바꿈 문자를
@@ -1844,10 +1845,10 @@ def _add_text_run(paragraph, text, font_size, color, font_name="Pretendard"):
     lines = _normalize_ppt_text(text).split("\n")
     for index, line in enumerate(lines):
         if index:
-            _add_line_break(paragraph, font_size, color, font_name)
+            _add_line_break(paragraph, font_size, color, font_name, bold)
         run = paragraph.add_run()
         run.text = line
-        _style_run(run, font_size, color, font_name)
+        _style_run(run, font_size, color, font_name, bold)
 
 
 def _format_bible_paragraph(paragraph, text_align, font_size):
@@ -2042,6 +2043,15 @@ def add_song_slides(prs, song, style, background=None):
 
         slide = prs.slides.add_slide(prs.slide_layouts[6])
         _apply_slide_background(slide, style, background)
+        if is_bible and style.get("bible_layout") == "panel":
+            _add_bible_panel_slide(
+                slide, song, style, background,
+                page,
+                english_page if include_english_lyrics else "",
+                extra_page if include_extra_lyrics else "",
+                (text_color, font_size, english_size, extra_size),
+            )
+            continue
         lyrics_box_top, lyrics_box_height = _lyrics_box_vertical_layout(
             style, is_bible
         )
@@ -2096,6 +2106,148 @@ def add_song_slides(prs, song, style, background=None):
 
         if show_song_title and song.get("title"):
             _add_title_textbox(slide, song.get("title", ""), style, is_bible=is_bible, font_name=font_name)
+
+
+# 성경 '역본 나란히'(bible_layout == "panel") 배치(인치). Dart 미리보기 panel 배치와 같은 값.
+_PANEL_SIDE = 0.6
+_PANEL_TITLE_TOP = 0.45
+_PANEL_TITLE_HEIGHT = 0.8
+_PANEL_RULE_Y = 1.35
+_PANEL_BODY_TOP = 1.6
+_PANEL_BODY_BOTTOM = 7.1
+_PANEL_VERSE_LINE = re.compile(r"^(\d+)\.\s*(.*)$")
+
+
+def _blend_color(color, background_hex, opacity):
+    """[color] 를 불투명도 [opacity] 로 배경 색 위에 섞은 RGBColor.
+
+    ponytail: 배경 그림이 있어도 배경 색과 섞는다 — 반투명(a:alpha)은 뷰어마다 달라서.
+    """
+    bg = parse_hex_color(background_hex)
+    return RGBColor(*(round(c * opacity + b * (1 - opacity)) for c, b in zip(color, bg)))
+
+
+def _no_inset(frame):
+    frame.margin_left = frame.margin_right = 0
+    frame.margin_top = frame.margin_bottom = 0
+
+
+def _add_bible_panel_slide(slide, song, style, background, page, sub_page, extra_page,
+                           text_style):
+    """성경 '역본 나란히': 왼쪽 위 제목 + 구분선 + 역본마다 이름표·강조색 절 번호·내어쓴 본문.
+
+    모두 글 상자·선이라 PowerPoint 에서 고칠 수 있다. 자동 축소는 없다(기본 모양과 같다).
+    시안처럼 굵게 하지 않는다 — 이름표만 굵게.
+    """
+    text_color, font_size, sub_size, extra_size = text_style
+    font_name = style.get("font_family", "Pretendard")
+    body_pt = font_size.pt
+    accent = parse_hex_color(style.get("bible_accent_color") or "#D9C27A")
+    bg_hex = _resolve_background(style, background)[1]
+    width = _SLIDE_W - _PANEL_SIDE * 2
+    # 제목 크기는 본문과 따로. 키가 없는 예전 payload 는 본문 × 1.4.
+    title_pt = float(style.get("bible_panel_title_font_size") or body_pt * 1.4)
+    # 제목이 0.8in 상자보다 크면 상자를 크기 × 1.25pt 로 키우고 구분선·본문 시작을 그만큼 내린다(본문 끝 7.1in 고정).
+    title_height = max(_PANEL_TITLE_HEIGHT, title_pt * 1.25 / 72)
+    shift = title_height - _PANEL_TITLE_HEIGHT
+    rule_y = _PANEL_RULE_Y + shift
+    body_top = _PANEL_BODY_TOP + shift
+
+    # 제목 색은 따로 정했으면 그 색, 아니면 본문 색.
+    title_hex = style.get("bible_panel_title_text_color")
+    title_color = parse_hex_color(title_hex) if title_hex else text_color
+    title_box = slide.shapes.add_textbox(
+        Inches(_PANEL_SIDE), Inches(_PANEL_TITLE_TOP),
+        Inches(width), Inches(title_height),
+    )
+    title_frame = title_box.text_frame
+    _no_inset(title_frame)
+    title_frame.word_wrap = False
+    title_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
+    title_para = title_frame.paragraphs[0]
+    title_para.alignment = PP_ALIGN.LEFT
+    _add_text_run(
+        title_para, song.get("display_title") or song.get("title", ""),
+        Pt(title_pt), title_color, font_name, bold=False,
+    )
+
+    rule = slide.shapes.add_connector(
+        MSO_CONNECTOR.STRAIGHT,
+        Inches(_PANEL_SIDE), Inches(rule_y),
+        Inches(_SLIDE_W - _PANEL_SIDE), Inches(rule_y),
+    )
+    rule.line.width = Pt(1)
+    rule.line.color.rgb = _blend_color(text_color, bg_hex, 0.25)
+
+    body_box = slide.shapes.add_textbox(
+        Inches(_PANEL_SIDE), Inches(body_top),
+        Inches(width), Inches(_PANEL_BODY_BOTTOM - body_top),
+    )
+    frame = body_box.text_frame
+    _no_inset(frame)
+    frame.word_wrap = True
+    frame.vertical_anchor = MSO_ANCHOR.TOP
+
+    # 보조·추가 블록 색은 따로 정했으면 그 색(불투명), 아니면 본문 색 72% 를 배경에 섞은 값.
+    def block_color(key):
+        value = style.get(key)
+        return parse_hex_color(value) if value else _blend_color(text_color, bg_hex, 0.72)
+
+    blocks = [
+        (song.get("version_label", ""), page, font_size, text_color),
+        (song.get("sub_label", ""), sub_page, Pt(sub_size), block_color("bible_panel_sub_text_color")),
+        (song.get("extra_label", ""), extra_page, Pt(extra_size), block_color("bible_panel_extra_text_color")),
+    ]
+    line_spacing = _bible_line_spacing(style)
+    first_paragraph = True
+
+    def next_paragraph():
+        nonlocal first_paragraph
+        if first_paragraph:
+            first_paragraph = False
+            return frame.paragraphs[0]
+        return frame.add_paragraph()
+
+    block_gap = None
+    for label, text, size, color in blocks:
+        lines = [line.strip() for line in _normalize_ppt_text(text).splitlines() if line.strip()]
+        if not lines:
+            continue
+        if label:
+            paragraph = next_paragraph()
+            paragraph.alignment = PP_ALIGN.LEFT
+            paragraph.space_after = Pt(body_pt * 0.3)
+            if block_gap:
+                paragraph.space_before = block_gap
+            _add_text_run(paragraph, label, Pt(body_pt * 0.6), accent, font_name)
+            block_gap = None
+        seen_verse = False
+        for line in lines:
+            paragraph = next_paragraph()
+            # 번호 칸 = 블록 글자 × 1.7 내어쓰기(a:pPr marL·indent). 번호 뒤 탭이 내어쓴 자리로 간다.
+            # _format_bible_paragraph 의 margin_left 는 python-pptx 에 없는 속성이라 XML 에 안 실린다.
+            paragraph.alignment = PP_ALIGN.LEFT
+            hanging = Pt(size.pt * 1.7)
+            ppr = paragraph._p.get_or_add_pPr()
+            ppr.set("marL", str(hanging))
+            ppr.set("indent", str(-hanging))
+            if line_spacing != 1.0:
+                paragraph.line_spacing = line_spacing
+            match = _PANEL_VERSE_LINE.match(line)
+            number, verse = (match.group(1), match.group(2)) if match else ("", line)
+            if block_gap:
+                paragraph.space_before = block_gap
+                block_gap = None
+            elif number and seen_verse:
+                # 절 사이 틈 = 블록 글자 × 0.4 (둘째 절부터, 이어진 줄·블록 첫 절은 없음)
+                paragraph.space_before = Pt(size.pt * 0.4)
+            seen_verse = seen_verse or bool(number)
+            if number:
+                run = paragraph.add_run()
+                run.text = number
+                _style_run(run, Pt(size.pt * 0.75), accent, font_name, bold=False)
+            _add_text_run(paragraph, "\t" + verse, size, color, font_name, bold=False)
+        block_gap = Pt(body_pt * 0.8)
 
 
 def add_image_slides(prs, item, style, background=None):

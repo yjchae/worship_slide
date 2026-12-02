@@ -100,6 +100,27 @@ double clampLineSpacing(double value) => value.clamp(0.8, 2.0).toDouble();
 double parseLineSpacing(Object? value, double fallback) =>
     value is num ? clampLineSpacing(value.toDouble()) : fallback;
 
+/// 성경 슬라이드 모양. classic = 예전 모양, panel = 제목·구분선 + 역본마다 이름표 블록.
+enum BibleLayout { classic, panel }
+
+const Color kDefaultBibleAccentColor = Color(0xFFD9C27A);
+
+/// '역본 나란히' 제목 글자 크기(pt). 기본 = 기본 성경 본문 30 × 1.4.
+const kDefaultBiblePanelTitleFontSize = 42.0;
+
+double clampBiblePanelTitleFontSize(double value) =>
+    value.clamp(16.0, 120.0).toDouble();
+
+/// 저장된 panel 제목 크기를 읽는다. 없거나 숫자가 아니면 기본값.
+double parseBiblePanelTitleFontSize(Object? value) => value is num
+    ? clampBiblePanelTitleFontSize(value.toDouble())
+    : kDefaultBiblePanelTitleFontSize;
+
+BibleLayout parseBibleLayout(Object? name) => BibleLayout.values.firstWhere(
+  (e) => e.name == name,
+  orElse: () => BibleLayout.classic,
+);
+
 class ExportStyle {
   const ExportStyle({
     required this.fontSize,
@@ -143,6 +164,12 @@ class ExportStyle {
     this.bibleSubFontRatio = kDefaultSubFontRatio,
     this.bibleExtraFontRatio = kDefaultExtraFontRatio,
     this.bibleLineSpacing = kDefaultBibleLineSpacing,
+    this.bibleLayout = BibleLayout.classic,
+    this.bibleAccentColor = kDefaultBibleAccentColor,
+    this.biblePanelTitleFontSize = kDefaultBiblePanelTitleFontSize,
+    this.biblePanelTitleTextColor,
+    this.biblePanelSubTextColor,
+    this.biblePanelExtraTextColor,
   });
 
   final double fontSize;
@@ -218,6 +245,32 @@ class ExportStyle {
   /// 성경 본문·보조·추가 줄 간격 배율(0.8~2.0). 찬양엔 안 쓴다.
   final double bibleLineSpacing;
 
+  /// 성경 슬라이드 모양(전역). panel 일 때 이름표·절 번호는 [bibleAccentColor].
+  final BibleLayout bibleLayout;
+  final Color bibleAccentColor;
+
+  /// panel 제목 글자 크기(pt, 16~120). 본문 크기([bibleFontSize])와 따로.
+  final double biblePanelTitleFontSize;
+
+  /// panel 제목 글자 색. null 이면 본문 색([bibleTextColor])을 따른다.
+  final Color? biblePanelTitleTextColor;
+
+  Color get effectiveBiblePanelTitleColor =>
+      biblePanelTitleTextColor ?? bibleTextColor;
+
+  /// panel 보조·추가 역본 블록 본문 색. null 이면 본문 색([bibleTextColor])의 72% 불투명.
+  final Color? biblePanelSubTextColor;
+  final Color? biblePanelExtraTextColor;
+
+  Color get _panelDimColor =>
+      bibleTextColor.withValues(alpha: bibleTextColor.a * 0.72);
+
+  Color get effectiveBiblePanelSubColor =>
+      biblePanelSubTextColor ?? _panelDimColor;
+
+  Color get effectiveBiblePanelExtraColor =>
+      biblePanelExtraTextColor ?? _panelDimColor;
+
   /// 보조 줄 글자 크기(pt). 설교 부제처럼 [englishFontSize] 를 정했으면 그 값이 이긴다.
   double subFontSizeFor({required bool isBible}) =>
       englishFontSize ??
@@ -270,6 +323,15 @@ class ExportStyle {
       'bible_sub_font_ratio': bibleSubFontRatio,
       'bible_extra_font_ratio': bibleExtraFontRatio,
       'bible_line_spacing': bibleLineSpacing,
+      'bible_layout': bibleLayout.name,
+      'bible_accent_color': colorToHex(bibleAccentColor),
+      'bible_panel_title_font_size': biblePanelTitleFontSize,
+      if (biblePanelTitleTextColor != null)
+        'bible_panel_title_text_color': colorToHex(biblePanelTitleTextColor!),
+      if (biblePanelSubTextColor != null)
+        'bible_panel_sub_text_color': colorToHex(biblePanelSubTextColor!),
+      if (biblePanelExtraTextColor != null)
+        'bible_panel_extra_text_color': colorToHex(biblePanelExtraTextColor!),
     };
   }
 
@@ -376,6 +438,23 @@ class ExportStyle {
         json['bible_line_spacing'],
         kDefaultBibleLineSpacing,
       ),
+      bibleLayout: parseBibleLayout(json['bible_layout']),
+      bibleAccentColor: parseHexColor(
+        json['bible_accent_color'] as String?,
+        kDefaultBibleAccentColor,
+      ),
+      biblePanelTitleFontSize: parseBiblePanelTitleFontSize(
+        json['bible_panel_title_font_size'],
+      ),
+      biblePanelTitleTextColor: tryParseHexColor(
+        json['bible_panel_title_text_color'] as String?,
+      ),
+      biblePanelSubTextColor: tryParseHexColor(
+        json['bible_panel_sub_text_color'] as String?,
+      ),
+      biblePanelExtraTextColor: tryParseHexColor(
+        json['bible_panel_extra_text_color'] as String?,
+      ),
     );
   }
 
@@ -421,6 +500,12 @@ class ExportStyle {
     double? bibleSubFontRatio,
     double? bibleExtraFontRatio,
     double? bibleLineSpacing,
+    BibleLayout? bibleLayout,
+    Color? bibleAccentColor,
+    double? biblePanelTitleFontSize,
+    Object? biblePanelTitleTextColor = _sentinel,
+    Object? biblePanelSubTextColor = _sentinel,
+    Object? biblePanelExtraTextColor = _sentinel,
   }) {
     return ExportStyle(
       fontSize: fontSize ?? this.fontSize,
@@ -482,6 +567,20 @@ class ExportStyle {
       bibleLineSpacing: clampLineSpacing(
         bibleLineSpacing ?? this.bibleLineSpacing,
       ),
+      bibleLayout: bibleLayout ?? this.bibleLayout,
+      bibleAccentColor: bibleAccentColor ?? this.bibleAccentColor,
+      biblePanelTitleFontSize: clampBiblePanelTitleFontSize(
+        biblePanelTitleFontSize ?? this.biblePanelTitleFontSize,
+      ),
+      biblePanelTitleTextColor: identical(biblePanelTitleTextColor, _sentinel)
+          ? this.biblePanelTitleTextColor
+          : biblePanelTitleTextColor as Color?,
+      biblePanelSubTextColor: identical(biblePanelSubTextColor, _sentinel)
+          ? this.biblePanelSubTextColor
+          : biblePanelSubTextColor as Color?,
+      biblePanelExtraTextColor: identical(biblePanelExtraTextColor, _sentinel)
+          ? this.biblePanelExtraTextColor
+          : biblePanelExtraTextColor as Color?,
     );
   }
 

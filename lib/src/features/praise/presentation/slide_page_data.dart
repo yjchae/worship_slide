@@ -1,11 +1,46 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../../bible/domain/bible_text_search.dart';
+import '../../bible/domain/bible_voice_parse.dart' show composeHangul;
 import '../data/font_library.dart';
 import '../domain/export_style.dart';
 import '../domain/slide_media.dart';
 import 'media_player_html.dart';
 import 'slide_backdrop.dart';
+
+/// 성경 '역본 나란히' 머리 정보: 제목(`이사야 19장 1~2절`)과 역본 이름표(본문·보조·추가, '' = 이름표 없음).
+typedef BibleHeader = ({
+  String title,
+  String label,
+  String subLabel,
+  String extraLabel,
+});
+
+/// 성경 항목의 [BibleHeader]. 참조를 못 풀면 제목 = 참조 전체, 이름표는 모두 ''.
+/// 보조·추가 이름표는 전역 역본([ExportStyle.bibleSubVersion]·`bibleExtraVersion`)이고 그 글이 비면 ''.
+BibleHeader bibleHeaderFor({
+  required String reference,
+  required String subText,
+  required String extraText,
+  required ExportStyle style,
+  required List<String> versions,
+}) {
+  final ref = parseBibleReference(reference, versions);
+  if (ref == null) {
+    return (title: reference, label: '', subLabel: '', extraLabel: '');
+  }
+  return (
+    title: bibleDisplayTitle(ref.book, ref.chapter, ref.verses),
+    label: composeHangul(ref.version),
+    subLabel: subText.trim().isEmpty
+        ? ''
+        : composeHangul(style.bibleSubVersion),
+    extraLabel: extraText.trim().isEmpty
+        ? ''
+        : composeHangul(style.bibleExtraVersion),
+  );
+}
 
 class SlidePageData {
   const SlidePageData({
@@ -22,6 +57,7 @@ class SlidePageData {
     this.mediaGroup,
     this.backdrop,
     this.originalOnly = false,
+    this.bibleHeader,
   });
 
   final String mainText;
@@ -49,6 +85,9 @@ class SlidePageData {
   /// 원본만 보이기(발표 보기·설교자 화면). 보조·추가 보조 줄은 자리만 차지하고 안 보인다.
   /// 화면에 그릴 때만 쓰고 발표 창 JSON 에는 싣지 않는다.
   final bool originalOnly;
+
+  /// 성경 '역본 나란히' 제목·이름표. 화면에 그릴 때만 쓰고 발표 창 JSON 에는 싣지 않는다(발표 창은 구운 PNG).
+  final BibleHeader? bibleHeader;
 
   /// 발표 창에 실제로 보낼 배경 영상(가사 PNG 까지 준비된 것).
   SlideBackdrop? get _sentBackdrop =>
@@ -105,19 +144,28 @@ class SlidePageData {
   String toJsonString() => jsonEncode(toJson());
 
   /// 같은 페이지에 배경 영상만 바꿔 끼운 것(가사 PNG 를 구운 뒤 발표 창에 보낼 때).
-  SlidePageData withBackdrop(SlideBackdrop? value) => SlidePageData(
-    mainText: mainText,
-    englishText: englishText,
-    extraText: extraText,
-    title: title,
-    isBible: isBible,
-    pageIndex: pageIndex,
-    totalPages: totalPages,
-    style: style,
-    imagePath: imagePath,
-    media: media,
-    mediaGroup: mediaGroup,
-    backdrop: value,
-    originalOnly: originalOnly,
-  );
+  SlidePageData withBackdrop(SlideBackdrop? value) =>
+      _copy(imagePath: imagePath, backdrop: value);
+
+  /// 같은 페이지를 구운 그림 [path] 로 보낼 때('역본 나란히' 성경 → 발표 창). 발표 창에 보내는 사본에만 쓴다.
+  SlidePageData withImage(String path) =>
+      _copy(imagePath: path, backdrop: backdrop);
+
+  SlidePageData _copy({String? imagePath, SlideBackdrop? backdrop}) =>
+      SlidePageData(
+        mainText: mainText,
+        englishText: englishText,
+        extraText: extraText,
+        title: title,
+        isBible: isBible,
+        pageIndex: pageIndex,
+        totalPages: totalPages,
+        style: style,
+        imagePath: imagePath,
+        media: media,
+        mediaGroup: mediaGroup,
+        backdrop: backdrop,
+        originalOnly: originalOnly,
+        bibleHeader: bibleHeader,
+      );
 }

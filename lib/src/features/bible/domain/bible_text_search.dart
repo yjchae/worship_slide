@@ -1,4 +1,5 @@
 import 'bible_verse.dart';
+import 'bible_voice_parse.dart' show composeHangul;
 
 /// 본문 검색 범위. 구약·신약은 역본의 책 순서(= 정경 순서) 앞 39권 / 뒤 27권으로 가른다.
 enum BibleSearchScope {
@@ -210,6 +211,32 @@ String buildBibleReference(
       ? '${verses.first}-${verses.last}'
       : verses.join(',');
   return '$version $book $chapter:$verseStr';
+}
+
+/// 성경 '역본 나란히' 레이아웃 제목. 한글 책 이름이면 `이사야 19장 1~2절`(시편은 `편`,
+/// 떨어진 절 `9,11`, 섞이면 `1~3,5`), 아니면 `Isaiah 19:1-2`. [verses] 는 정렬·중복 제거해 쓴다.
+String bibleDisplayTitle(String book, int chapter, List<int> verses) {
+  book = composeHangul(book);
+  final korean = RegExp('[가-힣]').hasMatch(book);
+  final sorted = verses.toSet().toList()..sort();
+  final dash = korean ? '~' : '-';
+  final parts = <String>[];
+  for (var i = 0; i < sorted.length; i++) {
+    var j = i;
+    while (j + 1 < sorted.length && sorted[j + 1] == sorted[j] + 1) {
+      j++;
+    }
+    parts.add(i == j ? '${sorted[i]}' : '${sorted[i]}$dash${sorted[j]}');
+    i = j;
+  }
+  final verseStr = parts.join(',');
+  if (!korean) {
+    return verseStr.isEmpty ? '$book $chapter' : '$book $chapter:$verseStr';
+  }
+  final unit = book == '시편' ? '편' : '장';
+  return verseStr.isEmpty
+      ? '$book $chapter$unit'
+      : '$book $chapter$unit $verseStr절';
 }
 
 /// 성경 항목 하나의 본문 역본을 [newVersion] 으로 바꾼 결과(참조·본문·그 역본에 없어 빠진 절).

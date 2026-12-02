@@ -155,6 +155,23 @@ class ExportStyleStore {
         json['bible_line_spacing'],
         kDefaultBibleLineSpacing,
       ),
+      bibleLayout: parseBibleLayout(json['bible_layout']),
+      bibleAccentColor: parseHexColor(
+        json['bible_accent_color'] as String?,
+        kDefaultBibleAccentColor,
+      ),
+      biblePanelTitleFontSize: parseBiblePanelTitleFontSize(
+        json['bible_panel_title_font_size'],
+      ),
+      biblePanelTitleTextColor: tryParseHexColor(
+        json['bible_panel_title_text_color'] as String?,
+      ),
+      biblePanelSubTextColor: tryParseHexColor(
+        json['bible_panel_sub_text_color'] as String?,
+      ),
+      biblePanelExtraTextColor: tryParseHexColor(
+        json['bible_panel_extra_text_color'] as String?,
+      ),
     );
   }
 

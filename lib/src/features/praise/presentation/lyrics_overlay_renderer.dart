@@ -14,6 +14,7 @@ import 'slide_page_data.dart';
 import 'slide_render_view.dart';
 
 /// 배경 영상 위에 얹을 가사 PNG 를 굽는다(배경 없이 글자만, 1920x1080 투명).
+/// 성경 '역본 나란히' 페이지도 이걸로 굽는다 — 발표 창이 그림 페이지로 받아 배경 색·그림 위에 얹는다.
 ///
 /// 미리보기와 같은 [SlideRenderView] 를 화면 밖에서 그려 찍으므로 위치·크기가 미리보기와 같다.
 /// 파일 이름 = 페이지 내용·스타일의 해시라 같은 페이지는 한 번만 굽는다.
@@ -26,7 +27,7 @@ class LyricsOverlayRenderer {
   static const int height = 1080;
 
   /// 그리는 방식이 바뀌면 올린다(예전 파일을 다시 쓰지 않게).
-  static const int _renderVersion = 1;
+  static const int _renderVersion = 2; // 2: 성경 역본 나란히 절 사이 틈·보통 굵기
 
   final Future<Directory> Function() _directory;
   Directory? _dir;
@@ -88,6 +89,8 @@ class LyricsOverlayRenderer {
         'extra': page.extraText,
         'title': page.title,
         'bible': page.isBible,
+        if (page.bibleHeader case final h?)
+          'header': [h.title, h.label, h.subLabel, h.extraLabel],
         'style': page.style.toJson(),
       }),
     ),
