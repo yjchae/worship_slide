@@ -71,6 +71,8 @@ class _LyricsEditorDialogState extends State<LyricsEditorDialog> {
   static _EditorView _lastView = _EditorView.table;
 
   late final TextEditingController _titleController;
+  // 콘티 전용 모드의 표시 제목(발표 보기·관객 화면·PPTX). 비우면 곡 제목으로 돌아간다.
+  late final TextEditingController _contiTitleController;
   late _EditorView _view = _lastView;
 
   /// 언어별 저장 형식 글. 원본은 [_original].
@@ -149,6 +151,9 @@ class _LyricsEditorDialogState extends State<LyricsEditorDialog> {
     super.initState();
     final song = widget.song;
     _titleController = TextEditingController(text: song?.title ?? '');
+    _contiTitleController = TextEditingController(
+      text: song?.displayTitle ?? '',
+    );
     _original = song?.lyrics ?? '';
     _chordText = song?.chordLyrics;
     _chordKey = song?.chordKey;
@@ -190,6 +195,7 @@ class _LyricsEditorDialogState extends State<LyricsEditorDialog> {
   @override
   void dispose() {
     _titleController.dispose();
+    _contiTitleController.dispose();
     _tableFocus.dispose();
     _suggestTimer?.cancel();
     _hintTimer?.cancel();
@@ -1170,8 +1176,13 @@ class _LyricsEditorDialogState extends State<LyricsEditorDialog> {
     }
     final songForm = _formToSave();
     if (widget.contiOnly && song != null) {
+      final shown = _contiTitleController.text.trim();
       Navigator.of(context).pop((
         song.copyWith(
+          // 곡 제목에서 만든 제목과 같으면 따로 두지 않는다(라이브러리 제목 정리 규칙을 계속 따라가게).
+          contiTitle: shown == PraiseSong.cleanDisplayTitle(song.title)
+              ? null
+              : shown,
           lyrics: _original,
           englishLyrics: _texts[_subLanguage] ?? '',
           extraLyrics: _hasExtra
@@ -1400,9 +1411,17 @@ class _LyricsEditorDialogState extends State<LyricsEditorDialog> {
             const SizedBox(width: 14),
             Expanded(
               child: widget.contiOnly
-                  ? Text(
-                      '${widget.song?.displayTitle ?? ''} · 이번 콘티에만 적용됩니다',
-                      overflow: TextOverflow.ellipsis,
+                  ? TextField(
+                      controller: _contiTitleController,
+                      decoration: InputDecoration(
+                        labelText: '표시 제목 (이번 콘티에만 적용)',
+                        hintText: PraiseSong.cleanDisplayTitle(
+                          widget.song?.title ?? '',
+                        ),
+                        helperText: '비우면 곡 제목으로 표시됩니다',
+                        isDense: true,
+                        border: const OutlineInputBorder(),
+                      ),
                     )
                   : TextField(
                       controller: _titleController,

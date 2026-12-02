@@ -196,6 +196,7 @@ class WorshipContiRepository {
             'song_chord_accidental': item.song.chordAccidental.dbValue,
             // 송폼 스냅샷(싱어·발표자 화면 전용). 라이브러리 곡을 따라가지 않는다.
             'song_form': SongForm.encode(item.song.songForm),
+            'song_display_title': item.song.contiTitle,
           };
         } else if (item is BibleStagingItem) {
           row = {
@@ -410,6 +411,7 @@ class WorshipContiRepository {
         final transpose = readTranspose(row['song_transpose']);
         final accidental = ChordAccidental.fromDb(row['song_chord_accidental']);
         final storedForm = SongForm.parse(row['song_form']);
+        final contiTitle = _nonEmpty(row['song_display_title']);
         final song = baseSong == null
             ? PraiseSong(
                 id: songId,
@@ -423,6 +425,7 @@ class WorshipContiRepository {
                 chordTranspose: transpose,
                 chordAccidental: accidental,
                 songForm: storedForm,
+                contiTitle: contiTitle,
               )
             : (storedLyrics != null
                   ? PraiseSong(
@@ -439,10 +442,12 @@ class WorshipContiRepository {
                       chordTranspose: transpose,
                       chordAccidental: accidental,
                       songForm: storedForm,
+                      contiTitle: contiTitle,
                     )
                   : baseSong.copyWith(
                       chordTranspose: transpose,
                       chordAccidental: accidental,
+                      contiTitle: contiTitle,
                     ));
         result.add((uid: uid++, item: SongStagingItem(song)));
       } else if (type == 'bible') {

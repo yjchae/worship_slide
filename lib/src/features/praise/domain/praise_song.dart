@@ -34,6 +34,7 @@ class PraiseSong {
     this.chordTranspose = 0,
     this.chordAccidental = ChordAccidental.auto,
     this.songForm,
+    this.contiTitle,
   });
 
   final int? id;
@@ -63,6 +64,11 @@ class PraiseSong {
   /// 콘티 `song_form` 스냅샷. 관객 화면·PPTX 로는 가지 않는다. 글이 바뀐 페이지의 라벨은 숨긴다.
   final SongForm? songForm;
 
+  /// 이 콘티에서만 쓰는 표시 제목(발표 보기·관객 화면·PPTX). null = [title] 에서 만든 제목.
+  /// 콘티 스냅샷 전용 / 콘티 `song_display_title`. [title] 은 그대로 둔다 — 보조 언어(song_translations)·
+  /// 곡 다시 잇기가 제목을 키로 쓴다.
+  final String? contiTitle;
+
   bool get hasChords => chordLyrics != null && chordLyrics!.isNotEmpty;
 
   /// 원래 조(정해 둔 값, 없으면 추정). 코드가 없으면 null.
@@ -87,6 +93,7 @@ class PraiseSong {
     int? chordTranspose,
     ChordAccidental? chordAccidental,
     Object? songForm = _keep,
+    Object? contiTitle = _keep,
   }) {
     return PraiseSong(
       id: id,
@@ -106,6 +113,9 @@ class PraiseSong {
       songForm: identical(songForm, _keep)
           ? this.songForm
           : songForm as SongForm?,
+      contiTitle: identical(contiTitle, _keep)
+          ? this.contiTitle
+          : _nullIfEmpty((contiTitle as String?)?.trim()),
     );
   }
 
@@ -176,7 +186,8 @@ class PraiseSong {
   /// 발표 화면에 보일 제목. PPT 파일 이름에서 온 '(와이드 스크린)'·'와이드스크린'·
   /// 오타('와일드스크린', '와이드 스크림')·'(와이드)' 표시와 '.ppt' 확장자를 뗀다.
   /// DB 제목은 그대로 둔다 — 보조 언어 가사(song_translations)가 제목을 키로 쓴다.
-  String get displayTitle => cleanDisplayTitle(title);
+  /// 콘티에서 따로 정한 제목([contiTitle])이 있으면 그것.
+  String get displayTitle => contiTitle ?? cleanDisplayTitle(title);
 
   static final _wideMark = RegExp(r'와\s*[이일]{1,2}\s*드(?:\s*스\s*크\s*[린림])?');
 

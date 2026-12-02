@@ -29,6 +29,7 @@ flutter test test/conti_text_parse_test.dart # 콘티 한번에 넣기: 콘티 �
 flutter test test/extra_language_test.dart # 추가 보조 언어(세 번째 줄) 페이지·콘티 저장·스타일·설교자 화면
 flutter test test/page_format_test.dart # 페이지별 글자 서식(page_format): JSON·clamp·withPageFormat 키·저장·.wsconti 왕복·PPTX page_styles
 flutter test test/conti_autosave_test.dart # 작업 콘티 자동 저장본: 왕복·목록/클라우드에서 숨김·하나만·비우면 없음·저장본 연결
+flutter test test/conti_display_title_test.dart # 콘티 곡 표시 제목(contiTitle, `worship_conti_items.song_display_title`): 제목 규칙·저장 왕복
 flutter test test/conti_group_test.dart # 콘티 항목 그룹: item_group 칸 추가(옛 DB)·저장·불러오기·이름 정규화
 flutter test test/slide_group_test.dart # 발표 보기 격자 그룹 구간·머리줄 높이 계산(그룹 끝 '그룹 없음' 머리줄)
 flutter test test/conti_tree_test.dart test/conti_tree_page_test.dart # 콘티 폴더 트리: 순수 함수·불변식·끌어 넣기/빼기/그룹째/접기 위젯·실제 페이지

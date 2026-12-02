@@ -13277,6 +13277,7 @@ PraiseSong stagedSongReplacement(PraiseSong old, PraiseSong updated) =>
     updated.copyWith(
       chordTranspose: old.chordTranspose,
       chordAccidental: old.chordAccidental,
+      contiTitle: old.contiTitle,
     );
 
 /// 곡 편집 창에서 실제로 바뀐 게 있는지. 제목·원본·기본 보조(영어) 가사와,
