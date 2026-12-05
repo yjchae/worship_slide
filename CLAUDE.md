@@ -21,6 +21,7 @@ flutter test test/sync_test.dart      # 찬양 동기화·클라우드 콘티(�
 flutter test test/drive_sync_store_test.dart # 구글 드라이브 저장소(가짜 Drive 서버)·접속 키
 flutter test test/db_backup_test.dart # 스키마 올리기 전 DB 자동 백업
 flutter test test/bible_search_test.dart # 성경 본문 검색(띄어쓰기 무시·범위·강조·페이지 나누기)
+flutter test test/song_search_test.dart  # 찬양 검색(searchSongs) 띄어쓰기·줄바꿈 무시·% 글자 그대로·제목만/가사만
 flutter test test/bible_line_spacing_test.dart # 성경 줄 간격(bible_line_spacing) 저장·미리보기 줄 높이·넘침 + 찬양 낱말 단위 줄바꿈
 flutter test test/bible_panel_layout_test.dart test/bible_display_title_test.dart # 성경 '역본 나란히': 넘침·제목 크기·절 사이 틈·굵기·제목·보조·추가 색·리본 제목 크기·색 칸·보조 색 칸 + 제목(`이사야 19장 1~2절`·시편 `편`·`Isaiah 19:1-2`)·bible_layout/bible_accent_color JSON·PPTX payload 이름표
 flutter test test/bible_voice_parse_test.dart # 성경 음성 검색: 말 → 역본·책·장·절 (한글 수사·범위·이어 말하기·SRGS 문법)
@@ -395,6 +396,8 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
     취소는 다음 작업이 시작될 때(`_prepare`·`_requireStore` 의 `resetCancel`)까지 남아서, 요청 사이(합치기·DB 작업 중)에 눌러도 뒤 요청이 안 나간다.
     끊긴 작업은 `cancelledMessage`('취소했습니다.')로 실패하고 화면은 오류 창을 띄우지 않는다(`isCancelled`)
   - 시계가 크게 틀린 PC 는 "나중에 고친 쪽" 판정이 틀릴 수 있다(OS 자동 시간 맞추기를 켜 두면 된다)
+- **찬양 검색도 띄어쓰기를 무시한다** (`searchSongs`): 검색어를 통째로(낱말 AND 아님) 공백·줄바꿈을 빼고 제목·가사의 같은 압축값과 `LIKE … ESCAPE` 로 비교한다.
+  REPLACE 사슬·이스케이프는 성경과 같은 `compactSqlOf`·`escapeLike`(`bible_text_search.dart`). 공백만 든 검색어 = 전체 목록
 - **성경 본문 검색** (성경 검색 탭의 '장절 | 본문' 토글): 본문 모드는 낱말(공백으로 나눔, AND)이 모두 든 절을 찾는다.
   **띄어쓰기는 무시한다** — 낱말도 본문도 공백을 빼고 `LIKE` 로 비교한다(`'이처럼사랑'` 이 `'이처럼 사랑하사'` 에 걸린다).
   FTS 를 안 쓴 이유: SQLite FTS 토크나이저는 공백으로 낱말을 나눠 `'사랑'` 으로 `'사랑하사'` 를 못 찾는다(한국어 조사·어미).

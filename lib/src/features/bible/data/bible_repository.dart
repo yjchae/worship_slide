@@ -125,7 +125,7 @@ class BibleRepository {
     }
     for (final term in terms) {
       where.write(" AND $_compactText LIKE ? ESCAPE '\\'");
-      whereArgs.add('%${_escapeLike(term)}%');
+      whereArgs.add('%${escapeLike(term)}%');
     }
 
     // 전체 수는 창 함수로 같은 훑기에서 센다 (LIMIT 전에 계산된다). COUNT 를 따로 돌리면
@@ -144,18 +144,8 @@ class BibleRepository {
     );
   }
 
-  // 띄어쓰기를 무시하고 비교할 본문: bibleIgnoredSpaces 를 모두 뺀다.
-  // REPLACE(REPLACE(text, char(32), ''), char(9), '') ... 꼴.
-  static final _compactText = bibleIgnoredSpaces.fold(
-    'text',
-    (expr, space) => "REPLACE($expr, char(${space.codeUnitAt(0)}), '')",
-  );
-
-  // LIKE 의 와일드카드(%, _)와 escape 문자 자체를 글자 그대로 찾게 한다.
-  static String _escapeLike(String value) => value
-      .replaceAll(r'\', r'\\')
-      .replaceAll('%', r'\%')
-      .replaceAll('_', r'\_');
+  // 띄어쓰기를 무시하고 비교할 본문.
+  static final _compactText = compactSqlOf('text');
 
   static BibleVerse _verseFromRow(Map<String, Object?> r) => BibleVerse(
     id: r['id'] as int,

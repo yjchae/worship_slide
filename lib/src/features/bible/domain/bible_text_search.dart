@@ -57,6 +57,17 @@ const bibleIgnoredSpaces = [' ', '\t', '\n', '\r', '\u00A0', '\u3000'];
 
 final _ignoredSpace = RegExp('[${bibleIgnoredSpaces.join()}]');
 
+/// [column] 에서 [bibleIgnoredSpaces] 를 모두 뺀 SQL 식 — 띄어쓰기를 무시하고 LIKE 로 비교할 때.
+/// REPLACE(REPLACE(column, char(32), ''), char(9), '') ... 꼴. 성경 본문·찬양 제목/가사 검색이 같이 쓴다.
+String compactSqlOf(String column) => bibleIgnoredSpaces.fold(
+  column,
+  (expr, space) => "REPLACE($expr, char(${space.codeUnitAt(0)}), '')",
+);
+
+/// LIKE 의 와일드카드(%, _)와 escape 문자 자체를 글자 그대로 찾게 한다(`ESCAPE '\\'` 와 같이 쓴다).
+String escapeLike(String value) =>
+    value.replaceAll(r'\', r'\\').replaceAll('%', r'\%').replaceAll('_', r'\_');
+
 /// 검색어를 낱말로 나눈다. 낱말끼리는 AND, 각 낱말은 띄어쓰기를 무시하고 찾는다.
 /// 그래서 '이처럼사랑' 과 '이처럼 사랑' 이 둘 다 '이처럼 사랑하사' 에 걸린다.
 List<String> bibleSearchTerms(String query) =>

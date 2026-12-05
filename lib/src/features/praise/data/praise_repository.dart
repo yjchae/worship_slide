@@ -1,5 +1,6 @@
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import '../../bible/domain/bible_text_search.dart';
 import '../domain/chord_lyrics.dart';
 import '../domain/song_form.dart';
 import '../domain/praise_song.dart';
@@ -289,25 +290,26 @@ class PraiseRepository {
     bool searchInLyrics = true,
   }) async {
     final db = await _databaseProvider.database;
-    final normalized = query.trim();
+    // 띄어쓰기는 무시한다: 검색어도 제목·가사도 공백(줄바꿈 포함)을 모두 빼고 비교한다.
+    final compact = bibleIgnoredSpaces.fold(
+      query,
+      (q, s) => q.replaceAll(s, ''),
+    );
     final List<Map<String, Object?>> rows;
-    if (normalized.isEmpty) {
+    if (compact.isEmpty) {
       rows = await db.query('praise_songs', orderBy: 'title COLLATE NOCASE');
     } else if (!searchInTitle && !searchInLyrics) {
       return [];
     } else {
       final conditions = [
-        if (searchInTitle) 'title LIKE ?',
-        if (searchInLyrics) 'lyrics LIKE ?',
+        if (searchInTitle) "${compactSqlOf('title')} LIKE ? ESCAPE '\\'",
+        if (searchInLyrics) "${compactSqlOf('lyrics')} LIKE ? ESCAPE '\\'",
       ];
-      final args = [
-        if (searchInTitle) '%$normalized%',
-        if (searchInLyrics) '%$normalized%',
-      ];
+      final pattern = '%${escapeLike(compact)}%';
       rows = await db.query(
         'praise_songs',
         where: conditions.join(' OR '),
-        whereArgs: args,
+        whereArgs: [for (final _ in conditions) pattern],
         orderBy: 'title COLLATE NOCASE',
       );
     }
