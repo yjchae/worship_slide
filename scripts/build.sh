@@ -20,7 +20,8 @@ rm -rf python/ppt_tool
                        --specpath /tmp/ppt_tool_build \
                        --name ppt_tool \
                        --add-data "$(pwd)/assets/fonts/Pretendard-Bold.ttf:fonts" \
-                       --add-data "$(pwd)/assets/fonts/Pretendard-Regular.ttf:fonts"
+                       --add-data "$(pwd)/assets/fonts/Pretendard-Regular.ttf:fonts" \
+                       --add-data "$(pwd)/assets/shapes/preset_shapes.json:shapes"
 echo "  → python/ppt_tool/ppt_tool 생성 완료"
 
 echo ""

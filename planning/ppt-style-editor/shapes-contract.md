@@ -107,7 +107,7 @@ ppt_tool layout <pptx|ppt 경로> <작업 폴더>
 | 값 | 뜻 |
 |---|---|
 | `rotated` | 회전(rot≠0)한 도형·그림·그룹, 뒤집힌 그룹 |
-| `geometry` | 지원 밖 모양(말풍선·별·블록 화살표·custGeom·꺾인 연결선 …), 사각형이 아닌 그림 틀 |
+| `geometry` | 앱 프리셋 정의(`assets/shapes/preset_shapes.json`)에 없는 모양, 꺾인·곡선 연결선, 빈 custGeom, 사각형이 아닌 그림 틀 (말풍선·별 등 정의에 있는 것은 2026-12 부터 `geom` 요소) |
 | `fill` | 그라데이션·패턴·그림 채우기(테마 style 이 그라데이션인 도형 포함) |
 | `line` | 그라데이션·점선 테두리, 양쪽 끝 모두 화살표 |
 | `vertical_text` | 세로 쓰기 |
@@ -157,6 +157,21 @@ ppt_tool layout <pptx|ppt 경로> <작업 폴더>
   시작(headEnd)에만 있으면 `flip_h`·`flip_v` 를 뒤집은 `arrow`. 선의 글 칸은 기본값.
 - 글 없는 도형의 글 칸은 Dart 도형 기본값(검정 40 가운데 Pretendard).
 - 도형 안 글의 안쪽 여백은 앱 고정값(`textInsetH/V`)을 쓴다 — 원본 여백이 다르면 조금 어긋난다.
+
+### 특수 모양 `type: "geom"` — 채우기나 테두리가 있는 그 밖의 프리셋(말풍선·구름·별 …)·custGeom (2026-12, `planning/ppt-element-import/`)
+
+```jsonc
+{"type":"geom","id":"…","rect":[…],
+ "geom":{"preset":"wedgeEllipseCallout","adj":{"adj1":-40000,"adj2":80000}/*바꾼 것만, 없으면 키 없음*/}
+      /* 또는 {"custom":{"av":[[이름,수식]],"gd":[[이름,수식]],"rect":[l,t,r,b],"paths":[{"w","h","fill","stroke","cmds":[["M",x,y],…]}]}} */,
+ "fill":…,"fill_alpha":…,"stroke":…,"stroke_width":…,"flip_h":…,"flip_v":…,
+ "text":…,"font_size":…,"color":…,"bold":…,"align":…,"font_family":…,"rich":…,"valign":…}
+```
+
+- 도형 JSON 에서 `shape`·`radius` 를 빼고 `geom` 을 넣은 것(키 순서도 Dart `toJson` 과 같다, `pptx_layout._as_geom`). 채우기·선·회전 규칙은 도형과 같다(그라데이션·점선·회전이면 `dropped`).
+- `preset` 은 앱 에셋에 있는 이름만 낸다(`_PRESETS`). `adj` 값은 `avLst` 의 `val N` 정수. custGeom 은 `python/drawing_geometry.py` `custom_geometry` 모양 그대로(값은 글자 — 앱이 계산).
+- 글은 앱이 정의의 글 영역(`rect`) 안 + 안쪽 여백에 놓는다. 꼬리처럼 `rect` 밖으로 나간 부분도 그린다.
+- 2차 전 배포판(도형 2단계까지)은 `geom` 을 모르는 요소로 보존한다(캔버스엔 안 보임).
 
 ### 그림 `type: "image"`
 

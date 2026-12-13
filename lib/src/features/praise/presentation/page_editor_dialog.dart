@@ -16,6 +16,7 @@ import '../data/background_image_library.dart';
 import '../data/page_template_store.dart';
 import '../domain/export_style.dart';
 import '../domain/page_element.dart';
+import '../domain/shape_geometry.dart' show solveHandle;
 import '../domain/slide_background.dart';
 import 'background_image_gallery.dart';
 import 'page_canvas.dart';
@@ -103,6 +104,23 @@ PageShapeElement newShape(
   return kind.isLine && shape.stroke == null
       ? shape.copyWith(stroke: Colors.white)
       : shape;
+}
+
+/// '도형 ▾' 의 특수 모양(말풍선·구름·별, 정의 이름 [preset]): 서식은 [newShape] 와 같은 규칙으로 이어받는다.
+/// 말풍선은 글을 담으니 가로로 긴 상자(화면 30%×25%), 구름·별은 화면에서 정사각형. 꼬리 등 조절값은 정의 기본값.
+@visibleForTesting
+PageShapeElement newGeomShape(
+  List<PageElement> elements,
+  String? selectedId,
+  String preset,
+) {
+  final base = newShape(elements, selectedId, PageShapeKind.rect);
+  return base.copyWith(
+    rect: preset.endsWith('Callout')
+        ? const Rect.fromLTWH(0.35, 0.375, 0.3, 0.25)
+        : base.rect,
+    geometry: PageGeometry.fromJson({'preset': preset}),
+  );
 }
 
 /// 리본 도형 서식 하나를 도형에 적용한다. 선·화살표는 채우기·세로 맞춤이 없고 테두리를 '없음'으로 못 한다
@@ -320,6 +338,11 @@ class PageEditHistory {
     _redo.clear();
   }
 
+  /// 마지막 기록을 버린다(시작했다가 취소한 끌기 — 되돌릴 것이 없다).
+  void dropLast() {
+    if (_undo.isNotEmpty) _undo.removeLast();
+  }
+
   List<PageElement>? undo(List<PageElement> current) {
     if (_undo.isEmpty) return null;
     _redo.add(current);
@@ -490,6 +513,10 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
 
   /// 선·화살표 끝점을 끌기 시작할 때의 두 점.
   (Offset, Offset)? _lineStart;
+
+  /// 노란 조절 손잡이를 끄는 중: 요소, 손잡이 번호, 시작 모양, 시작 손잡이 자리(상자 px), 누적 이동(px).
+  ({String id, int index, PageGeometry start, Offset point})? _adjust;
+  Offset _adjustTotal = Offset.zero;
 
   /// 빈 곳 끌기 범위(슬라이드 비율)와 그 전에 골라 둔 것(Shift/⌘·Ctrl 이면 더한다).
   Offset? _marqueeFrom;
@@ -1056,6 +1083,18 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     _canvasFocus.requestFocus();
   }
 
+  /// 특수 모양 넣기. 말풍선·구름은 글을 담으려는 것이라 바로 글 편집으로(글 상자 추가와 같다), 별은 고르기만.
+  void _addGeom(String preset) {
+    final shape = newGeomShape(_elements, _selectedId, preset);
+    _commit([..._elements, shape]);
+    _select([shape.id]);
+    if (preset.endsWith('Callout') || preset == 'cloud') {
+      _startEdit();
+    } else {
+      _canvasFocus.requestFocus();
+    }
+  }
+
   // ── 편집 ────────────────────────────────────────────────────────────
 
   void _align(PageAlign align) {
@@ -1115,6 +1154,8 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
 
   void _applyHistory(List<PageElement> elements) {
     _editSession = false;
+    // 손잡이를 끄는 중에 되돌리면 그 끌기는 끝낸다(남은 움직임이 되돌린 모양을 다시 덮지 않게).
+    _adjust = null;
     setState(() {
       _elements = elements;
       _selection = [
@@ -1262,7 +1303,15 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
 
     if (key == LogicalKeyboardKey.escape) {
       if (event is! KeyDownEvent) return KeyEventResult.handled;
-      if (_editingId != null) {
+      if (_adjust case final adjust?) {
+        // 조절 손잡이 끄는 중 Esc = 끌기 전 모양으로(기록도 버린다).
+        final e = _byId(adjust.id);
+        _adjust = null;
+        if (e is PageShapeElement) {
+          _replace(e.copyWith(geometry: adjust.start), record: false);
+        }
+        _history.dropLast();
+      } else if (_editingId != null) {
         _exitEdit();
       } else if (inText) {
         _canvasFocus.requestFocus();
@@ -1465,6 +1514,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                       onPaste: _paste,
                       onAddText: _addTextBox,
                       onAddShape: _addShape,
+                      onAddGeom: _addGeom,
                       alignCount: _selection.length,
                       onAlign: _selection.isEmpty ? null : _align,
                       onDuplicate: _selection.isEmpty ? null : _duplicate,
@@ -1726,11 +1776,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                 if (e.id == _editingId)
                   _editingFrame(cs, e, px(e.rect), size)
                 else if (_selectable(e))
-                  Positioned.fromRect(
-                    // 선은 높이 0 일 수 있어 덮개를 누를 만큼 넓힌다(누름은 선 가까이만 — _LineHitPainter).
-                    rect: _isLine(e) ? _lineBox(px(e.rect)) : px(e.rect),
-                    child: _elementOverlay(cs, e, size),
-                  ),
+                  _overlayFor(cs, e, px(e.rect), size),
               if (picked.length > 1)
                 Positioned.fromRect(
                   rect: px(
@@ -1748,6 +1794,9 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                 ..._lineHandles(cs, selected, size)
               else if (selected != null)
                 ..._handles(cs, selected, px(selected.rect), size),
+              // 노란 조절 손잡이는 크기 손잡이 위에(겹치면 노란 쪽이 잡힌다).
+              if (selected is PageShapeElement && _editingId == null)
+                ..._adjustHandles(cs, selected, px(selected.rect), size),
               if (marquee != null)
                 Positioned.fromRect(
                   rect: marquee,
@@ -1839,17 +1888,133 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     );
   }
 
-  Widget _elementOverlay(ColorScheme cs, PageElement e, Size size) {
+  /// 요소 하나의 누르기·끌기 덮개 자리.
+  /// 선은 높이 0 일 수 있어 덮개를 누를 만큼 넓힌다(누름은 선 가까이만 — _LineHitPainter).
+  /// 특수 모양은 상자 밖으로 나간 꼬리까지 덮개를 넓히고, 누름은 상자 안 또는 모양 안만(_GeomHitPainter).
+  Widget _overlayFor(ColorScheme cs, PageElement e, Rect box, Size size) {
+    if (_isLine(e)) {
+      return Positioned.fromRect(
+        rect: _lineBox(box),
+        child: _elementOverlay(cs, e, size),
+      );
+    }
+    final outline = e is PageShapeElement
+        ? e.geometry?.outline(box.size, flipH: e.flipH, flipV: e.flipV)
+        : null;
+    if (outline == null) {
+      return Positioned.fromRect(
+        rect: box,
+        child: _elementOverlay(cs, e, size),
+      );
+    }
+    final slide = Offset.zero & size;
+    var area = box;
+    final paths = [for (final p in outline.paths) p.path.shift(box.topLeft)];
+    for (final p in paths) {
+      final b = p.getBounds().intersect(slide);
+      if (!b.isEmpty) area = area.expandToInclude(b);
+    }
+    final shift = -area.topLeft;
+    return Positioned.fromRect(
+      rect: area,
+      child: _elementOverlay(
+        cs,
+        e,
+        size,
+        inner: box.shift(shift),
+        hitPaths: [for (final p in paths) p.shift(shift)],
+      ),
+    );
+  }
+
+  /// [inner] = 덮개 안의 요소 상자(덮개를 넓혔을 때, 테두리·배지는 상자에), [hitPaths] = 누를 수 있는 모양.
+  Widget _elementOverlay(
+    ColorScheme cs,
+    PageElement e,
+    Size size, {
+    Rect? inner,
+    List<Path>? hitPaths,
+  }) {
     final isSelected = _selection.contains(e.id);
     final missingImage = e is PageImageElement && !_images.containsKey(e.path);
     final emptyText =
         e is PageTextElement && e is! PageShapeElement && e.text.trim().isEmpty;
     final line = _isLine(e);
     String head(String t) => t.length > 20 ? t.substring(0, 20) : t;
+    final decorations = <Widget>[
+      if (e is PageShapeElement && line)
+        LayoutBuilder(
+          builder: (context, box) => CustomPaint(
+            painter: _LineHitPainter(e.flipH != e.flipV, box.biggest),
+            // 고르거나 올리면 선을 따라 옅은 띠(손잡이는 양 끝).
+            foregroundPainter: isSelected || _hoverId == e.id
+                ? _LineHighlightPainter(e.flipH != e.flipV, cs.primary)
+                : null,
+          ),
+        ),
+      if (emptyText)
+        CustomPaint(
+          painter: _DashedBorderPainter(cs.outline),
+          child: Center(
+            child: Text(
+              '글 상자',
+              style: TextStyle(fontSize: 12, color: cs.outline),
+            ),
+          ),
+        ),
+      if (missingImage)
+        ColoredBox(
+          color: cs.surfaceContainerHigh,
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.broken_image_outlined, color: cs.onSurfaceVariant),
+                Text(
+                  '그림 없음',
+                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+        ),
+      if (e.appear > 0 || e.disappear > 0)
+        Positioned(
+          left: 2,
+          top: 2,
+          child: IgnorePointer(child: _AppearBadge(e.appear, e.disappear)),
+        ),
+      if (line)
+        const SizedBox.shrink()
+      else if (isSelected)
+        // 흰·검정 배경 모두 보이게: 바깥 surface + 안쪽 primary.
+        IgnorePointer(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border.all(
+                color: cs.surface,
+                width: 3,
+                strokeAlign: BorderSide.strokeAlignOutside,
+              ),
+            ),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border.all(color: cs.primary, width: 1.5),
+              ),
+            ),
+          ),
+        )
+      else if (_hoverId == e.id)
+        IgnorePointer(
+          child: DecoratedBox(
+            decoration: BoxDecoration(border: Border.all(color: cs.primary)),
+          ),
+        ),
+    ];
     return Semantics(
       label: switch (e) {
-        PageShapeElement(:final kind, :final text) =>
-          '도형: ${kind.label}${text.trim().isEmpty ? '' : ' ${head(text)}'}',
+        PageShapeElement(:final shapeLabel, :final text) =>
+          '도형: $shapeLabel${text.trim().isEmpty ? '' : ' ${head(text)}'}',
         PageImageElement(:final path) =>
           '그림: ${BackgroundImageLibrary.displayName(path)}',
         PageTextElement(:final text) => '글 상자: ${head(text)}',
@@ -1857,7 +2022,9 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
       },
       selected: isSelected,
       child: MouseRegion(
-        hitTestBehavior: line ? HitTestBehavior.deferToChild : null,
+        hitTestBehavior: line || hitPaths != null
+            ? HitTestBehavior.deferToChild
+            : null,
         cursor: _dragging && isSelected
             ? SystemMouseCursors.grabbing
             : SystemMouseCursors.move,
@@ -1866,7 +2033,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
           if (_hoverId == e.id) setState(() => _hoverId = null);
         },
         child: GestureDetector(
-          behavior: line
+          behavior: line || hitPaths != null
               ? HitTestBehavior.deferToChild
               : HitTestBehavior.opaque,
           onTapDown: (_) {
@@ -1905,83 +2072,18 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (e is PageShapeElement && line)
-                LayoutBuilder(
-                  builder: (context, box) => CustomPaint(
-                    painter: _LineHitPainter(e.flipH != e.flipV, box.biggest),
-                    // 고르거나 올리면 선을 따라 옅은 띠(손잡이는 양 끝).
-                    foregroundPainter: isSelected || _hoverId == e.id
-                        ? _LineHighlightPainter(e.flipH != e.flipV, cs.primary)
-                        : null,
+              if (hitPaths != null)
+                Positioned.fill(
+                  child: CustomPaint(
+                    painter: _GeomHitPainter(inner ?? Rect.zero, hitPaths),
                   ),
                 ),
-              if (emptyText)
-                CustomPaint(
-                  painter: _DashedBorderPainter(cs.outline),
-                  child: Center(
-                    child: Text(
-                      '글 상자',
-                      style: TextStyle(fontSize: 12, color: cs.outline),
-                    ),
-                  ),
-                ),
-              if (missingImage)
-                ColoredBox(
-                  color: cs.surfaceContainerHigh,
-                  child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.broken_image_outlined,
-                          color: cs.onSurfaceVariant,
-                        ),
-                        Text(
-                          '그림 없음',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: cs.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              if (e.appear > 0 || e.disappear > 0)
-                Positioned(
-                  left: 2,
-                  top: 2,
-                  child: IgnorePointer(
-                    child: _AppearBadge(e.appear, e.disappear),
-                  ),
-                ),
-              if (line)
-                const SizedBox.shrink()
-              else if (isSelected)
-                // 흰·검정 배경 모두 보이게: 바깥 surface + 안쪽 primary.
-                IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      border: Border.all(
-                        color: cs.surface,
-                        width: 3,
-                        strokeAlign: BorderSide.strokeAlignOutside,
-                      ),
-                    ),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        border: Border.all(color: cs.primary, width: 1.5),
-                      ),
-                    ),
-                  ),
-                )
-              else if (_hoverId == e.id)
-                IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      border: Border.all(color: cs.primary),
-                    ),
-                  ),
+              if (inner == null)
+                ...decorations
+              else
+                Positioned.fromRect(
+                  rect: inner,
+                  child: Stack(fit: StackFit.expand, children: decorations),
                 ),
             ],
           ),
@@ -2042,6 +2144,111 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                     decoration: BoxDecoration(
                       color: cs.surface,
                       border: Border.all(color: cs.primary, width: 1.5),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+    ];
+  }
+
+  /// 특수 모양 하나만 골랐을 때 노란 조절 손잡이(말풍선 꼬리 끝·둥근 정도·별 뾰족함).
+  /// 끌면 손잡이가 끈 자리에 오도록 조절값을 거꾸로 푼다(`solveHandle`). 끈 자리는 슬라이드 안으로 묶는다.
+  List<Widget> _adjustHandles(
+    ColorScheme cs,
+    PageShapeElement e,
+    Rect box,
+    Size size,
+  ) {
+    final geom = e.geometry;
+    final def = geom?.def;
+    if (geom == null || def == null || geom.handles.isEmpty) return const [];
+    if (_selection.length != 1) return const [];
+    final outline = geom.outline(box.size, flipH: e.flipH, flipV: e.flipV);
+    if (outline == null) return const [];
+    const hit = 20.0, mark = 9.0;
+    // 크기 손잡이 자리(모서리·변 가운데)와 겹치면 그리는 자리만 비킨다(값 계산은 실제 자리로).
+    final anchors = [
+      for (final h in PageHandle.values)
+        box.topLeft + Offset(box.width * h.anchor.dx, box.height * h.anchor.dy),
+    ];
+    Offset shown(Offset p) {
+      for (final a in anchors) {
+        final d = p - a;
+        if (d.distance < 12) {
+          final dir = d.distance > 1e-6
+              ? d / d.distance
+              : (box.center - a) / math.max((box.center - a).distance, 1e-6);
+          return a + dir * 12;
+        }
+      }
+      return p;
+    }
+
+    return [
+      for (final (i, point) in outline.handlePoints.indexed)
+        if (shown(box.topLeft + point) case final at)
+          Positioned(
+            key: ValueKey('page-adjust-$i'),
+            left: at.dx - hit / 2,
+            top: at.dy - hit / 2,
+            width: hit,
+            height: hit,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.precise,
+              child: Semantics(
+                label: '조절 손잡이 ${i + 1}',
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  // 누른 자리부터 센다 — 끌기 시작 문턱만큼 손잡이가 뒤처지지 않게.
+                  dragStartBehavior: DragStartBehavior.down,
+                  onPanStart: (_) {
+                    _history.record(_elements);
+                    _adjust = (id: e.id, index: i, start: geom, point: point);
+                    _adjustTotal = Offset.zero;
+                  },
+                  onPanUpdate: (d) {
+                    final adjust = _adjust;
+                    final current = _byId(adjust?.id);
+                    if (adjust == null || current is! PageShapeElement) return;
+                    _adjustTotal += d.delta;
+                    // 손잡이를 끄는 동안 상자는 그대로라 그린 때의 [box] 를 쓴다.
+                    final target = box.topLeft + adjust.point + _adjustTotal;
+                    final inSlide = Offset(
+                      target.dx.clamp(0, size.width),
+                      target.dy.clamp(0, size.height),
+                    );
+                    final changed = solveHandle(
+                      def,
+                      box.size,
+                      adjust.start.adj,
+                      adjust.index,
+                      inSlide - box.topLeft,
+                      flipH: current.flipH,
+                      flipV: current.flipV,
+                    );
+                    _replace(
+                      current.copyWith(geometry: adjust.start.withAdj(changed)),
+                      record: false,
+                    );
+                  },
+                  onPanEnd: (_) => _adjust = null,
+                  onPanCancel: () => _adjust = null,
+                  child: Center(
+                    child: Transform.rotate(
+                      angle: math.pi / 4,
+                      child: Container(
+                        width: mark,
+                        height: mark,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFC000),
+                          border: Border.all(
+                            color: const Color(0xFF6B4E00),
+                            width: 1.2,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -2175,8 +2382,8 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                   ],
                   ..._backgroundProperties(cs, label),
                 ],
-                PageShapeElement(:final kind) => [
-                  Text(kind.label, style: label),
+                PageShapeElement(:final kind, :final shapeLabel) => [
+                  Text(shapeLabel, style: label),
                   const SizedBox(height: 12),
                   ..._rectProperties(e, label),
                   const SizedBox(height: 12),
@@ -2402,15 +2609,22 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     ),
   ];
 
-  /// 굽기와 같은 글자 배치(1920x1080)로 재서 상자(도형은 안쪽 여백 뺀) 높이를 넘는지.
+  /// 굽기와 같은 글자 배치(1920x1080)로 재서 상자(도형은 안쪽 여백 뺀, 특수 모양은 글 영역) 높이를 넘는지.
   bool _textOverflows(PageTextElement e) {
     if (e.text.isEmpty || !e.holdsText) return false;
     final shape = e is PageShapeElement;
     const k = PageCanvas.fontScale;
     final insetH = shape ? PageShapeElement.textInsetH * k * 2 : 0.0;
     final insetV = shape ? PageShapeElement.textInsetV * k * 2 : 0.0;
-    return measurePageText(e, k, e.rect.width * PageCanvas.width - insetH) >
-        e.rect.height * PageCanvas.height - insetV + 0.5;
+    var box = Size(
+      e.rect.width * PageCanvas.width,
+      e.rect.height * PageCanvas.height,
+    );
+    if (e is PageShapeElement && e.geometry != null) {
+      box = e.geometry!.outline(box)?.textRect.size ?? box;
+    }
+    return measurePageText(e, k, box.width - insetH) >
+        box.height - insetV + 0.5;
   }
 
   List<Widget> _imageProperties(
@@ -2566,6 +2780,25 @@ class _DashedBorderPainter extends CustomPainter {
 
 /// 선 덮개의 누름 판정: 대각선(또는 가로·세로선)에서 화면 8px 안만 누른 것으로 본다.
 /// [rising] = 왼쪽 아래 → 오른쪽 위 대각선(flipH 와 flipV 가 다를 때).
+/// 특수 모양 덮개의 누름 판정: 요소 상자 안 또는 그린 모양 안(꼬리·생각 거품 포함). 그리지는 않는다.
+class _GeomHitPainter extends CustomPainter {
+  const _GeomHitPainter(this.box, this.paths);
+
+  final Rect box;
+  final List<Path> paths;
+
+  @override
+  void paint(Canvas canvas, Size size) {}
+
+  @override
+  bool hitTest(Offset position) =>
+      box.contains(position) || paths.any((p) => p.contains(position));
+
+  @override
+  bool shouldRepaint(_GeomHitPainter old) =>
+      old.box != box || !listEquals(old.paths, paths);
+}
+
 class _LineHitPainter extends CustomPainter {
   const _LineHitPainter(this.rising, this.size);
 

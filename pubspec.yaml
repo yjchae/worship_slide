@@ -70,6 +70,7 @@ flutter:
   # 복사해 올린다 — 발표 창·PPTX 도 같은 파일 경로를 써야 해서.
   assets:
     - assets/fonts/free/
+    - assets/shapes/
 
   fonts:
     - family: Pretendard

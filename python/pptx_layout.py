@@ -17,6 +17,8 @@ import uuid
 from pathlib import Path
 
 from lxml import etree
+
+from drawing_geometry import custom_geometry, preset_names
 from pptx import Presentation
 
 _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
@@ -32,6 +34,8 @@ MIN_FONT, MAX_FONT = 8, 300  # PageTextElement.minFontSize·maxFontSize
 MAX_STROKE = 40  # PageShapeElement.maxStrokeWidth
 DEFAULT_INSETS = (91440, 45720, 91440, 45720)  # l, t, r, b (EMU) — PPT 기본
 _SHAPES = {"rect": "rect", "roundRect": "round_rect", "ellipse": "ellipse"}
+# 그 밖의 프리셋(말풍선·구름·별 …)은 앱이 정의를 계산해 그리는 특수 모양(`geom`) — 앱 에셋에 있는 이름만.
+_PRESETS = preset_names()
 _LINE_GEOMS = {"line", "straightConnector1"}
 _IMAGE_EXTS = {"png": "png", "jpg": "jpg", "jpeg": "jpg"}
 _ALIGN = {"l": "left", "ctr": "center", "r": "right"}
@@ -664,7 +668,13 @@ def _convert_sp(ctx, frame, el, tf, connector=False):
         return [element], effect
 
     if prst not in _SHAPES:
-        raise _Drop("geometry")
+        geom = _geometry_spec(el, prst)
+        if geom is None:
+            raise _Drop("geometry")
+        shape = _shape_json(frame, x, y, w, h, "rect", fill, line[0] if line else None,
+                            line[1] if line else 0, flip_h=flip_h, flip_v=flip_v, valign=valign,
+                            text=_text_fields(lines, align) if has_text else None)
+        return [_as_geom(shape, geom)], effect
     radius = 0.1667
     if prst == "roundRect":
         gd = el.find(f"{_P}spPr/{_A}prstGeom/{_A}avLst/{_A}gd")
@@ -694,6 +704,31 @@ def _shape_json(frame, x, y, w, h, kind, fill, stroke, stroke_width, flip_h=Fals
         **text,
         "valign": valign,
     }
+
+
+def _geometry_spec(el, prst):
+    """특수 모양의 `geom` 칸 — 프리셋이면 {preset, adj}, 자유 경로(custGeom)면 {custom}. 못 그리면 None."""
+    if prst == "custom":
+        geom = custom_geometry(el.find(f"{_P}spPr/{_A}custGeom"))
+        return {"custom": geom} if geom["paths"] and any(p["cmds"] for p in geom["paths"]) else None
+    if prst not in _PRESETS:
+        return None
+    adj = {}
+    for gd in el.findall(f"{_P}spPr/{_A}prstGeom/{_A}avLst/{_A}gd"):
+        parts = (gd.get("fmla") or "").split()
+        if len(parts) == 2 and parts[0] == "val":
+            try:
+                adj[gd.get("name")] = int(parts[1])
+            except ValueError:
+                pass
+    return {"preset": prst, **({"adj": adj} if adj else {})}
+
+
+def _as_geom(shape, geom):
+    """도형 JSON → 특수 모양 JSON(PageShapeElement.toJson 의 `geom` 판: shape·radius 대신 geom)."""
+    out = {"type": "geom", "id": shape["id"], "rect": shape["rect"], "geom": geom}
+    out.update((k, v) for k, v in shape.items() if k not in ("type", "id", "rect", "shape", "radius"))
+    return out
 
 
 def _convert_pic(ctx, frame, el, tf, out_dir, name):

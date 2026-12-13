@@ -4,9 +4,134 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import 'export_style.dart';
+import 'shape_geometry.dart';
 
 /// 글의 세로 맞춤(상자 안 위·가운데·아래). JSON 은 이름 그대로.
 enum PageVAlign { top, middle, bottom }
+
+/// PPT 에서 가져온 특수 모양(말풍선·구름·별 등 프리셋, 또는 자유 경로 custGeom). JSON `geom` 칸.
+///
+/// 읽은 JSON 을 [raw] 그대로 들고 있다가 되돌려 쓴다 — 이 판이 모르는 프리셋 이름(새 판·새 정의)도 지워지지 않는다.
+/// 모양 계산은 [def] → `evaluateShape`(shape_geometry.dart). 기획 `planning/ppt-element-import/`.
+@immutable
+class PageGeometry {
+  const PageGeometry._(this.raw, this.adj, this._custom);
+
+  /// `{"preset": 이름, "adj": {이름: 값}}` 또는 `{"custom": 정의 JSON}`.
+  final Map<String, dynamic> raw;
+
+  /// 원본이 바꾼 조절값(나머지는 정의 기본값).
+  final Map<String, double> adj;
+  final ShapeGeometryDef? _custom;
+
+  String? get preset =>
+      raw['preset'] is String ? raw['preset'] as String : null;
+
+  /// 계산할 정의(프리셋이 아직 안 읽혔거나 모르는 이름이면 null — 그때는 모양을 안 그린다).
+  ShapeGeometryDef? get def =>
+      _custom ?? (preset == null ? null : PresetShapes.preset(preset!));
+
+  /// 편집 창에 보일 이름.
+  String get label =>
+      _custom != null ? '자유형 도형' : (presetLabels[preset] ?? '특수 도형');
+
+  static const presetLabels = {
+    'wedgeRectCallout': '사각형 말풍선',
+    'wedgeRoundRectCallout': '둥근 사각형 말풍선',
+    'wedgeEllipseCallout': '타원 말풍선',
+    'cloudCallout': '구름 말풍선',
+    'cloud': '구름',
+    'star4': '별 4각',
+    'star5': '별 5각',
+    'star6': '별 6각',
+    'star8': '별 8각',
+    'star10': '별 10각',
+    'star12': '별 12각',
+    'star16': '별 16각',
+    'star24': '별 24각',
+    'star32': '별 32각',
+    'triangle': '삼각형',
+    'rtTriangle': '직각 삼각형',
+    'diamond': '마름모',
+    'pentagon': '오각형',
+    'hexagon': '육각형',
+    'octagon': '팔각형',
+    'heart': '하트',
+    'rightArrow': '오른쪽 화살표',
+    'leftArrow': '왼쪽 화살표',
+    'upArrow': '위쪽 화살표',
+    'downArrow': '아래쪽 화살표',
+    'chevron': '갈매기형',
+    'homePlate': '오각형 화살표',
+    'flowChartProcess': '순서도 처리',
+    'snip1Rect': '모서리 잘린 사각형',
+    'round1Rect': '한쪽 둥근 사각형',
+    'round2SameRect': '위쪽 둥근 사각형',
+    'plaque': '명판',
+    'can': '원통',
+    'donut': '도넛',
+    'sun': '해',
+    'moon': '달',
+  };
+
+  /// 노란 조절 손잡이(프리셋 정의의 것, 자유 경로·모르는 프리셋은 없음).
+  List<ShapeHandleDef> get handles =>
+      _custom != null ? const [] : (def?.handles ?? const []);
+
+  /// [changed] 조절값을 합친 새 모양(나머지 키·모르는 키는 그대로). 정수면 정수로 쓴다.
+  PageGeometry withAdj(Map<String, double> changed) {
+    if (changed.isEmpty) return this;
+    final nextAdj = {...adj, ...changed};
+    final rawAdj = raw['adj'] is Map
+        ? (raw['adj'] as Map).cast<String, dynamic>()
+        : <String, dynamic>{};
+    final next = {
+      ...raw,
+      'adj': {
+        ...rawAdj,
+        for (final MapEntry(:key, :value) in changed.entries)
+          key: value == value.roundToDouble() ? value.round() : value,
+      },
+    };
+    return PageGeometry._(next, nextAdj, _custom);
+  }
+
+  /// `geom` JSON → 모양. 프리셋 이름도 자유 경로도 없거나 자유 경로가 틀리면 null.
+  static PageGeometry? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final raw = json.cast<String, dynamic>();
+    final adj = <String, double>{};
+    final rawAdj = raw['adj'];
+    if (rawAdj is Map) {
+      for (final MapEntry(:key, :value) in rawAdj.entries) {
+        if (key is String && value is num && value.isFinite) {
+          adj[key] = value.toDouble();
+        }
+      }
+    }
+    if (raw['custom'] != null) {
+      final def = ShapeGeometryDef.fromJson(raw['custom']);
+      return def == null ? null : PageGeometry._(raw, adj, def);
+    }
+    final preset = raw['preset'];
+    if (preset is! String || preset.isEmpty) return null;
+    return PageGeometry._(raw, adj, null);
+  }
+
+  /// [size](px) 상자로 계산한 외곽선·글 영역(그릴 수 없으면 null).
+  ShapeOutline? outline(Size size, {bool flipH = false, bool flipV = false}) {
+    final d = def;
+    if (d == null || size.isEmpty) return null;
+    return evaluateShape(d, size, adj: adj, flipH: flipH, flipV: flipV);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is PageGeometry && jsonEncode(other.raw) == jsonEncode(raw);
+
+  @override
+  int get hashCode => jsonEncode(raw).hashCode;
+}
 
 /// 도형 모양. [json] = JSON `shape` 값.
 enum PageShapeKind {
@@ -131,7 +256,8 @@ sealed class PageElement {
         type.isNotEmpty &&
         type != 'image' &&
         type != 'text' &&
-        type != 'shape') {
+        type != 'shape' &&
+        type != 'geom') {
       // 새 판이 정한 rect 규칙을 모르니 rect 도 날 값 그대로 둔다.
       return PageUnknownElement(
         id: id,
@@ -139,7 +265,18 @@ sealed class PageElement {
         raw: {...raw.cast<String, dynamic>(), 'id': id},
       );
     }
-    final kind = type == 'shape'
+    // 특수 모양(`geom`)은 정의가 깨졌으면 모르는 요소로 보존한다.
+    final geometry = type == 'geom' ? PageGeometry.fromJson(raw['geom']) : null;
+    if (type == 'geom' && geometry == null) {
+      return PageUnknownElement(
+        id: id,
+        rect: _parseRect(raw['rect']) ?? Rect.zero,
+        raw: {...raw.cast<String, dynamic>(), 'id': id},
+      );
+    }
+    final kind = type == 'geom'
+        ? PageShapeKind.rect
+        : type == 'shape'
         ? PageShapeKind.values
                   .where((k) => k.json == raw['shape'])
                   .firstOrNull ??
@@ -223,6 +360,7 @@ sealed class PageElement {
       radius: num01(raw['radius'], PageShapeElement.defaultRadius, 0.5),
       flipH: raw['flip_h'] == true,
       flipV: raw['flip_v'] == true,
+      geometry: geometry,
     );
   }
 
@@ -449,6 +587,7 @@ final class PageShapeElement extends PageTextElement {
     this.radius = defaultRadius,
     this.flipH = false,
     this.flipV = false,
+    this.geometry,
     super.text,
     super.fontSize,
     super.color = Colors.black,
@@ -472,6 +611,7 @@ final class PageShapeElement extends PageTextElement {
     this.radius = defaultRadius,
     this.flipH = false,
     this.flipV = false,
+    this.geometry,
   }) : super(
          id: t.id,
          rect: t.rect,
@@ -503,6 +643,12 @@ final class PageShapeElement extends PageTextElement {
   final double radius;
   final bool flipH;
   final bool flipV;
+
+  /// PPT 에서 가져온 특수 모양(말풍선 등). 있으면 [kind]·[radius] 는 안 쓰고 JSON type 이 `geom` 이다.
+  final PageGeometry? geometry;
+
+  /// 편집 창에 보일 이름.
+  String get shapeLabel => geometry?.label ?? kind.label;
 
   static const double defaultStrokeWidth = 3;
   static const double maxStrokeWidth = 40;
@@ -561,6 +707,7 @@ final class PageShapeElement extends PageTextElement {
     double? radius,
     bool? flipH,
     bool? flipV,
+    Object? geometry = PageTextElement._keep,
   }) => PageShapeElement.withText(
     super.copyWith(
       id: id,
@@ -586,19 +733,22 @@ final class PageShapeElement extends PageTextElement {
     radius: radius ?? this.radius,
     flipH: flipH ?? this.flipH,
     flipV: flipV ?? this.flipV,
+    geometry: identical(geometry, PageTextElement._keep)
+        ? this.geometry
+        : geometry as PageGeometry?,
   );
 
   @override
   Map<String, dynamic> toJson() => {
-    'type': 'shape',
+    'type': geometry == null ? 'shape' : 'geom',
     'id': id,
     'rect': _rectJson,
-    'shape': kind.json,
+    if (geometry == null) 'shape': kind.json else 'geom': geometry!.raw,
     'fill': fill == null ? null : colorToHex(fill!),
     'fill_alpha': fillAlpha,
     'stroke': stroke == null ? null : colorToHex(stroke!),
     'stroke_width': strokeWidth,
-    'radius': radius,
+    if (geometry == null) 'radius': radius,
     'flip_h': flipH,
     'flip_v': flipV,
     ..._textJson,
@@ -617,7 +767,8 @@ final class PageShapeElement extends PageTextElement {
       other.strokeWidth == strokeWidth &&
       other.radius == radius &&
       other.flipH == flipH &&
-      other.flipV == flipV;
+      other.flipV == flipV &&
+      other.geometry == geometry;
 
   @override
   int get hashCode => Object.hash(
@@ -630,6 +781,7 @@ final class PageShapeElement extends PageTextElement {
     radius,
     flipH,
     flipV,
+    geometry,
   );
 }
 
