@@ -190,7 +190,8 @@ class SlideRenderView extends StatelessWidget {
           // 썸네일이 1920px 원본을 그대로 디코딩하지 않도록 표시 크기로 제한한다.
           final cacheWidth = _cacheWidth(context, constraints);
           return Container(
-            color: style.backgroundColor,
+            // textOnly = 배경 영상 위에 얹는 그림(투명하게 구운 편집 페이지)이라 바탕을 깔지 않는다.
+            color: textOnly ? null : style.backgroundColor,
             child: Stack(
               fit: StackFit.expand,
               children: [

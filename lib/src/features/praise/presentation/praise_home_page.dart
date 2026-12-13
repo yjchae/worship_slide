@@ -1614,10 +1614,10 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       await Future<void>.delayed(const Duration(milliseconds: 60));
       if (isStale()) return null;
     }
-    final overlay = await _lyricsOverlays.render(page);
+    final overlay = await _overlayFor(page);
     if (index + 1 < slides.length) {
       final next = _buildSlidePageData(index + 1, slides);
-      if (baked(next)) unawaited(_lyricsOverlays.render(next));
+      if (baked(next)) unawaited(_overlayFor(next));
     }
     if (backdrop == null) {
       if (overlay == null) {
@@ -1630,6 +1630,16 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     return page.withBackdrop(
       overlay == null ? null : backdrop.withOverlay(overlay),
     );
+  }
+
+  /// 영상 위에 얹을 투명 PNG. 편집 페이지는 이미 투명하게 구운 페이지 그림을 가사 PNG 폴더로
+  /// 복사해 쓴다(Windows 레이어는 그 폴더 하나만 읽는다 — 같은 영상 곡에서 넘어와도 이어 튼다).
+  Future<String?> _overlayFor(SlidePageData page) {
+    final image = page.imagePath;
+    if (page.backdrop != null && image != null) {
+      return _lyricsOverlays.adopt(image);
+    }
+    return _lyricsOverlays.render(page);
   }
 
   // PPT 페이지 이미지 옆 `.media.json`(ppt_tool render 가 동영상을 꺼내 둔 것). 페이지를
@@ -3683,6 +3693,8 @@ class _PraiseHomePageState extends State<PraiseHomePage>
   bool _isFreePage(int uid) => _itemBackgrounds[uid]?.isFreePage == true;
 
   /// [elements] 를 [background] 위에 PNG 한 장으로 굽는다(편집 창은 단계마다 이걸 부른다).
+  /// 배경 영상을 걸었으면 요소만 투명 바탕에 굽는다 — 발표 창은 영상 위에 얹고, 미리보기·PPTX 는
+  /// 그림 페이지처럼 항목 배경(색·그림) 위에 얹어 평소와 같게 보인다.
   Future<String> _composeFreeStep(
     SlideBackground background,
     List<PageElement> elements,
@@ -3692,6 +3704,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       elements: elements,
       background: background,
       style: _style,
+      transparent: background.hasVideo,
     );
   }
 
@@ -15117,7 +15130,9 @@ class _ItemBackgroundDialogState extends State<_ItemBackgroundDialog> {
                         ),
                       ),
                       // PPT 이미지는 원본 그대로 나가므로 배경 영상을 깔지 않는다.
-                      if (widget.item is! ImageStagingItem) ...[
+                      // 슬라이드 편집 페이지(생일자·광고 등)는 요소만 투명하게 구워 영상 위에 얹는다.
+                      if (widget.item is! ImageStagingItem ||
+                          widget.initial?.isFreePage == true) ...[
                         const SizedBox(height: 14),
                         Text(
                           '배경 영상 (공통 모음 · 발표 화면에서만 반복 재생)',
@@ -15227,12 +15242,17 @@ class _ItemBackgroundDialogState extends State<_ItemBackgroundDialog> {
   }
 }
 
-/// 이 페이지에 깔 배경 영상(항목 배경의 영상). 페이지 자체 미디어·PPT 이미지 페이지에는 깔지 않는다.
+/// 이 페이지에 깔 배경 영상(항목 배경의 영상). 페이지 자체 미디어·PPT 이미지 페이지에는 깔지 않는다
+/// (슬라이드 편집 페이지는 깐다).
 /// [checkFile] 이면 영상 파일이 아직 있는지도 본다(발표 창에 보낼 때만 — 썸네일마다 stat 하지 않게).
 SlideBackdrop? _backdropFor(_SlideInfo? slide, {bool checkFile = false}) {
   final background = slide?.background;
   if (background == null || !background.hasVideo) return null;
-  if (slide!.media != null || slide.imagePath != null) return null;
+  // 편집 페이지(생일자·광고 등)는 요소를 투명 PNG 로 구워 두므로 영상 위에 얹을 수 있다.
+  if (slide!.media != null ||
+      (slide.imagePath != null && !background.isFreePage)) {
+    return null;
+  }
   if (checkFile && !File(background.videoPath!).existsSync()) return null;
   return SlideBackdrop(
     videoPath: background.videoPath!,

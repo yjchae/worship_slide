@@ -426,6 +426,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
 
   /// 페이지 배경 이미지는 리본 '공통' 탭과 같은 공통 모음에서 고른다(`page_images/` 아님).
   static const _backgroundImages = BackgroundImageLibrary();
+  static const _backgroundVideos = BackgroundImageLibrary.videos();
   static const _swatches = <(Color, String)>[
     (Color(0xFFFFFFFF), '흰색'),
     (Color(0xFFEDEDED), '밝은 회색'),
@@ -2355,8 +2356,51 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
         '이미지는 화면을 가득 채우게 잘려 들어갑니다.',
         style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
       ),
+      // 틀에는 영상을 저장하지 않는다(templateDesign) — 틀로 넣은 페이지에서 고른다.
+      if (!widget.templateMode) ..._backgroundVideoProperties(cs, label),
     ];
   }
+
+  /// '페이지 배경'의 배경 영상: 발표 화면에서만 요소 뒤에서 반복 재생한다.
+  List<Widget> _backgroundVideoProperties(ColorScheme cs, TextStyle? label) => [
+    const SizedBox(height: 16),
+    Text('배경 영상 (공통 모음)', style: label),
+    const SizedBox(height: 6),
+    BackgroundImageGallery(
+      library: _backgroundVideos,
+      selected: _background.videoPath,
+      emptyColor: _background.color,
+      onChanged: (path) =>
+          _setBackground(_background.copyWith(videoPath: path)),
+    ),
+    if (_background.hasVideo) ...[
+      const SizedBox(height: 4),
+      Row(
+        children: [
+          Text(
+            '어둡게',
+            style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+          ),
+          Expanded(
+            child: Slider(
+              value: _background.videoDim,
+              max: SlideBackground.maxVideoDim,
+              divisions: 14,
+              label: '${(_background.videoDim * 100).round()}%',
+              onChanged: (v) =>
+                  _setBackground(_background.copyWith(videoDim: v)),
+            ),
+          ),
+        ],
+      ),
+    ],
+    const SizedBox(height: 4),
+    Text(
+      '영상은 발표 화면에서만 글 상자·그림 뒤에서 반복 재생됩니다. '
+      '편집 창·미리보기·PPTX 에는 위 배경 색·이미지가 보입니다.',
+      style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+    ),
+  ];
 
   /// 굽기와 같은 글자 배치(1920x1080)로 재서 상자(도형은 안쪽 여백 뺀) 높이를 넘는지.
   bool _textOverflows(PageTextElement e) {
