@@ -64,6 +64,31 @@ class PageGeometry {
     'chevron': '갈매기형',
     'homePlate': '오각형 화살표',
     'flowChartProcess': '순서도 처리',
+    'flowChartAlternateProcess': '순서도 대체 처리',
+    'flowChartDecision': '순서도 판단',
+    'flowChartTerminator': '순서도 단말',
+    'flowChartDocument': '순서도 문서',
+    'flowChartPredefinedProcess': '순서도 정의된 처리',
+    'flowChartConnector': '순서도 연결자',
+    'flowChartInputOutput': '순서도 데이터',
+    'flowChartManualInput': '순서도 수동 입력',
+    'flowChartPreparation': '순서도 준비',
+    'parallelogram': '평행 사변형',
+    'trapezoid': '사다리꼴',
+    'plus': '십자형',
+    'frame': '액자',
+    'cube': '정육면체',
+    'lightningBolt': '번개',
+    'leftRightArrow': '양방향 화살표',
+    'upDownArrow': '위아래 화살표',
+    'bentConnector2': '꺾인 연결선',
+    'bentConnector3': '꺾인 연결선',
+    'bentConnector4': '꺾인 연결선',
+    'bentConnector5': '꺾인 연결선',
+    'curvedConnector2': '곡선 연결선',
+    'curvedConnector3': '곡선 연결선',
+    'curvedConnector4': '곡선 연결선',
+    'curvedConnector5': '곡선 연결선',
     'snip1Rect': '모서리 잘린 사각형',
     'round1Rect': '한쪽 둥근 사각형',
     'round2SameRect': '위쪽 둥근 사각형',
@@ -74,9 +99,8 @@ class PageGeometry {
     'moon': '달',
   };
 
-  /// 노란 조절 손잡이(프리셋 정의의 것, 자유 경로·모르는 프리셋은 없음).
-  List<ShapeHandleDef> get handles =>
-      _custom != null ? const [] : (def?.handles ?? const []);
+  /// 노란 조절 손잡이(프리셋 정의 또는 자유 경로의 `ah`, 모르는 프리셋은 없음).
+  List<ShapeHandleDef> get handles => def?.handles ?? const [];
 
   /// [changed] 조절값을 합친 새 모양(나머지 키·모르는 키는 그대로). 정수면 정수로 쓴다.
   PageGeometry withAdj(Map<String, double> changed) {
@@ -133,6 +157,164 @@ class PageGeometry {
   int get hashCode => jsonEncode(raw).hashCode;
 }
 
+/// 선·열린 경로 끝 모양. JSON `head_end`·`tail_end` = 이름(PowerPoint `a:headEnd type` 과 같은 이름).
+enum PageLineEnd {
+  none('없음'),
+  triangle('삼각형'),
+  stealth('뾰족한 화살촉'),
+  arrow('열린 화살촉'),
+  oval('원'),
+  diamond('마름모');
+
+  const PageLineEnd(this.label);
+
+  final String label;
+
+  static PageLineEnd parse(Object? v) =>
+      values.where((e) => e.name == v).firstOrNull ?? none;
+}
+
+/// 점선 모양: PowerPoint `a:prstDash` 이름 → (켬, 끔, …) 선 두께의 배수. 기획 plan-phase3.md.
+const Map<String, List<double>> pageDashPatterns = {
+  'sysDot': [1, 1],
+  'sysDash': [3, 1],
+  'dash': [4, 3],
+  'dashDot': [4, 3, 1, 3],
+  'lgDash': [8, 3],
+  'lgDashDot': [8, 3, 1, 3],
+  'lgDashDotDot': [8, 3, 1, 3, 1, 3],
+  'sysDashDot': [3, 1, 1, 1],
+  'sysDashDotDot': [3, 1, 1, 1, 1, 1],
+};
+
+/// 리본 '선 모양' 메뉴 이름.
+const Map<String, String> pageDashLabels = {
+  'sysDot': '둥근 점선',
+  'sysDash': '사각 점선',
+  'dash': '파선',
+  'dashDot': '긴 파선-점',
+  'lgDash': '긴 파선',
+  'lgDashDot': '긴 파선-점',
+  'lgDashDotDot': '긴 파선-점-점',
+  'sysDashDot': '파선-점',
+  'sysDashDotDot': '파선-점-점',
+};
+
+/// 그라데이션 채우기. [stops] = (자리 0~1, 색 — 알파 포함), 자리 순.
+/// 선형은 [angle](도, 0 = 왼쪽 → 오른쪽, 시계 방향), 원형은 가운데에서 바깥으로.
+@immutable
+class PageGradient {
+  const PageGradient({
+    required this.stops,
+    this.radial = false,
+    this.angle = 0,
+  });
+
+  final List<(double, Color)> stops;
+  final bool radial;
+  final double angle;
+
+  /// 첫 색(옛 앱이 보는 `fill`).
+  Color get firstColor => stops.first.$2;
+
+  static PageGradient? fromJson(Object? raw) {
+    if (raw is! Map || raw['stops'] is! List) return null;
+    final stops = <(double, Color)>[];
+    for (final s in raw['stops'] as List) {
+      if (s is! List || s.length < 2 || s[0] is! num || s[1] is! String) {
+        continue;
+      }
+      final color = tryParseHexColor(s[1] as String);
+      if (color == null) continue;
+      final pos = (s[0] as num).toDouble();
+      final alpha = s.length > 2 && s[2] is num
+          ? (s[2] as num).toDouble().clamp(0.0, 1.0)
+          : 1.0;
+      if (!pos.isFinite) continue;
+      stops.add((pos.clamp(0.0, 1.0), color.withValues(alpha: alpha)));
+    }
+    if (stops.length < 2) return null;
+    stops.sort((a, b) => a.$1.compareTo(b.$1));
+    final angle = raw['angle'];
+    return PageGradient(
+      stops: List.unmodifiable(stops),
+      radial: raw['type'] == 'radial',
+      angle: angle is num && angle.isFinite ? angle.toDouble() % 360 : 0,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'type': radial ? 'radial' : 'linear',
+    'angle': angle,
+    'stops': [
+      for (final (pos, color) in stops)
+        [pos, colorToHex(color), double.parse(color.a.toStringAsFixed(3))],
+    ],
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is PageGradient &&
+      jsonEncode(other.toJson()) == jsonEncode(toJson());
+
+  @override
+  int get hashCode => jsonEncode(toJson()).hashCode;
+}
+
+/// 바깥 그림자. [blur]·[distance] 는 540pt 기준 pt, [direction] 은 도(0 = 오른쪽, 시계 방향).
+@immutable
+class PageShadow {
+  const PageShadow({
+    this.color = const Color(0x66000000),
+    this.blur = 4,
+    this.distance = 3,
+    this.direction = 45,
+  });
+
+  /// 알파 포함.
+  final Color color;
+  final double blur;
+  final double distance;
+  final double direction;
+
+  static PageShadow? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final color = tryParseHexColor(
+      raw['color'] is String ? raw['color'] as String : null,
+    );
+    if (color == null) return null;
+    double n(Object? v, double fallback, double max) =>
+        v is num && v.isFinite ? v.toDouble().clamp(0.0, max) : fallback;
+    return PageShadow(
+      color: color.withValues(alpha: n(raw['alpha'], 0.4, 1)),
+      blur: n(raw['blur'], 4, 100),
+      distance: n(raw['dist'], 3, 200),
+      direction: raw['dir'] is num && (raw['dir'] as num).isFinite
+          ? (raw['dir'] as num).toDouble() % 360
+          : 45,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'color': colorToHex(color),
+    'alpha': double.parse(color.a.toStringAsFixed(3)),
+    'blur': blur,
+    'dist': distance,
+    'dir': direction,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is PageShadow &&
+      other.color == color &&
+      other.blur == blur &&
+      other.distance == distance &&
+      other.direction == direction;
+
+  @override
+  int get hashCode => Object.hash(color, blur, distance, direction);
+}
+
 /// 도형 모양. [json] = JSON `shape` 값.
 enum PageShapeKind {
   rect('rect', '사각형'),
@@ -161,10 +343,39 @@ sealed class PageElement {
     required this.rect,
     this.appear = 0,
     this.disappear = 0,
+    this.rot = 0,
   }) : assert(disappear == 0 || disappear > appear);
 
   final String id;
+
+  /// 돌리기 전 상자(회전은 [rot] 로 상자 가운데를 축으로, 화면 픽셀 공간에서).
   final Rect rect;
+
+  /// 시계 방향 회전(도, 0 이상 360 미만). JSON `rot`, 0 이면 키 없음(옛 JSON 그대로). 선·화살표는 늘 0(두 끝점으로 둔다).
+  final double rot;
+
+  /// 회전까지 넣은 바깥 상자(슬라이드 비율). 회전은 16:9 화면 픽셀 공간에서 한다.
+  Rect get bounds => rot == 0 ? rect : rotatedBounds(rect, rot);
+
+  /// 슬라이드 비율 상자 [r] 을 가운데 축으로 [rot]도 돌린 바깥 상자.
+  static Rect rotatedBounds(Rect r, double rot) {
+    const aspect = 16 / 9;
+    final a = rot * pi / 180;
+    final c = cos(a).abs(), s = sin(a).abs();
+    final w = r.width * aspect, h = r.height; // 높이 단위
+    return Rect.fromCenter(
+      center: r.center,
+      width: (w * c + h * s) / aspect,
+      height: w * s + h * c,
+    );
+  }
+
+  /// [rot] 를 0 이상 360 미만으로(틀린 값은 0).
+  static double normalizeRot(Object? v) {
+    if (v is! num || !v.isFinite) return 0;
+    final r = v.toDouble() % 360;
+    return (r - r.roundToDouble()).abs() < 1e-9 ? r.roundToDouble() % 360 : r;
+  }
 
   /// 몇 번째 클릭에 나타나는지(0 = 처음부터, 1..[maxAppear]). 편집 페이지는 단계마다 PNG 한 장을 굽는다
   /// ([pageSteps]). JSON `appear`, 0 이면 키를 안 쓴다(옛 페이지 JSON·굽기 캐시 키 그대로).
@@ -233,13 +444,20 @@ sealed class PageElement {
     ).join();
   }
 
-  PageElement copyWith({String? id, Rect? rect, int? appear, int? disappear});
+  PageElement copyWith({
+    String? id,
+    Rect? rect,
+    int? appear,
+    int? disappear,
+    double? rot,
+  });
 
   Map<String, dynamic> toJson();
 
   List<double> get _rectJson => [rect.left, rect.top, rect.width, rect.height];
 
   Map<String, dynamic> get _appearJson => {
+    if (rot != 0) 'rot': rot,
     if (appear > 0) 'appear': appear,
     if (disappear > 0) 'disappear': disappear,
   };
@@ -289,6 +507,7 @@ sealed class PageElement {
     final appear = step(raw['appear']);
     final gone = step(raw['disappear']);
     final disappear = gone > appear ? gone : 0;
+    final rot = kind?.isLine ?? false ? 0.0 : normalizeRot(raw['rot']);
     if (type == 'image') {
       final path = raw['path'];
       if (path is! String || path.isEmpty) return null;
@@ -298,6 +517,7 @@ sealed class PageElement {
         path: path,
         appear: appear,
         disappear: disappear,
+        rot: rot,
       );
     }
     if (type != 'text' && kind == null) return null;
@@ -310,6 +530,7 @@ sealed class PageElement {
       rect: rect,
       appear: appear,
       disappear: disappear,
+      rot: rot,
       text: raw['text'] is String ? raw['text'] as String : '',
       fontSize: size is num && size.isFinite && size > 0
           ? size.toDouble().clamp(
@@ -361,6 +582,13 @@ sealed class PageElement {
       flipH: raw['flip_h'] == true,
       flipV: raw['flip_v'] == true,
       geometry: geometry,
+      gradient: PageGradient.fromJson(raw['fill_grad']),
+      dash: pageDashPatterns.containsKey(raw['dash'])
+          ? raw['dash'] as String
+          : null,
+      shadow: PageShadow.fromJson(raw['shadow']),
+      headEnd: PageLineEnd.parse(raw['head_end']),
+      tailEnd: PageLineEnd.parse(raw['tail_end']),
     );
   }
 
@@ -396,6 +624,7 @@ final class PageImageElement extends PageElement {
     required this.path,
     super.appear,
     super.disappear,
+    super.rot,
   });
 
   final String path;
@@ -407,12 +636,14 @@ final class PageImageElement extends PageElement {
     String? path,
     int? appear,
     int? disappear,
+    double? rot,
   }) => PageImageElement(
     id: id ?? this.id,
     rect: rect ?? this.rect,
     path: path ?? this.path,
     appear: appear ?? this.appear,
     disappear: disappear ?? this.disappear,
+    rot: rot ?? this.rot,
   );
 
   @override
@@ -431,10 +662,11 @@ final class PageImageElement extends PageElement {
       other.rect == rect &&
       other.path == path &&
       other.appear == appear &&
-      other.disappear == disappear;
+      other.disappear == disappear &&
+      other.rot == rot;
 
   @override
-  int get hashCode => Object.hash(id, rect, path, appear, disappear);
+  int get hashCode => Object.hash(id, rect, path, appear, disappear, rot);
 }
 
 /// 글 상자. 글은 상자 너비에서 줄을 바꾸고 [valign] 대로 놓인다(넘치면 위아래로 삐져나온다).
@@ -453,6 +685,7 @@ base class PageTextElement extends PageElement {
     this.valign = PageVAlign.top,
     super.appear,
     super.disappear,
+    super.rot,
   });
 
   /// 글 전체(서식 뺀 평문). 비었는지·넘침·페이지 이름은 이걸로 본다.
@@ -496,11 +729,13 @@ base class PageTextElement extends PageElement {
     PageVAlign? valign,
     int? appear,
     int? disappear,
+    double? rot,
   }) => PageTextElement(
     id: id ?? this.id,
     rect: rect ?? this.rect,
     appear: appear ?? this.appear,
     disappear: disappear ?? this.disappear,
+    rot: rot ?? this.rot,
     text: text ?? this.text,
     fontSize: fontSize ?? this.fontSize,
     color: color ?? this.color,
@@ -553,7 +788,8 @@ base class PageTextElement extends PageElement {
       other.rich == rich &&
       other.valign == valign &&
       other.appear == appear &&
-      other.disappear == disappear;
+      other.disappear == disappear &&
+      other.rot == rot;
 
   @override
   int get hashCode => Object.hash(
@@ -569,6 +805,7 @@ base class PageTextElement extends PageElement {
     valign,
     appear,
     disappear,
+    rot,
   );
 }
 
@@ -588,6 +825,11 @@ final class PageShapeElement extends PageTextElement {
     this.flipH = false,
     this.flipV = false,
     this.geometry,
+    this.gradient,
+    this.dash,
+    this.shadow,
+    this.headEnd = PageLineEnd.none,
+    this.tailEnd = PageLineEnd.none,
     super.text,
     super.fontSize,
     super.color = Colors.black,
@@ -598,6 +840,7 @@ final class PageShapeElement extends PageTextElement {
     super.valign = PageVAlign.middle,
     super.appear,
     super.disappear,
+    super.rot,
   });
 
   /// [t] 의 id·자리·글 칸 그대로.
@@ -612,9 +855,15 @@ final class PageShapeElement extends PageTextElement {
     this.flipH = false,
     this.flipV = false,
     this.geometry,
+    this.gradient,
+    this.dash,
+    this.shadow,
+    this.headEnd = PageLineEnd.none,
+    this.tailEnd = PageLineEnd.none,
   }) : super(
          id: t.id,
          rect: t.rect,
+         rot: t.rot,
          text: t.text,
          fontSize: t.fontSize,
          color: t.color,
@@ -647,6 +896,31 @@ final class PageShapeElement extends PageTextElement {
   /// PPT 에서 가져온 특수 모양(말풍선 등). 있으면 [kind]·[radius] 는 안 쓰고 JSON type 이 `geom` 이다.
   final PageGeometry? geometry;
 
+  /// 그라데이션 채우기(있으면 [fill] 대신 이것, [fill] 은 첫 색 — 옛 앱은 단색으로 본다). JSON `fill_grad`.
+  final PageGradient? gradient;
+
+  /// 점선 모양([pageDashPatterns] 의 이름, null = 실선). JSON `dash`.
+  final String? dash;
+
+  /// 바깥 그림자(null = 없음). JSON `shadow`.
+  final PageShadow? shadow;
+
+  /// 선·열린 경로(연결선)의 시작·끝 모양. JSON `head_end`·`tail_end`.
+  final PageLineEnd headEnd;
+  final PageLineEnd tailEnd;
+
+  /// 실제로 그릴 끝 모양 — 화살표(`arrow`)는 끝 모양을 안 적어도 삼각형(1·2차 JSON).
+  PageLineEnd get effectiveTail =>
+      kind == PageShapeKind.arrow && tailEnd == PageLineEnd.none
+      ? PageLineEnd.triangle
+      : tailEnd;
+
+  /// 채우기 없이 선만 있는 모양(선·화살표·연결선 같은 열린 경로) — 선 끝 모양을 고를 수 있다.
+  bool get isOpenLine =>
+      kind.isLine && geometry == null ||
+      (geometry?.def?.paths.every((p) => p.fill == ShapeFillMode.none) ??
+          false);
+
   /// 편집 창에 보일 이름.
   String get shapeLabel => geometry?.label ?? kind.label;
 
@@ -659,7 +933,7 @@ final class PageShapeElement extends PageTextElement {
   static const double textInsetV = 3.6;
 
   @override
-  bool get holdsText => !kind.isLine;
+  bool get holdsText => !kind.isLine && !isOpenLine;
 
   @override
   Rect fitRect(Rect r) =>
@@ -708,10 +982,17 @@ final class PageShapeElement extends PageTextElement {
     bool? flipH,
     bool? flipV,
     Object? geometry = PageTextElement._keep,
+    Object? gradient = PageTextElement._keep,
+    Object? dash = PageTextElement._keep,
+    Object? shadow = PageTextElement._keep,
+    PageLineEnd? headEnd,
+    PageLineEnd? tailEnd,
+    double? rot,
   }) => PageShapeElement.withText(
     super.copyWith(
       id: id,
       rect: rect,
+      rot: rot,
       text: text,
       fontSize: fontSize,
       color: color,
@@ -736,6 +1017,15 @@ final class PageShapeElement extends PageTextElement {
     geometry: identical(geometry, PageTextElement._keep)
         ? this.geometry
         : geometry as PageGeometry?,
+    gradient: identical(gradient, PageTextElement._keep)
+        ? this.gradient
+        : gradient as PageGradient?,
+    dash: identical(dash, PageTextElement._keep) ? this.dash : dash as String?,
+    shadow: identical(shadow, PageTextElement._keep)
+        ? this.shadow
+        : shadow as PageShadow?,
+    headEnd: headEnd ?? this.headEnd,
+    tailEnd: tailEnd ?? this.tailEnd,
   );
 
   @override
@@ -751,6 +1041,11 @@ final class PageShapeElement extends PageTextElement {
     if (geometry == null) 'radius': radius,
     'flip_h': flipH,
     'flip_v': flipV,
+    if (gradient != null) 'fill_grad': gradient!.toJson(),
+    'dash': ?dash,
+    if (shadow != null) 'shadow': shadow!.toJson(),
+    if (headEnd != PageLineEnd.none) 'head_end': headEnd.name,
+    if (tailEnd != PageLineEnd.none) 'tail_end': tailEnd.name,
     ..._textJson,
     'valign': valign.name,
     ..._appearJson,
@@ -768,7 +1063,12 @@ final class PageShapeElement extends PageTextElement {
       other.radius == radius &&
       other.flipH == flipH &&
       other.flipV == flipV &&
-      other.geometry == geometry;
+      other.geometry == geometry &&
+      other.gradient == gradient &&
+      other.dash == dash &&
+      other.shadow == shadow &&
+      other.headEnd == headEnd &&
+      other.tailEnd == tailEnd;
 
   @override
   int get hashCode => Object.hash(
@@ -782,6 +1082,7 @@ final class PageShapeElement extends PageTextElement {
     flipH,
     flipV,
     geometry,
+    Object.hash(gradient, dash, shadow, headEnd, tailEnd),
   );
 }
 
@@ -806,6 +1107,7 @@ final class PageUnknownElement extends PageElement {
     Rect? rect,
     int? appear,
     int? disappear,
+    double? rot,
   }) => PageUnknownElement(
     id: id ?? this.id,
     rect: rect ?? this.rect,

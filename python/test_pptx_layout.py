@@ -31,6 +31,8 @@ TEXT_KEYS = {"type", "id", "rect", "text", "font_size", "color", "bold", "align"
 SHAPE_KEYS = TEXT_KEYS | {"shape", "fill", "fill_alpha", "stroke", "stroke_width", "radius", "flip_h", "flip_v", "valign"}
 IMAGE_KEYS = {"type", "id", "rect", "path"}
 GEOM_KEYS = (SHAPE_KEYS - {"shape", "radius"}) | {"geom"}  # 특수 모양(말풍선 등)
+# 있을 때만 쓰는 키(3차: 회전·그라데이션·점선·그림자·선 끝)
+OPTIONAL_KEYS = {"rich", "valign", "rot", "fill_grad", "dash", "shadow", "head_end", "tail_end"}
 
 
 def close(a, b, tol=0.002):
@@ -55,6 +57,14 @@ def solid_shape(slide, kind, x, y, w, h, hex_):
     shape.fill.solid()
     shape.fill.fore_color.rgb = RGBColor.from_string(hex_)
     shape.line.fill.background()
+    return shape
+
+
+def unknown_shape(slide, x, y, w, h, hex_):
+    """요소가 못 되는 도형(세로 쓰기 글 상자 → 떼어 낸 그림). 사각형 채우기는 그대로 그려진다."""
+    shape = solid_shape(slide, MSO_SHAPE.RECTANGLE, x, y, w, h, hex_)
+    shape.text_frame.text = "세"
+    shape.text_frame._txBody.find(qn("a:bodyPr")).set("vert", "vert")
     return shape
 
 
@@ -178,9 +188,9 @@ def animate(slide, clicks):
 
 def make_anim(path):
     """애니메이션 견본. 1: 클릭·이전과 함께·클릭 2: 첫 묶음 이전과 함께 3: 첫 묶음 이전 다음 뿐
-    4: 문단·사라짐·그룹 자식·그룹째 5: 31단계 6: 회전(배경) 도형 둘 — 하나 겹침 없음, 둘은 서로 겹치고 단계가 다름
+    4: 문단·사라짐·그룹 자식·그룹째 5: 31단계 6: 떼어 낼 도형 셋 — 하나 겹침 없음, 둘은 서로 겹치고 단계가 다름
     7: 나타남 → 사라짐 → 다른 것 나타남, 사라졌다 다시 나타남, 같은 클릭에 나타났다 사라짐, 문단 사라짐, 그룹째 사라짐
-    8: 첫 묶음(자동)에 사라짐, 처음부터 보이던 회전(배경) 도형이 클릭에 사라짐."""
+    8: 첫 묶음(자동)에 사라짐, 처음부터 보이던 떼어 낼 도형이 클릭에 사라짐."""
     prs = Presentation()
     prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
     blank = prs.slide_layouts[6]
@@ -218,11 +228,9 @@ def make_anim(path):
 
     s6 = new("202020")
     text = textbox(s6, 1, 6, 4, 1, "글").shape_id
-    lone = solid_shape(s6, MSO_SHAPE.RECTANGLE, 2, 2, 2, 2, "FF0000")
-    lone.rotation = 45
-    left = solid_shape(s6, MSO_SHAPE.RECTANGLE, 8, 2, 2, 2, "00FF00")
-    right = solid_shape(s6, MSO_SHAPE.RECTANGLE, 9, 2, 2, 2, "0000FF")
-    left.rotation = right.rotation = 10
+    lone = unknown_shape(s6, 2, 2, 2, 2, "FF0000")
+    left = unknown_shape(s6, 8, 2, 2, 2, "00FF00")
+    right = unknown_shape(s6, 9, 2, 2, 2, "0000FF")
     animate(s6, [effect(text), effect(lone.shape_id), effect(left.shape_id), effect(right.shape_id)])
 
     s7 = new("101010")
@@ -241,8 +249,7 @@ def make_anim(path):
     s8 = new("202020")
     auto_gone = textbox(s8, 1, 6, 4, 1, "자동").shape_id
     text = textbox(s8, 6, 6, 4, 1, "글").shape_id
-    shape = solid_shape(s8, MSO_SHAPE.RECTANGLE, 2, 2, 2, 2, "FF0000")
-    shape.rotation = 45
+    shape = unknown_shape(s8, 2, 2, 2, 2, "FF0000")
     animate(s8, [effect(auto_gone, "withEffect", "exit"), effect(shape.shape_id, preset="exit"), effect(text)])
     prs.save(str(path))
 
@@ -266,10 +273,10 @@ def check_exit(s7, s8):
 
 
 def check_exit_baked(s8):
-    """처음부터 보이던 배경 도형의 사라짐: 잘라 낸 그림 요소가 disappear 만, 배경(B 판)엔 없다."""
-    first = s8["elements"][0]
-    assert first["type"] == "image" and "appear" not in first and first["disappear"] == 1, s8["elements"]
-    assert s8["elements"][1]["appear"] == 2 and s8["steps"] == 3, s8["elements"]
+    """처음부터 보이던 떼어 낸 도형의 사라짐: 잘라 낸 그림 요소가 disappear 만(겹침 순서 자리), 배경(B 판)엔 없다."""
+    text, cut = s8["elements"]
+    assert cut["type"] == "image" and "appear" not in cut and cut["disappear"] == 1, s8["elements"]
+    assert text["appear"] == 2 and s8["steps"] == 3, s8["elements"]
     with Image.open(s8["background_png"]) as bg:
         assert all(abs(v - 0x20) <= 6 for v in bg.getpixel((round(3 / 13.333 * 1920), round(3 / 7.5 * 1080)))[:3])
 
@@ -290,19 +297,21 @@ def check_anim(result):
 
 
 def check_anim_baked(s6):
-    """배경 도형 애니메이션: 배경(B 판)엔 없고, 같은 자리 그림 요소가 appear 와 함께 맨 앞. 겹친 둘은 배경에 그대로."""
-    first = s6["elements"][0]
-    assert first["type"] == "image" and first["appear"] == 2, s6["elements"]
-    assert [e.get("appear") for e in s6["elements"]] == [2, 1] and s6["steps"] == 3, s6["elements"]
-    x, y, w, h = first["rect"]
-    with Image.open(first["path"]) as crop:  # 45° 정사각형 바깥 상자 — 가운데는 빨강
-        assert abs(crop.width - w * 1920) <= 1 and crop.getpixel((crop.width // 2, crop.height // 2))[:3][0] > 200
-    assert close(x + w / 2, 3 / 13.333, 0.003) and close(y + h / 2, 3 / 7.5, 0.003), first["rect"]
+    """떼어 낸 도형 애니메이션: 배경(B 판)엔 없고, 겹침 순서 자리에 그림 요소가 appear 와 함께.
+    서로 겹친 둘은 한 장으로 묶이고 단계가 달라 처음부터 보인다."""
+    text, lone, pair = s6["elements"]
+    assert lone["type"] == "image" and lone["appear"] == 2 and text["appear"] == 1, s6["elements"]
+    assert pair["type"] == "image" and "appear" not in pair and s6["steps"] == 3, s6["elements"]
+    x, y, w, h = lone["rect"]
+    with Image.open(lone["path"]) as crop:  # 그린 자리만(투명 바탕) — 가운데는 빨강
+        assert abs(crop.width - w * 1920) <= 1 and crop.getpixel((crop.width // 2, crop.height // 2))[0] > 200
+    assert close(x + w / 2, 3 / 13.333, 0.003) and close(y + h / 2, 3 / 7.5, 0.003), lone["rect"]
+    assert close(pair["rect"][0], 8 / 13.333, 0.005) and close(pair["rect"][2], 3 / 13.333, 0.005), pair["rect"]
     with Image.open(s6["background_png"]) as bg:
         def px(x_in, y_in):
             return bg.getpixel((round(x_in / 13.333 * 1920), round(y_in / 7.5 * 1080)))[:3]
-        assert all(abs(v - 0x20) <= 6 for v in px(3, 3)), "애니메이션 배경 도형이 B 판에 남았다"
-        assert px(8.5, 3)[1] > 200, "겹친 도형은 처음부터 보이게 배경에 남아야 한다"
+        assert all(abs(v - 0x20) <= 6 for v in px(3, 3)), "떼어 낸 도형이 B 판에 남았다"
+        assert all(abs(v - 0x20) <= 6 for v in px(8.5, 3)), "묶어 떼어 낸 도형이 B 판에 남았다"
 
 
 def by(slide, **want):
@@ -317,7 +326,7 @@ def check_main(result, tmp):
         assert s["steps"] == 1 and "anim_lost" not in s, s  # 애니메이션 없는 슬라이드는 steps 만 더해진다
         for e in s["elements"]:
             keys = {"text": TEXT_KEYS, "shape": SHAPE_KEYS, "image": IMAGE_KEYS, "geom": GEOM_KEYS}[e["type"]]
-            assert keys <= set(e) <= keys | {"rich", "valign"}, (e["type"], set(e) ^ keys)
+            assert keys <= set(e) <= keys | OPTIONAL_KEYS, (e["type"], set(e) ^ keys)
 
     s1 = slides[0]
     title = by(s1, text="제목")[0]
@@ -352,19 +361,24 @@ def check_main(result, tmp):
     assert line["stroke"] == "#FFFFFF" and line["stroke_width"] == 3 and line["rect"][3] == 0
     arrow = by(s2, shape="arrow")[0]
     assert arrow["flip_h"] and arrow["flip_v"], arrow  # (6,5) → (3,3): 끝점이 왼쪽 위
-    assert s2["dropped"] == {"fill": 1, "rotated": 1, "table": 1}, s2["dropped"]
+    # 3차: 그라데이션(테마 style)·회전 도형도 요소가 된다. 표만 떼어 낼 그림.
+    assert by(s2, fill_grad=by(s2, shape="rect")[2].get("fill_grad"))[0]["fill_grad"]["stops"], s2["elements"]
+    turned = by(s2, fill="#FFFF00")[0]
+    assert turned["rot"] == 30 and close(turned["rect"][0], 8 / 13.333), turned
+    assert s2["dropped"] == {"table": 1}, s2["dropped"]
 
     s3 = slides[2]
     group = [e for e in s3["elements"] if e["type"] == "shape"]
-    assert [g["fill"] for g in group] == ["#FF00FF", "#00FFFF"]
+    assert [g["fill"] for g in group] == ["#FF00FF", "#00FFFF", "#FFFFFF", "#FFFFFF", "#123456"], group
+    assert group[3]["rot"] == 45 and group[4]["rot"] == 10, group  # 회전 도형이 든 그룹도 풀린다
     # 그룹 자식 좌표계 (0,0)-(2,2)in 이 슬라이드 (2,2)-(6,6)in 으로 → 자식은 2배
     assert close(group[0]["rect"][0], 2 / 13.333) and close(group[0]["rect"][2], 2 / 13.333)
     assert close(group[1]["rect"][0], 4 / 13.333) and close(group[1]["rect"][1], 4 / 7.5)
     images = [e for e in s3["elements"] if e["type"] == "image"]
-    assert len(images) == 1, images  # 덮인 그림은 배경으로
+    assert len(images) == 2, images  # 회전 도형에 덮인 그림도 요소(겹침 순서는 요소 목록 순서)
     with Image.open(images[0]["path"]) as cropped:
         assert cropped.size == (50, 50) and cropped.getpixel((25, 25))[:3] == (0, 0, 255)
-    assert s3["dropped"] == {"group": 1, "rotated": 1, "covered": 1}, s3["dropped"]
+    assert s3["dropped"] == {}, s3["dropped"]
 
     assert slides[3]["hidden"] is True and slides[3]["elements"] == [] and slides[3]["background_png"] is None
     assert slides[4]["elements"] == []  # 빈 자리표시자는 버린다
@@ -386,7 +400,13 @@ def check_baked(result):
         assert near(px(slides[index - 1]["background_png"], 0.2, 0.2), color), (index, px(slides[index - 1]["background_png"], 0.2, 0.2))
     bg2 = slides[1]["background_png"]
     assert near(px(bg2, 2, 1.5), colors[2]), "요소로 바꾼 빨간 사각형이 배경에 남았다"
-    assert near(px(bg2, 9, 5.5), (0xFF, 0xFF, 0x00)), "회전 도형은 배경에 남아야 한다"
+    assert near(px(bg2, 9, 5.5), colors[2]), "요소로 바꾼 회전 도형이 배경에 남았다"
+    # 표는 떼어 낸 그림 요소 — 배경에선 지워지고, 투명 바탕 그림이 표 자리에
+    assert near(px(bg2, 11, 5.5), colors[2]), "떼어 낸 표가 배경에 남았다"
+    table = [e for e in slides[1]["elements"] if e["type"] == "image"]
+    assert len(table) == 1 and close(table[0]["rect"][0], 10 / 13.333, 0.01), table
+    with Image.open(table[0]["path"]) as cut:
+        assert cut.mode == "RGBA" and cut.getpixel((cut.width // 2, cut.height // 2))[3] == 255
 
 
 def make_geom(path, picture):
@@ -429,10 +449,12 @@ def check_geom(result):
     for s in (s1, s2):
         for e in s["elements"]:
             if e["type"] == "geom":
-                assert GEOM_KEYS <= set(e) <= GEOM_KEYS | {"rich"}, set(e) ^ GEOM_KEYS
+                assert GEOM_KEYS <= set(e) <= GEOM_KEYS | OPTIONAL_KEYS, set(e) ^ GEOM_KEYS
     geoms = [e for e in s1["elements"] if e["type"] == "geom"]
-    assert [e["geom"].get("preset") for e in geoms] == ["wedgeEllipseCallout", "cloudCallout", "star5", None], geoms
-    oval, cloud, star, free = geoms
+    assert [e["geom"].get("preset") for e in geoms] == [
+        "wedgeEllipseCallout", "cloudCallout", "star5", None, "wedgeRectCallout", "wedgeRoundRectCallout"], geoms
+    oval, cloud, star, free, turned, grad = geoms
+    assert turned["rot"] == 20 and grad["fill_grad"]["stops"], (turned, grad)
     assert oval["geom"]["adj"] == {"adj1": -40000, "adj2": 80000}, oval["geom"]
     assert oval["text"] == "말풍선 안 글" and oval["fill"] == "#EEEEEE" and oval["stroke"] == "#000000"
     assert cloud["text"] == "구름" and "adj" not in cloud["geom"]
@@ -441,20 +463,78 @@ def check_geom(result):
     assert custom["paths"][0]["cmds"][0][0] == "M" and len(custom["paths"][0]["cmds"]) == 4, custom
     assert free["fill"] == "#008000"
     assert close(oval["rect"][0], 0.5 / 13.333) and close(oval["rect"][2], 4 / 13.333)
-    assert s1["dropped"] == {"rotated": 1, "fill": 1, "geometry": 1}, s1["dropped"]
+    assert s1["dropped"] == {"geometry": 1}, s1["dropped"]
     kinds = [e["type"] for e in s2["elements"]]
     assert kinds == ["shape", "geom", "image", "geom"], kinds  # 그룹 자식 둘 → 사진 → 말풍선, 겹침 순서 그대로
     assert s2["dropped"] == {}, s2["dropped"]
 
 
 def check_geom_baked(result):
-    """요소가 된 말풍선은 배경에서 지워지고, 회전 말풍선은 남는다."""
+    """요소가 된 말풍선(회전·그라데이션 포함)은 배경에서 지워진다."""
     s1 = result["slides"][0]
     with Image.open(s1["background_png"]) as bg:
         def px(x_in, y_in):
             return bg.getpixel((round(x_in / 13.333 * 1920), round(y_in / 7.5 * 1080)))[:3]
-        assert all(abs(v - w) <= 6 for v, w in zip(px(2.5, 1.75), (0x10, 0x20, 0x30))), "말풍선이 배경에 남았다"
-        assert px(5, 4.5)[0] > 200, "회전 말풍선은 배경에 남아야 한다"
+        for at in ((2.5, 1.75), (5, 4.5), (10.5, 4.5)):
+            assert all(abs(v - w) <= 6 for v, w in zip(px(*at), (0x10, 0x20, 0x30))), ("배경에 남았다", at)
+    # 가짜 프리셋(futureShape)은 LibreOffice 도 안 그려 두 판이 같다 — 떼어 낼 것이 없으면 요소를 안 만든다.
+    assert not [e for e in s1["elements"] if e["type"] == "image"], s1["elements"]
+
+
+def make_groups(path, picture):
+    """3차 그룹: 90° 돌린 그룹(자식 둘), 좌우 뒤집은 그룹(그림·선·세로 쓰기 글 상자 = 부분 풀기)."""
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    solid_bg(slide, "102030")
+
+    def place(group, x, y, w, h, rot=0, flip_h=False):
+        xfrm = group._element.grpSpPr.find(qn("a:xfrm"))
+        for tag, attrs in (("a:off", {"x": x, "y": y}), ("a:chOff", {"x": x, "y": y}),
+                           ("a:ext", {"cx": w, "cy": h}), ("a:chExt", {"cx": w, "cy": h})):
+            node = xfrm.find(qn(tag))
+            for k, v in attrs.items():
+                node.set(k, str(Inches(v)))
+        if rot:
+            xfrm.set("rot", str(rot * 60000))
+        if flip_h:
+            xfrm.set("flipH", "1")
+
+    turned = slide.shapes.add_group_shape()
+    solid_shape(turned.shapes, MSO_SHAPE.RECTANGLE, 4, 2, 1, 1, "FF0000")
+    solid_shape(turned.shapes, MSO_SHAPE.RECTANGLE, 5, 2, 1, 1, "00FF00")
+    place(turned, 4, 2, 2, 1, rot=90)
+
+    mirrored = slide.shapes.add_group_shape()
+    mirrored.shapes.add_picture(str(picture), Inches(8), Inches(4), Inches(2), Inches(1))
+    line = mirrored.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(8), Inches(5.5), Inches(9), Inches(6))
+    line.line.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+    unknown_shape(mirrored.shapes, 11, 4, 1, 2, "0000FF")
+    place(mirrored, 8, 4, 4, 2, flip_h=True)
+    prs.save(str(path))
+
+
+def check_groups(result, baked):
+    s = result["slides"][0]
+    red, green = [e for e in s["elements"] if e["type"] == "shape" and e["shape"] == "rect"]
+    # 그룹 가운데 (5, 2.5)in 을 축으로 90°: 빨강 가운데 (4.5, 2.5) → (5, 2.0), 초록 (5.5, 2.5) → (5, 3.0)
+    for e, (cx, cy) in ((red, (5, 2)), (green, (5, 3))):
+        x, y, w, h = e["rect"]
+        assert e["rot"] == 90 and close(x + w / 2, cx / 13.333) and close(y + h / 2, cy / 7.5), e
+    image = [e for e in s["elements"] if e["type"] == "image"][0]
+    x, y, w, h = image["rect"]  # 그룹 (8~12) 좌우 거울: 그림 (8~10) → (10~12)
+    assert close(x, 10 / 13.333) and close(w, 2 / 13.333), image["rect"]
+    with Image.open(image["path"]) as flipped:  # 파일도 뒤집힘: 왼쪽 파랑·오른쪽 빨강
+        assert flipped.getpixel((5, 25))[:3] == (0, 0, 255) and flipped.getpixel((95, 25))[:3] == (255, 0, 0)
+    line = [e for e in s["elements"] if e["type"] == "shape" and e["shape"] == "line"][0]
+    # (8,5.5)→(9,6) 이 거울로 (12,5.5)→(11,6): 시작이 오른쪽이라 flip_h
+    assert line["flip_h"] and not line["flip_v"] and close(line["rect"][0], 11 / 13.333), line
+    assert s["dropped"] == {"vertical_text": 1}, s["dropped"]  # 그룹째 버리지 않고 그 자식만
+    if baked:
+        cut = [e for e in s["elements"] if e["type"] == "image" and e is not image]
+        assert len(cut) == 1 and close(cut[0]["rect"][0], 8 / 13.333, 0.01), cut  # 거울 자리 (8~9)
+        with Image.open(s["background_png"]) as bg:
+            assert all(abs(v - w) <= 6 for v, w in zip(bg.getpixel((round(8.5 / 13.333 * 1920), 540))[:3], (0x10, 0x20, 0x30)))
 
 
 def check_sizes(tmp, bake):
@@ -477,6 +557,21 @@ def check_sizes(tmp, bake):
     r = pptx_layout.layout_presentation(path, tmp / "out_small")
     text = r["slides"][0]["elements"][0]
     assert r["letterboxed"] is False and text["font_size"] == 40 and close(text["rect"][2], 1.0), text
+
+
+def check_custom_handles():
+    """custGeom 노란 손잡이(ahXY) → 앱 형식. 범위가 수식이거나 극좌표 손잡이는 뺀다."""
+    from drawing_geometry import custom_geometry
+    xml = (
+        f'<a:custGeom xmlns:a="{A[1:-1]}"><a:avLst><a:gd name="adj" fmla="val 25000"/></a:avLst><a:gdLst/>'
+        '<a:ahLst><a:ahXY gdRefX="adj" minX="0" maxX="50000"><a:pos x="adj" y="t"/></a:ahXY>'
+        '<a:ahXY gdRefY="adj" minY="0" maxY="adjMax"><a:pos x="l" y="adj"/></a:ahXY>'
+        '<a:ahPolar gdRefAng="adj" minAng="0" maxAng="21599999"><a:pos x="l" y="t"/></a:ahPolar></a:ahLst>'
+        '<a:rect l="l" t="t" r="r" b="b"/><a:pathLst><a:path w="10" h="10"><a:moveTo><a:pt x="0" y="0"/></a:moveTo>'
+        '<a:lnTo><a:pt x="10" y="10"/></a:lnTo></a:path></a:pathLst></a:custGeom>'
+    )
+    geom = custom_geometry(etree.fromstring(xml))
+    assert geom["ah"] == [{"x": "adj", "y": "t", "adj_x": "adj", "min_x": 0, "max_x": 50000}], geom.get("ah")
 
 
 def check_font_names():
@@ -564,8 +659,12 @@ def main():
         make_geom(geom, picture)
         geom_result = pptx_layout.layout_presentation(geom, tmp / "out_geom", bake)
         check_geom(geom_result)
+        groups = tmp / "groups.pptx"
+        make_groups(groups, picture)
+        check_groups(pptx_layout.layout_presentation(groups, tmp / "out_groups", bake), bake is not None)
         check_sizes(tmp, bake)
         check_font_names()
+        check_custom_handles()
         check_progress(sample, tmp)
         check_sigterm_kills_tree(tmp)
         anim = tmp / "anim.pptx"

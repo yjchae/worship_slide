@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:worship_slides/src/features/praise/presentation/page_editor_ribbon.dart';
 import 'package:worship_slides/src/features/praise/domain/shape_geometry.dart';
 
 ShapeOutline outline(
@@ -18,7 +19,9 @@ Rect curveBounds(Path path) {
   for (final m in path.computeMetrics()) {
     for (var d = 0.0; d <= m.length; d += 1) {
       final p = m.getTangentForOffset(d)!.position;
-      r = r == null ? Rect.fromPoints(p, p) : r.expandToInclude(Rect.fromPoints(p, p));
+      r = r == null
+          ? Rect.fromPoints(p, p)
+          : r.expandToInclude(Rect.fromPoints(p, p));
     }
   }
   return r!;
@@ -33,19 +36,20 @@ void main() {
 
   test('프리셋 정의를 모두 계산한다', () {
     final names = PresetShapes.names.toList();
-    expect(names.toSet(), {
-      'wedgeRectCallout',
-      'wedgeRoundRectCallout',
-      'wedgeEllipseCallout',
-      'cloud',
-      'cloudCallout',
-      'star4',
-      'star5',
-      'star6',
-      'star8',
-      'star10',
-      'star12',
-    });
+    // 1·2차 11종 + 3차(기본 도형·블록 화살표·순서도·연결선·별 16·24·32). 리본 '도형 ▾' 이름은 모두 정의가 있다.
+    expect(names, hasLength(61));
+    for (final n in [
+      ...pageCalloutPresets,
+      ...pageCloudStarPresets,
+      ...pageBasicPresets,
+      ...pageArrowPresets,
+      ...pageFlowPresets,
+      ...pageConnectorPresets,
+      'bentConnector2',
+      'curvedConnector5',
+    ]) {
+      expect(names, contains(n));
+    }
     final failed = [
       for (final n in names)
         if (PresetShapes.preset(n) == null ||
@@ -139,7 +143,10 @@ void main() {
       ],
     })!;
     final o = evaluateShape(def, const Size(300, 150))!;
-    expect(o.paths.single.path.getBounds(), const Rect.fromLTWH(0, 0, 300, 150));
+    expect(
+      o.paths.single.path.getBounds(),
+      const Rect.fromLTWH(0, 0, 300, 150),
+    );
     expect(o.paths.single.path.contains(const Offset(150, 140)), isTrue);
     expect(o.paths.single.path.contains(const Offset(10, 10)), isFalse);
   });
@@ -181,9 +188,12 @@ void main() {
         const Offset(40, 325),
       );
       expect(
-        outline('wedgeEllipseCallout', size, adj: adj, flipH: true)
-            .handlePoints
-            .single,
+        outline(
+          'wedgeEllipseCallout',
+          size,
+          adj: adj,
+          flipH: true,
+        ).handlePoints.single,
         const Offset(360, 325),
       );
     });
@@ -243,7 +253,8 @@ void main() {
     test('구름 말풍선: 꼬리가 짧아도 거품이 겹치지 않을 만큼 작아진다', () {
       const size = Size(400, 250);
       Rect bubble(Map<String, double> adj, int i) =>
-          outline('cloudCallout', size, adj: adj).paths[1].path.computeMetrics()
+          outline('cloudCallout', size, adj: adj).paths[1].path
+              .computeMetrics()
               .elementAt(i)
               .extractPath(0, double.infinity)
               .getBounds();

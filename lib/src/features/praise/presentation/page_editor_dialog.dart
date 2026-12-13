@@ -16,7 +16,7 @@ import '../data/background_image_library.dart';
 import '../data/page_template_store.dart';
 import '../domain/export_style.dart';
 import '../domain/page_element.dart';
-import '../domain/shape_geometry.dart' show solveHandle;
+import '../domain/shape_geometry.dart' show ShapeFillMode, solveHandle;
 import '../domain/slide_background.dart';
 import 'background_image_gallery.dart';
 import 'page_canvas.dart';
@@ -99,11 +99,57 @@ PageShapeElement newShape(
       align: from.align,
       fontFamily: from.fontFamily,
       valign: from.valign,
+      gradient: from.gradient,
+      dash: from.dash,
+      shadow: from.shadow,
+      headEnd: kind.isLine ? from.headEnd : null,
+      tailEnd: kind.isLine && kind == from.kind ? from.tailEnd : null,
     );
   }
   return kind.isLine && shape.stroke == null
       ? shape.copyWith(stroke: Colors.white)
       : shape;
+}
+
+/// 끌어서 그린 도형: [base](기본 자리·서식)를 두 점 [from] → [to](슬라이드 비율)에 맞춘다.
+/// 끌지 않았으면([dragged] false) 기본 크기 그대로 누른 자리를 가운데로. 선·연결선은 끝점이 두 점이고
+/// [keepRatio] 면 45° 단위, 면 도형은 [keepRatio] 면 화면에서 정사각형.
+@visibleForTesting
+PageShapeElement drawnShape(
+  PageShapeElement base,
+  Offset from,
+  Offset to, {
+  required bool dragged,
+  bool keepRatio = false,
+}) {
+  if (!dragged) {
+    final r = base.rect;
+    return base.copyWith(rect: base.fitRect(r.shift(from - r.center)));
+  }
+  const aspect = 16 / 9;
+  var d = to - from;
+  final line = base.kind.isLine || base.isOpenLine;
+  if (keepRatio) {
+    // 화면(16:9) 좌표에서 맞춘다.
+    final w = d.dx * aspect, h = d.dy;
+    if (line) {
+      final ang =
+          (math.atan2(h, w) / (math.pi / 4)).roundToDouble() * (math.pi / 4);
+      final len = math.sqrt(w * w + h * h);
+      d = Offset(len * math.cos(ang) / aspect, len * math.sin(ang));
+    } else {
+      final side = math.max(w.abs(), h.abs());
+      d = Offset(side * w.sign / aspect, side * h.sign);
+    }
+  }
+  final end = from + d;
+  if (base.kind.isLine) return base.withLinePoints(from, end);
+  return base.copyWith(
+    rect: base.fitRect(Rect.fromPoints(from, end)),
+    // 연결선은 끈 방향대로(시작 = 누른 자리). 면 도형은 뒤집지 않는다.
+    flipH: line ? from.dx > end.dx : base.flipH,
+    flipV: line ? from.dy > end.dy : base.flipV,
+  );
 }
 
 /// '도형 ▾' 의 특수 모양(말풍선·구름·별, 정의 이름 [preset]): 서식은 [newShape] 와 같은 규칙으로 이어받는다.
@@ -114,26 +160,68 @@ PageShapeElement newGeomShape(
   String? selectedId,
   String preset,
 ) {
+  final geometry = PageGeometry.fromJson({'preset': preset});
+  final open =
+      geometry?.def?.paths.every((p) => p.fill == ShapeFillMode.none) ?? false;
+  if (open) {
+    // 연결선: 선처럼(선 서식을 이어받고, 채우기 없음·흰 선).
+    final line = newShape(elements, selectedId, PageShapeKind.line);
+    return line.copyWith(
+      kind: PageShapeKind.rect,
+      rect: const Rect.fromLTWH(0.35, 0.3, 0.3, 0.4),
+      fill: null,
+      geometry: geometry,
+      tailEnd: line.effectiveTail,
+    );
+  }
   final base = newShape(elements, selectedId, PageShapeKind.rect);
   return base.copyWith(
     rect: preset.endsWith('Callout')
         ? const Rect.fromLTWH(0.35, 0.375, 0.3, 0.25)
         : base.rect,
-    geometry: PageGeometry.fromJson({'preset': preset}),
+    geometry: geometry,
   );
 }
 
-/// 리본 도형 서식 하나를 도형에 적용한다. 선·화살표는 채우기·세로 맞춤이 없고 테두리를 '없음'으로 못 한다
+/// '모양 바꾸기': [tool]([PageShapeKind] 또는 정의 이름) 모양으로 바꾼다. 자리·회전·서식·글·단계는 그대로.
+/// 선 ↔ 면 도형은 바꾸지 않는다(그대로 돌려준다). 조절값은 새 모양 기본값.
+@visibleForTesting
+PageShapeElement changeShape(PageShapeElement e, Object tool) {
+  final toLine = switch (tool) {
+    final PageShapeKind k => k.isLine,
+    final String preset =>
+      PageGeometry.fromJson({
+            'preset': preset,
+          })?.def?.paths.every((p) => p.fill == ShapeFillMode.none) ??
+          false,
+    _ => e.isOpenLine,
+  };
+  if (toLine != e.isOpenLine) return e;
+  return switch (tool) {
+    // 기본 선 ↔ 연결선은 상자가 같아도 그리는 방식이 달라 자리만 이어 간다(끝점·방향 = flip).
+    final PageShapeKind k => e.copyWith(kind: k, geometry: null),
+    final String preset => e.copyWith(
+      kind: PageShapeKind.rect, // 특수 모양은 정의가 그린다(kind 는 옛 앱용 사각형)
+      geometry: PageGeometry.fromJson({'preset': preset}),
+    ),
+    _ => e,
+  };
+}
+
+/// 리본 도형 서식 하나를 도형에 적용한다. 선·화살표·연결선은 채우기·세로 맞춤이 없고 테두리를 '없음'으로 못 한다
 /// (안 보이게 되니까) — 그런 값은 그대로 둔다.
+/// 키: fill(Color? — 그라데이션도 끈다) · fill_alpha · stroke · stroke_width · valign · gradient('down'|'right'|'diag'|'radial'|'off')
+/// · gradient_end(Color) · dash(String?) · shadow(bool) · head_end·tail_end([PageLineEnd]).
 @visibleForTesting
 PageShapeElement applyShapeFormat(
   PageShapeElement e,
   String key,
   Object? value,
 ) {
-  final line = e.kind.isLine;
+  final line = e.isOpenLine;
+  if (key == 'shape') return changeShape(e, value!);
   return switch (key) {
-    'fill' when !line => e.copyWith(fill: value as Color?),
+    'fill' when !line => e.copyWith(fill: value as Color?, gradient: null),
     'fill_alpha' when !line => e.copyWith(
       fillAlpha: (value as double).clamp(0.0, 1.0),
     ),
@@ -145,15 +233,61 @@ PageShapeElement applyShapeFormat(
       ),
     ),
     'valign' when !line => e.copyWith(valign: value as PageVAlign),
+    'gradient' when !line => _withGradient(e, value as String),
+    'gradient_end' when !line && e.gradient != null => e.copyWith(
+      gradient: PageGradient(
+        stops: [e.gradient!.stops.first, (1, value as Color)],
+        radial: e.gradient!.radial,
+        angle: e.gradient!.angle,
+      ),
+    ),
+    'dash' => e.copyWith(dash: value as String?),
+    'shadow' => e.copyWith(shadow: value == true ? const PageShadow() : null),
+    'head_end' when line => e.copyWith(headEnd: value as PageLineEnd),
+    // 선은 끝 모양이 있으면 '화살표'로 둔다(옛 앱도 끝 삼각형은 그린다).
+    'tail_end' when line => e.copyWith(
+      tailEnd: value as PageLineEnd,
+      kind: e.kind.isLine
+          ? (value == PageLineEnd.none
+                ? PageShapeKind.line
+                : PageShapeKind.arrow)
+          : null,
+    ),
     _ => e,
   };
+}
+
+/// 그라데이션 켜기·방향 바꾸기. 첫 색 = 지금 채우기(없으면 흰색), 끝 색 = 지금 끝 색(없으면 첫 색을 어둡게).
+PageShapeElement _withGradient(PageShapeElement e, String mode) {
+  if (mode == 'off') {
+    return e.copyWith(gradient: null, fill: e.gradient?.firstColor ?? e.fill);
+  }
+  final first =
+      e.gradient?.stops.first.$2 ??
+      (e.fill ?? Colors.white).withValues(alpha: e.fillAlpha);
+  final last =
+      e.gradient?.stops.last.$2 ??
+      Color.lerp(first, const Color(0xFF000000), 0.45)!;
+  final gradient = PageGradient(
+    stops: [(0, first), (1, last)],
+    radial: mode == 'radial',
+    angle: switch (mode) {
+      'right' => 0,
+      'diag' => 45,
+      _ => 90,
+    },
+  );
+  return e.copyWith(
+    gradient: gradient,
+    fill: gradient.firstColor.withValues(alpha: 1),
+  );
 }
 
 /// 빈 곳 끌기 범위([range], 슬라이드 비율)에 걸친 요소 id(모르는 요소 빼고, 목록 순서).
 @visibleForTesting
 List<String> pageElementsInRange(List<PageElement> elements, Rect range) => [
   for (final e in elements)
-    if (e is! PageUnknownElement && e.rect.overlaps(range)) e.id,
+    if (e is! PageUnknownElement && e.bounds.overlaps(range)) e.id,
 ];
 
 /// 고른 요소들([ids])을 맞춘 목록. 하나면 슬라이드(0~1) 기준, 여럿이면 고른 것을 모두 감싸는 범위 기준.
@@ -168,27 +302,28 @@ List<PageElement> alignPageElements(
       if (ids.contains(e.id)) e,
   ];
   if (picked.isEmpty) return elements;
+  // 돌린 요소는 돌린 바깥 상자([PageElement.bounds])로 맞춘다.
   final ref = picked.length == 1
       ? const Rect.fromLTWH(0, 0, 1, 1)
-      : picked.map((e) => e.rect).reduce((a, b) => a.expandToInclude(b));
+      : picked.map((e) => e.bounds).reduce((a, b) => a.expandToInclude(b));
   return [
     for (final e in elements)
       if (!ids.contains(e.id))
         e
-      else
+      else if (e.bounds case final b)
         e.copyWith(
           rect: e.fitRect(
             e.rect.translate(
               switch (align) {
-                PageAlign.left => ref.left - e.rect.left,
-                PageAlign.center => ref.center.dx - e.rect.center.dx,
-                PageAlign.right => ref.right - e.rect.right,
+                PageAlign.left => ref.left - b.left,
+                PageAlign.center => ref.center.dx - b.center.dx,
+                PageAlign.right => ref.right - b.right,
                 _ => 0,
               },
               switch (align) {
-                PageAlign.top => ref.top - e.rect.top,
-                PageAlign.middle => ref.center.dy - e.rect.center.dy,
-                PageAlign.bottom => ref.bottom - e.rect.bottom,
+                PageAlign.top => ref.top - b.top,
+                PageAlign.middle => ref.center.dy - b.center.dy,
+                PageAlign.bottom => ref.bottom - b.bottom,
                 _ => 0,
               },
             ),
@@ -209,6 +344,39 @@ String pageAutoName(List<PageElement> elements) {
     }
   }
   return '슬라이드 편집 페이지';
+}
+
+/// 벡터 [v] 를 [deg]도(시계 방향, 화면 y 아래) 돌린다.
+Offset rotateOffset(Offset v, double deg) {
+  if (deg == 0) return v;
+  final a = deg * math.pi / 180;
+  final c = math.cos(a), s = math.sin(a);
+  return Offset(v.dx * c - v.dy * s, v.dx * s + v.dy * c);
+}
+
+/// 돌린 요소의 크기 손잡이 [h] 로 [start] → [next] 로 늘렸을 때, 반대쪽 손잡이가 화면에서 제자리에 있게 [next] 를 옮긴다.
+/// [size] = 캔버스 픽셀(회전은 픽셀 공간). 회전이 없으면 그대로.
+@visibleForTesting
+Rect keepRotatedAnchor(
+  Rect start,
+  Rect next,
+  PageHandle h,
+  double rot,
+  Size size,
+) {
+  if (rot == 0) return next;
+  final opp = Offset(1 - h.anchor.dx, 1 - h.anchor.dy);
+  Offset world(Rect r) {
+    final p = Offset(
+      (r.left + r.width * opp.dx) * size.width,
+      (r.top + r.height * opp.dy) * size.height,
+    );
+    final c = Offset(r.center.dx * size.width, r.center.dy * size.height);
+    return c + rotateOffset(p - c, rot);
+  }
+
+  final shift = world(start) - world(next);
+  return next.shift(Offset(shift.dx / size.width, shift.dy / size.height));
 }
 
 /// 손잡이 8개. 이름 = 움직이는 변.
@@ -508,6 +676,9 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
   /// 끄는 요소들의 시작 자리와 누적 이동(px 이 아니라 비율).
   Map<String, Rect>? _dragStarts;
   Rect? _resizeStart;
+
+  /// 회전 손잡이를 누른 때 손잡이 칸의 왼쪽 위(캔버스 좌표) — 끄는 동안 포인터 자리 = 이것 + localPosition.
+  Offset? _rotateOrigin;
   Offset _dragTotal = Offset.zero;
   bool _dragging = false;
 
@@ -519,6 +690,13 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
   Offset _adjustTotal = Offset.zero;
 
   /// 빈 곳 끌기 범위(슬라이드 비율)와 그 전에 골라 둔 것(Shift/⌘·Ctrl 이면 더한다).
+  /// '도형 ▾' 에서 고른 뒤 끌어서 그리기 — [PageShapeKind] 또는 정의 이름. null 이면 그리기 아님.
+  Object? _drawTool;
+
+  /// 그리는 중인 두 점(캔버스 픽셀).
+  Offset? _drawFrom;
+  Offset? _drawTo;
+
   Offset? _marqueeFrom;
   Offset? _marqueeTo;
   List<String> _marqueeBase = const [];
@@ -842,6 +1020,12 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
       strokeWidth: s.strokeWidth,
       valign: s.valign,
       holdsText: shapes.any((e) => e.holdsText),
+      gradient: s.gradient,
+      dash: s.dash,
+      shadow: s.shadow != null,
+      openLine: shapes.every((e) => e.isOpenLine),
+      headEnd: s.headEnd,
+      tailEnd: s.effectiveTail,
     );
   }
 
@@ -1076,23 +1260,116 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
   }
 
   /// 새 도형을 가운데에 넣고 고른다(글은 더블클릭·Enter 로).
-  void _addShape(PageShapeKind kind) {
-    final shape = newShape(_elements, _selectedId, kind);
-    _commit([..._elements, shape]);
-    _select([shape.id]);
+  /// '도형 ▾' 에서 고름 → 끌어서 그리기. 끌면 그 크기로, 누르면 기본 크기로 그 자리에, Enter = 가운데, Esc = 취소.
+  void _beginDraw(Object tool) {
+    if (_editingId != null) _exitEdit();
+    setState(() {
+      _drawTool = tool;
+      _drawFrom = _drawTo = null;
+    });
     _canvasFocus.requestFocus();
   }
 
-  /// 특수 모양 넣기. 말풍선·구름은 글을 담으려는 것이라 바로 글 편집으로(글 상자 추가와 같다), 별은 고르기만.
-  void _addGeom(String preset) {
-    final shape = newGeomShape(_elements, _selectedId, preset);
+  void _cancelDraw() => setState(() {
+    _drawTool = null;
+    _drawFrom = _drawTo = null;
+  });
+
+  PageShapeElement _newFromTool(Object tool) => switch (tool) {
+    final PageShapeKind kind => newShape(_elements, _selectedId, kind),
+    _ => newGeomShape(_elements, _selectedId, tool as String),
+  };
+
+  /// 그리기 모드에서 넣기. [from]·[to] = 캔버스 픽셀(null 이면 기본 자리 = 가운데).
+  void _placeDrawn(Size size, [Offset? from, Offset? to]) {
+    final tool = _drawTool;
+    if (tool == null) return;
+    final base = _newFromTool(tool);
+    final shape = from == null || to == null
+        ? base
+        : drawnShape(
+            base,
+            Offset(from.dx / size.width, from.dy / size.height),
+            Offset(to.dx / size.width, to.dy / size.height),
+            dragged: (to - from).distance >= 4,
+            keepRatio: HardwareKeyboard.instance.isShiftPressed,
+          );
+    _drawTool = null;
+    _drawFrom = _drawTo = null;
     _commit([..._elements, shape]);
     _select([shape.id]);
-    if (preset.endsWith('Callout') || preset == 'cloud') {
+    // 말풍선·구름은 글을 담으려는 것이라 바로 글 편집으로(글 상자 추가와 같다).
+    if (tool is String && (tool.endsWith('Callout') || tool == 'cloud')) {
       _startEdit();
     } else {
       _canvasFocus.requestFocus();
     }
+  }
+
+  /// 그리기 덮개: 캔버스 전체를 덮어 누르기·끌기를 받는다(요소 고르기·범위 고르기는 그동안 쉰다).
+  Widget _drawOverlay(ColorScheme cs, Size size) {
+    final from = _drawFrom, to = _drawTo;
+    final isLine = switch (_drawTool) {
+      final PageShapeKind k => k.isLine,
+      final String preset => pageConnectorPresets.contains(preset),
+      _ => false,
+    };
+    return Positioned.fill(
+      key: const ValueKey('page-draw-overlay'),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.precise,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          dragStartBehavior: DragStartBehavior.down,
+          onTapUp: (d) => _placeDrawn(size, d.localPosition, d.localPosition),
+          onPanStart: (d) =>
+              setState(() => _drawFrom = _drawTo = d.localPosition),
+          onPanUpdate: (d) => setState(() => _drawTo = d.localPosition),
+          onPanEnd: (_) => _placeDrawn(size, _drawFrom, _drawTo),
+          onPanCancel: () => setState(() => _drawFrom = _drawTo = null),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (from != null && to != null)
+                CustomPaint(
+                  painter: _DrawPreviewPainter(
+                    from,
+                    to,
+                    cs.secondary,
+                    line: isLine,
+                    square: !isLine && HardwareKeyboard.instance.isShiftPressed,
+                  ),
+                ),
+              Align(
+                alignment: Alignment.topCenter,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: cs.inverseSurface.withValues(alpha: 0.85),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      child: Text(
+                        '끌어서 그리기 · 누르면 기본 크기 · Shift = 비율 고정 · Enter = 가운데 · Esc = 취소',
+                        style: TextStyle(
+                          color: cs.onInverseSurface,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   // ── 편집 ────────────────────────────────────────────────────────────
@@ -1207,10 +1484,12 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     });
   }
 
-  void _updateDrag(DragUpdateDetails d, Size size) {
+  /// [rot] = 끈 덮개의 회전 — 돌린 덮개 안의 끌기 거리는 그 요소 좌표라 화면 방향으로 되돌린다.
+  void _updateDrag(DragUpdateDetails d, Size size, [double rot = 0]) {
     final starts = _dragStarts;
     if (starts == null) return;
-    _dragTotal += Offset(d.delta.dx / size.width, d.delta.dy / size.height);
+    final delta = rotateOffset(d.delta, rot);
+    _dragTotal += Offset(delta.dx / size.width, delta.dy / size.height);
     _commit([
       for (final e in _elements)
         if (starts[e.id] case final start?)
@@ -1301,6 +1580,17 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
       return KeyEventResult.ignored;
     }
 
+    if (_drawTool != null && !inText) {
+      if (key == LogicalKeyboardKey.escape) {
+        if (event is KeyDownEvent) _cancelDraw();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.enter ||
+          key == LogicalKeyboardKey.numpadEnter) {
+        if (event is KeyDownEvent) _placeDrawn(Size.zero);
+        return KeyEventResult.handled;
+      }
+    }
     if (key == LogicalKeyboardKey.escape) {
       if (event is! KeyDownEvent) return KeyEventResult.handled;
       if (_adjust case final adjust?) {
@@ -1513,8 +1803,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                       onPickImage: _pickImages,
                       onPaste: _paste,
                       onAddText: _addTextBox,
-                      onAddShape: _addShape,
-                      onAddGeom: _addGeom,
+                      onPickShape: _beginDraw,
                       alignCount: _selection.length,
                       onAlign: _selection.isEmpty ? null : _align,
                       onDuplicate: _selection.isEmpty ? null : _duplicate,
@@ -1781,7 +2070,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                 Positioned.fromRect(
                   rect: px(
                     picked
-                        .map((e) => e.rect)
+                        .map((e) => e.bounds)
                         .reduce((a, b) => a.expandToInclude(b)),
                   ).inflate(6),
                   child: IgnorePointer(
@@ -1797,6 +2086,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
               // 노란 조절 손잡이는 크기 손잡이 위에(겹치면 노란 쪽이 잡힌다).
               if (selected is PageShapeElement && _editingId == null)
                 ..._adjustHandles(cs, selected, px(selected.rect), size),
+              if (_drawTool != null) _drawOverlay(cs, size),
               if (marquee != null)
                 Positioned.fromRect(
                   rect: marquee,
@@ -1825,7 +2115,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onPanStart: (_) => _startDrag(e),
-          onPanUpdate: (d) => _updateDrag(d, size),
+          onPanUpdate: (d) => _updateDrag(d, size, e.rot),
           onPanEnd: (_) => _endDrag(),
         ),
       ),
@@ -1833,60 +2123,85 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     return Positioned.fromRect(
       key: const ValueKey('page-editing-frame'),
       rect: box.inflate(band),
-      child: Semantics(
-        label: '글 상자 편집 중',
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  // 어두운·밝은 슬라이드 모두 보이게: 옅은 surface 띠 + point(secondary) 점선.
-                  decoration: BoxDecoration(
-                    border: Border.all(
-                      color: cs.surface.withValues(alpha: 0.45),
-                      width: band,
+      child: _rotatedAbout(
+        e,
+        Offset.zero,
+        Semantics(
+          label: '글 상자 편집 중',
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    // 어두운·밝은 슬라이드 모두 보이게: 옅은 surface 띠 + point(secondary) 점선.
+                    decoration: BoxDecoration(
+                      border: Border.all(
+                        color: cs.surface.withValues(alpha: 0.45),
+                        width: band,
+                      ),
                     ),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(band),
-                    child: CustomPaint(
-                      painter: _DashedBorderPainter(cs.secondary),
+                    child: Padding(
+                      padding: const EdgeInsets.all(band),
+                      child: CustomPaint(
+                        painter: _DashedBorderPainter(cs.secondary),
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-            strip(
-              (c) =>
-                  Positioned(left: 0, top: 0, right: 0, height: band, child: c),
-            ),
-            strip(
-              (c) => Positioned(
-                left: 0,
-                bottom: 0,
-                right: 0,
-                height: band,
-                child: c,
+              strip(
+                (c) => Positioned(
+                  left: 0,
+                  top: 0,
+                  right: 0,
+                  height: band,
+                  child: c,
+                ),
               ),
-            ),
-            strip(
-              (c) =>
-                  Positioned(left: 0, top: 0, bottom: 0, width: band, child: c),
-            ),
-            strip(
-              (c) => Positioned(
-                right: 0,
-                top: 0,
-                bottom: 0,
-                width: band,
-                child: c,
+              strip(
+                (c) => Positioned(
+                  left: 0,
+                  bottom: 0,
+                  right: 0,
+                  height: band,
+                  child: c,
+                ),
               ),
-            ),
-          ],
+              strip(
+                (c) => Positioned(
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: band,
+                  child: c,
+                ),
+              ),
+              strip(
+                (c) => Positioned(
+                  right: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: band,
+                  child: c,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
+
+  /// 덮개를 요소 회전만큼 돌린다. [origin] = 덮개 가운데에서 요소 상자 가운데까지(덮개를 넓혔을 때).
+  /// 돌린 덮개는 누르기도 돌려 받는다(Transform).
+  static Widget _rotatedAbout(PageElement e, Offset origin, Widget child) =>
+      e.rot == 0
+      ? child
+      : Transform.rotate(
+          angle: e.rot * math.pi / 180,
+          origin: origin,
+          child: child,
+        );
 
   /// 요소 하나의 누르기·끌기 덮개 자리.
   /// 선은 높이 0 일 수 있어 덮개를 누를 만큼 넓힌다(누름은 선 가까이만 — _LineHitPainter).
@@ -1904,7 +2219,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     if (outline == null) {
       return Positioned.fromRect(
         rect: box,
-        child: _elementOverlay(cs, e, size),
+        child: _rotatedAbout(e, Offset.zero, _elementOverlay(cs, e, size)),
       );
     }
     final slide = Offset.zero & size;
@@ -1917,12 +2232,16 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     final shift = -area.topLeft;
     return Positioned.fromRect(
       rect: area,
-      child: _elementOverlay(
-        cs,
+      child: _rotatedAbout(
         e,
-        size,
-        inner: box.shift(shift),
-        hitPaths: [for (final p in paths) p.shift(shift)],
+        box.center - area.center,
+        _elementOverlay(
+          cs,
+          e,
+          size,
+          inner: box.shift(shift),
+          hitPaths: [for (final p in paths) p.shift(shift)],
+        ),
       ),
     );
   }
@@ -2067,7 +2386,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                 }
               : null,
           onPanStart: (_) => _startDrag(e),
-          onPanUpdate: (d) => _updateDrag(d, size),
+          onPanUpdate: (d) => _updateDrag(d, size, e.rot),
           onPanEnd: (_) => _endDrag(),
           child: Stack(
             fit: StackFit.expand,
@@ -2092,64 +2411,143 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     );
   }
 
+  /// 상자 [box] 안 자리 [p](캔버스 좌표)를 요소 회전만큼 가운데 축으로 돌린 화면 자리.
+  static Offset _world(PageElement e, Rect box, Offset p) =>
+      box.center + rotateOffset(p - box.center, e.rot);
+
   List<Widget> _handles(ColorScheme cs, PageElement e, Rect box, Size size) {
     const hit = 20.0, mark = 9.0;
     // 상자가 좁으면 변 손잡이는 모서리와 겹치니 숨긴다.
     final showEdges = box.width >= 24 && box.height >= 24;
+    // 회전 손잡이: 위 변 가운데에서 24px 위(돌린 방향으로). 선은 돌리지 않는다.
+    final rotatable = !(e is PageShapeElement && e.kind.isLine);
+    final rotAt = _world(e, box, Offset(box.center.dx, box.top - 24));
     return [
-      for (final h in PageHandle.values)
-        if (h.isCorner || showEdges)
-          Positioned(
-            left: box.left + box.width * h.anchor.dx - hit / 2,
-            top: box.top + box.height * h.anchor.dy - hit / 2,
-            width: hit,
-            height: hit,
-            child: MouseRegion(
-              cursor: h.cursor,
+      if (rotatable)
+        Positioned(
+          key: const ValueKey('page-rotate-handle'),
+          left: rotAt.dx - hit / 2,
+          top: rotAt.dy - hit / 2,
+          width: hit,
+          height: hit,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.grab,
+            child: Semantics(
+              label: '회전 손잡이',
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
+                dragStartBehavior: DragStartBehavior.down,
                 onPanStart: (_) {
                   _history.record(_elements);
-                  _resizeStart = e.rect;
-                  _dragTotal = Offset.zero;
+                  _rotateOrigin = Offset(
+                    rotAt.dx - hit / 2,
+                    rotAt.dy - hit / 2,
+                  );
                 },
                 onPanUpdate: (d) {
-                  final start = _resizeStart;
+                  final origin = _rotateOrigin;
                   final current = _selected;
-                  if (start == null || current == null) return;
-                  _dragTotal += Offset(
-                    d.delta.dx / size.width,
-                    d.delta.dy / size.height,
+                  if (origin == null || current == null) return;
+                  final at = origin + d.localPosition;
+                  final c = Offset(
+                    current.rect.center.dx * size.width,
+                    current.rect.center.dy * size.height,
                   );
+                  final v = at - c;
+                  if (v.distance < 1) return;
+                  var deg = math.atan2(v.dy, v.dx) * 180 / math.pi + 90;
+                  // Shift = 15° 단위(PowerPoint 와 같다).
+                  if (HardwareKeyboard.instance.isShiftPressed) {
+                    deg = (deg / 15).roundToDouble() * 15;
+                  }
                   _replace(
-                    current.copyWith(
-                      rect: resizePageRect(
-                        start,
-                        h,
-                        _dragTotal,
-                        // 그림은 비율 고정(Shift = 풀기), 도형은 Shift = 비율 고정(PowerPoint 와 같다).
-                        keepAspect:
-                            (current is PageImageElement) !=
-                            HardwareKeyboard.instance.isShiftPressed,
-                      ),
-                    ),
+                    current.copyWith(rot: PageElement.normalizeRot(deg)),
                     record: false,
                   );
                 },
-                onPanEnd: (_) => _resizeStart = null,
+                onPanEnd: (_) => _rotateOrigin = null,
+                onPanCancel: () => _rotateOrigin = null,
                 child: Center(
                   child: Container(
-                    width: mark,
-                    height: mark,
+                    width: 12,
+                    height: 12,
                     decoration: BoxDecoration(
                       color: cs.surface,
+                      shape: BoxShape.circle,
                       border: Border.all(color: cs.primary, width: 1.5),
                     ),
+                    child: Icon(Icons.rotate_right, size: 9, color: cs.primary),
                   ),
                 ),
               ),
             ),
           ),
+        ),
+      for (final h in PageHandle.values)
+        if (h.isCorner || showEdges)
+          if (_world(
+                e,
+                box,
+                box.topLeft +
+                    Offset(box.width * h.anchor.dx, box.height * h.anchor.dy),
+              )
+              case final at)
+            Positioned(
+              left: at.dx - hit / 2,
+              top: at.dy - hit / 2,
+              width: hit,
+              height: hit,
+              child: MouseRegion(
+                cursor: h.cursor,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onPanStart: (_) {
+                    _history.record(_elements);
+                    _resizeStart = e.rect;
+                    _dragTotal = Offset.zero;
+                  },
+                  onPanUpdate: (d) {
+                    final start = _resizeStart;
+                    final current = _selected;
+                    if (start == null || current == null) return;
+                    // 돌린 요소는 끈 거리를 요소 좌표로 되돌려 늘이고, 반대쪽 손잡이를 화면에서 제자리에 둔다.
+                    final local = rotateOffset(d.delta, -current.rot);
+                    _dragTotal += Offset(
+                      local.dx / size.width,
+                      local.dy / size.height,
+                    );
+                    final next = resizePageRect(
+                      start,
+                      h,
+                      _dragTotal,
+                      // 그림은 비율 고정(Shift = 풀기), 도형은 Shift = 비율 고정(PowerPoint 와 같다).
+                      keepAspect:
+                          (current is PageImageElement) !=
+                          HardwareKeyboard.instance.isShiftPressed,
+                    );
+                    _replace(
+                      current.copyWith(
+                        rect: current.fitRect(
+                          keepRotatedAnchor(start, next, h, current.rot, size),
+                        ),
+                      ),
+                      record: false,
+                    );
+                  },
+                  onPanEnd: (_) => _resizeStart = null,
+                  child: Center(
+                    child: Container(
+                      width: mark,
+                      height: mark,
+                      decoration: BoxDecoration(
+                        color: cs.surface,
+                        border: Border.all(color: cs.primary, width: 1.5),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
     ];
   }
 
@@ -2171,7 +2569,12 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     // 크기 손잡이 자리(모서리·변 가운데)와 겹치면 그리는 자리만 비킨다(값 계산은 실제 자리로).
     final anchors = [
       for (final h in PageHandle.values)
-        box.topLeft + Offset(box.width * h.anchor.dx, box.height * h.anchor.dy),
+        _world(
+          e,
+          box,
+          box.topLeft +
+              Offset(box.width * h.anchor.dx, box.height * h.anchor.dy),
+        ),
     ];
     Offset shown(Offset p) {
       for (final a in anchors) {
@@ -2188,7 +2591,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
 
     return [
       for (final (i, point) in outline.handlePoints.indexed)
-        if (shown(box.topLeft + point) case final at)
+        if (shown(_world(e, box, box.topLeft + point)) case final at)
           Positioned(
             key: ValueKey('page-adjust-$i'),
             left: at.dx - hit / 2,
@@ -2214,17 +2617,22 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                     if (adjust == null || current is! PageShapeElement) return;
                     _adjustTotal += d.delta;
                     // 손잡이를 끄는 동안 상자는 그대로라 그린 때의 [box] 를 쓴다.
-                    final target = box.topLeft + adjust.point + _adjustTotal;
+                    // 화면 자리로 끌고(슬라이드 안으로 묶음) 요소 좌표로 되돌려 푼다.
+                    final target =
+                        _world(e, box, box.topLeft + adjust.point) +
+                        _adjustTotal;
                     final inSlide = Offset(
                       target.dx.clamp(0, size.width),
                       target.dy.clamp(0, size.height),
                     );
+                    final local =
+                        box.center + rotateOffset(inSlide - box.center, -e.rot);
                     final changed = solveHandle(
                       def,
                       box.size,
                       adjust.start.adj,
                       adjust.index,
-                      inSlide - box.topLeft,
+                      local - box.topLeft,
                       flipH: current.flipH,
                       flipV: current.flipV,
                     );
@@ -2435,6 +2843,11 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
       onChanged: (r) {
         final current = _byId(e.id);
         if (current != null) _replace(current.copyWith(rect: r));
+      },
+      rot: e is PageShapeElement && e.kind.isLine ? null : e.rot,
+      onRotChanged: (rot) {
+        final current = _byId(e.id);
+        if (current != null) _replace(current.copyWith(rot: rot));
       },
     ),
     const SizedBox(height: 16),
@@ -2861,4 +3274,50 @@ class _LineHighlightPainter extends CustomPainter {
   @override
   bool shouldRepaint(_LineHighlightPainter old) =>
       old.rising != rising || old.color != color;
+}
+
+/// 끌어서 그리는 동안 보이는 점선 상자(또는 선).
+class _DrawPreviewPainter extends CustomPainter {
+  const _DrawPreviewPainter(
+    this.from,
+    this.to,
+    this.color, {
+    required this.line,
+    required this.square,
+  });
+
+  final Offset from;
+  final Offset to;
+  final Color color;
+  final bool line;
+  final bool square;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    if (line) {
+      canvas.drawLine(from, to, paint);
+      return;
+    }
+    var end = to;
+    if (square) {
+      final d = to - from;
+      final side = math.max(d.dx.abs(), d.dy.abs());
+      end = from + Offset(side * d.dx.sign, side * d.dy.sign);
+    }
+    final r = Rect.fromPoints(from, end);
+    canvas.drawRect(r, Paint()..color = color.withValues(alpha: 0.08));
+    canvas.drawRect(r, paint);
+  }
+
+  @override
+  bool shouldRepaint(_DrawPreviewPainter old) =>
+      old.from != from ||
+      old.to != to ||
+      old.color != color ||
+      old.line != line ||
+      old.square != square;
 }

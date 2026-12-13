@@ -40,6 +40,7 @@ flutter test test/page_rich_text_test.dart # 글 상자 글 줄 모델(Delta →
 flutter test test/page_editor_test.dart # 슬라이드 편집 창: 손잡이·되돌리기·자동 이름·틀·캔버스 안 편집(더블클릭·Enter/F2·글자 키·Esc)·리본 서식·여러 개 고르기·순서
 flutter test test/shape_geometry_test.dart test/page_geom_test.dart # PPT 특수 모양(말풍선·구름·별·custGeom): 정의 수식 엔진(직접 그린 11종·꼬리·글 영역·호 각도·뒤집기·노란 손잡이 풀기 solveHandle) + geom 요소 JSON 왕복·모르는 프리셋 보존·굽기 픽셀(상자 밖 꼬리)·글 영역·편집 창 글 고치기·손잡이 끌기(되돌리기·Esc·슬라이드 가장자리)·꼬리 누르기
 flutter test test/page_shape_test.dart # 편집 페이지 도형: shape JSON 왕복·틀린 값·선 높이 0·끝점 flip·valign 없는 옛 JSON·굽기 픽셀·도형 넣기/서식/안 글·선 끝점 손잡이·범위 고르기·맞춤
+flutter test test/page_shape3_test.dart # 3차 도형: 회전·그라데이션·점선·그림자·선 끝 JSON, bounds·맞춤·범위, 끌어서 그리기(drawnShape·Esc)·모양 바꾸기·회전 손잡이·회전 칸·돌린 크기 조절 기준점, custGeom 손잡이, 굽기 픽셀
 flutter test test/page_text_layout_test.dart # 캔버스 안 편집기(Quill)와 굽기(PageTextBlock) 줄 배치 일치: 24·40·96pt × Pretendard·나눔명조 × 정렬 × 목록
 flutter test test/page_template_test.dart # 페이지 틀: JSON 왕복·깨진 항목·기본 3개·그림 없으면 색만·틀 배경 입히기
 flutter test test/ppt_layout_import_test.dart # PPT 를 편집 페이지로: 계약 JSON → 페이지·배경·요소·그룹 이름, 결과 창(0 인 줄 숨김·담지 않기·애니메이션 줄)·진행 줄 문구·빠진 것 알림·steps/anim_lost
@@ -304,8 +305,10 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
   두 값을 합쳐 슬라이드 안 1..n 으로 다시 매기고 슬라이드 `steps` = n + 1(1 = 없음). `anim_lost`(paragraph·exit·group_child·overlap·too_many, 0 아닌 것만) —
   사라졌다 다시 나타나는 것은 `exit`, 문단 단위 사라짐은 `paragraph` 로 센다. 첫 묶음이 `withEffect`·`afterEffect` 면 처음부터 보임.
   쉬는 장에서 한 번도 안 보이는 도형(자동 시작 첫 묶음에서 사라짐, 같은 클릭에 나타났다 사라짐)은 요소에서 빼고 배경에서도 지운다.
-  배경에 남는 도형의 애니메이션(나타남·사라짐)은 A판(그 도형 있음)·B판(지움) 두 번 구워 A판에서 바깥 상자를 잘라
-  그림 요소로 맨 앞에 넣는다(진행 줄 `render n=2`). 단계가 다른 배경 도형끼리 겹치면 처음부터 보임. `_click_steps(with_kind=True)` 는 이 경로만 쓰고 render 경로는 그대로
+  **요소로 못 바꾼 도형(표·차트·세로 쓰기·모르는 프리셋…)은 배경이 아니라 겹침 순서 자리의 그림 요소로 떼어 낸다**(3차, `_detach` 자리):
+  A판(그 도형 있음)·B판(지움, 배경) 두 번 구워 두 판이 다른 픽셀만 투명 PNG 로 잘라 낸다(`_detached_image`, 진행 줄 `render n=2`) — 애니메이션도 그 요소의 appear·disappear.
+  겹치는 떼어 낸 도형은 한 장으로 묶어 가장 아래 자리에(단계가 다르면 처음부터 보임 = `overlap`), 두 판이 같으면 요소를 안 만든다. 동영상·소리는 배경. 굽지 않으면(테스트) 떼어 낸 자리는 빠진다.
+  그룹은 자식마다 따로 바꾸고(못 바꾼 자식만 떼어 냄), 회전·뒤집은 그룹은 자식 자리를 캔버스 픽셀에서 돌리고 거울로 옮긴다(`_transform_group`). `_click_steps(with_kind=True)` 는 이 경로만 쓰고 render 경로는 그대로
 - `sheet-finish <job.json> <ocr.json>` — 2단계: 앱이 읽은 결과(`{경로: [{text, confidence, x, y, w, h}]}`)로 마무리
 
 ## 중요 설계 결정
@@ -711,20 +714,25 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
     도형(글 상자와 섞이지 않게)을 고르면 줄 2 '도형 서식' = 채우기(없음 메뉴)·투명도(끄는 동안 되돌리기 한 묶음)·테두리(없음)·두께(없음이면 비활성)·세로 맞춤 + 글자 묶음, 적용은 `applyShapeFormat`(선은 채우기·세로 맞춤·테두리 없음 무시). 글자 서식은 글을 담는 것에만.
     사각형·둥근 사각형·타원은 더블클릭·Enter·F2 로 안에 글, 선·화살표는 두 번 누름 인식기를 안 단다(달면 빠른 두 번 누름이 고르기를 푼다) — 양 끝 손잡이 2개(`_lineHandles`), 덮개는 16px 로 넓히고 선에서 8px 안만 누름(`_LineHitPainter`). 크기 손잡이는 도형이면 Shift = 비율 고정(그림은 반대).
     빈 곳 끌기 = 범위로 고르기(`PageCanvas` 를 감싼 GestureDetector, `DragStartBehavior.down`, 걸친 요소 `pageElementsInRange`, Shift/⌘·Ctrl = 더하기, 편집 중엔 꺼서 글자 고르기와 안 겹침). 콘티 목록 둘째 줄·틀 목록은 도형 수를 따로 센다.
-    옛 앱(1단계 이전)은 도형을 버리고 1단계 앱은 `PageUnknownElement` 로 보존한다(편집 창엔 안 보임). 회전·반지름 손잡이·끌어서 그리기·45° 붙이기는 없다
+    옛 앱(1단계 이전)은 도형을 버리고 1단계 앱은 `PageUnknownElement` 로 보존한다(편집 창엔 안 보임). 반지름 손잡이는 없다(회전·끌어서 그리기는 3차 — 아래)
   - **특수 모양** (기획 `planning/ppt-element-import/`, 1차): PPT 의 말풍선·구름·별 프리셋(11종)과 자유 경로(custGeom)를 **모양 그대로 그리고 안의 글을 고칠 수 있는 요소**로 가져온다.
     같은 `PageShapeElement` 에 `geometry`(`PageGeometry`)만 더했고 JSON 은 **type `geom`**(`shape`·`radius` 대신 `geom: {preset, adj}` 또는 `{custom: 정의}`, 나머지 키는 도형과 같다) — 지금 배포판(2단계)은 모르는 `shape` 값을 사각형으로 굳히므로 새 type 으로 둬 `PageUnknownElement` 로 보존되게 했다.
     `geom` 은 읽은 JSON 그대로(`PageGeometry.raw`) 되돌려 써서 이 판이 모르는 프리셋 이름도 지우지 않는다(모양만 안 그림). `geom` 이 깨졌으면 `PageUnknownElement`.
     모양 계산은 `domain/shape_geometry.dart` `evaluateShape`(ECMA-376 DrawingML 수식 17종, 결과 캐시) → 외곽선 경로 + 글 영역. **`arcTo` 각도는 '보이는 각도'라 경로 자기 좌표의 반지름으로 타원 매개변수 각으로 바꾼 뒤 늘인다**(안 그러면 타원 말풍선·구름이 어긋난다).
-    프리셋 정의는 `assets/shapes/preset_shapes.json`(`scripts/make_basic_shapes.py` 가 **직접 쓴 수식**으로 만든다 — 말풍선 4종(사각형·둥근 사각형·타원·구름)·구름·별 4·5·6·8·10·12. ECMA `presetShapeDefinitions.xml` 은 라이선스를 확인 못 해 쓰지 않는다. 조절값 이름·기본값·뜻만 PowerPoint 와 같고 곡선은 조금 다르다(구름이 가장 다름). 다른 프리셋은 예전처럼 배경으로. Python 공용 `python/drawing_geometry.py`) — `main.dart`·굽기 전(`PageComposer.compose`)에 `PresetShapes.ensureLoaded()`. 못 읽으면 그 도형만 안 보인다.
+    프리셋 정의는 `assets/shapes/preset_shapes.json`(`scripts/make_basic_shapes.py` 가 **직접 쓴 수식**으로 만든다 — 말풍선 4종(사각형·둥근 사각형·타원·구름)·구름·별 4·5·6·8·10·12 + 3차 추가분(아래). ECMA `presetShapeDefinitions.xml` 은 라이선스를 확인 못 해 쓰지 않는다. 조절값 이름·기본값·뜻만 PowerPoint 와 같고 곡선은 조금 다르다(구름이 가장 다름). 다른 프리셋은 떼어 낸 그림 요소로. Python 공용 `python/drawing_geometry.py`) — `main.dart`·굽기 전(`PageComposer.compose`)에 `PresetShapes.ensureLoaded()`. 못 읽으면 그 도형만 안 보인다.
     그리기 = `PageShapePainter._paintGeometry`(채우기 → 선, 선은 PowerPoint 처럼 **경로 가운데**, 경로 fill 모드 lighten/darken 은 흰·검정 섞기 어림) + 글은 정의의 글 영역(`textRect`) 안 + 기존 안쪽 여백. 꼬리처럼 **상자 밖으로 나간 부분도 자르지 않는다**(`Clip.none`, 슬라이드 경계에서만 잘림).
     flip 은 경로·글 영역 자리만 뒤집고 글자는 안 뒤집는다. 넘침 경고도 글 영역 기준. 범위 고르기·맞춤은 **상자 기준**이고, 누르기는 상자 안 **또는 그린 모양 안**(상자 밖 꼬리를 눌러도 그 말풍선, `_GeomHitPainter` — 덮개를 상자∪경로 범위로 넓히고 꾸밈은 상자 자리에)
     **2차(기획 `planning/ppt-element-import/plan-phase2.md`)**: 리본 '도형 ▾' 메뉴가 기본 도형·말풍선 4종·구름·별(격자, `ShapeThumb` 썸네일) 세 묶음(`pageCalloutPresets`·`pageCloudStarPresets`, 정의에 없는 이름은 숨김) → `newGeomShape`(말풍선 = 30%×25%, 구름·별 = 화면 정사각형, 서식은 `newShape` 처럼 이어받기). 말풍선·구름은 넣자마자 글 편집, 별은 아님.
     **노란 조절 손잡이**: 정의 JSON 의 `ah`(`[{x, y, adj_x, min_x, max_x, adj_y, min_y, max_y}]`, 우리 형식 — `make_basic_shapes.py` `Shape.handle`)를 `ShapeHandleDef` 로 읽어 `ShapeOutline.handlePoints`(flip 반영)에 그린다(말풍선 꼬리 끝, 둥근 말풍선 둥글기, 별 뾰족함). 하나만 골랐고 글 편집 중이 아닐 때만, 크기 손잡이와 12px 안이면 그리는 자리만 비킨다.
     끌면 끈 자리(슬라이드 안으로 묶음)에 손잡이가 오도록 `solveHandle` 이 축마다 할선+이분법으로 조절값을 거꾸로 풀어 정수로 `geom.adj` 에 쓴다(`PageGeometry.withAdj`). `DragStartBehavior.down`(끌기 문턱만큼 뒤처지지 않게), 끌기 하나 = 되돌리기 한 묶음, 끄는 중 Esc = 끌기 전 모양 + 기록 버림(`PageEditHistory.dropLast`), 끄는 중 되돌리기는 그 끌기를 끝낸다. 풀이는 Illinois 거짓 위치법.
     굽기 캐시 키(`PageComposer.cacheKey`)에 쓰인 프리셋 정의 JSON 을 싣는다(`PresetShapes.definitionText` — 정의를 고치면 다시 굽는다, 특수 모양 없는 페이지 키는 그대로). 메뉴는 정의를 읽은 이름만 낸다. 꼬리 조절값 범위는 ±1000000(슬라이드 밖은 끌기에서 막는다).
-    구름 말풍선 생각 거품은 반지름으로 간격을 잡아 꼬리 끝에서 차례로 놓는다(짧은 꼬리면 같이 작아진다). 회전·끌어서 그리기는 없다
-    가져오기(`pptx_layout.py` `_geometry_spec`·`_as_geom`): 채우기·선이 지금 규칙(단색·실선)이고 회전 없고 앱 에셋에 있는 프리셋(`_PRESETS`)이거나 custGeom 이면 `geom`, 아니면 예전처럼 `dropped`(rotated·fill·line·geometry). PyInstaller 는 JSON 을 `shapes/` 로 싣는다(build.sh·ps1)
+    구름 말풍선 생각 거품은 반지름으로 간격을 잡아 꼬리 끝에서 차례로 놓는다(짧은 꼬리면 같이 작아진다).
+    가져오기(`pptx_layout.py` `_geometry_spec`·`_as_geom`): 앱 에셋에 있는 프리셋(`_PRESETS`)이거나 custGeom 이면 `geom`, 아니면 떼어 낸 그림 요소(`dropped` geometry 등). PyInstaller 는 JSON 을 `shapes/` 로 싣는다(build.sh·ps1)
+    **3차(기획 `planning/ppt-element-import/plan-phase3.md`)**: 요소 선택 키(기본값이면 안 씀 — 옛 JSON·캐시 키 그대로) `rot`(모든 요소, 도·시계 방향, 선은 늘 0 = 끝점으로)·`fill_grad`(`PageGradient`, `fill` 엔 첫 색 — 옛 앱은 단색)·`dash`(prstDash 이름, `pageDashPatterns`)·`shadow`(`PageShadow`)·`head_end`/`tail_end`(`PageLineEnd`, `arrow` 는 없으면 삼각형 = `effectiveTail`).
+    회전은 화면 픽셀 공간에서 상자 가운데 축(`rect` 는 안 돌린 상자), 캔버스 `Transform.rotate`, 바깥 상자 `PageElement.bounds` 로 범위 고르기·맞춤·여러 개 점선. 편집 창: 위 가운데 둥근 회전 손잡이(Shift = 15°), 덮개도 같이 돌리고 끌기 거리는 `rotateOffset` 으로 화면 방향, 크기 손잡이는 돌린 자리에서 반대쪽을 붙든다(`keepRotatedAnchor`), 노란 손잡이도 돌린 좌표로, 오른쪽 '회전 (°)' 칸.
+    그리기 `PageShapePainter`: 그림자 → 채우기(그라데이션 shader) → 선(점선 `dashedPath`) → 선 끝 모양. 열린 경로(연결선 `isOpenLine`)는 글을 안 담는다.
+    프리셋 61종(기본 도형·블록 화살표·순서도·꺾인/곡선 연결선 2~5·별 16·24·32 더함, 모두 직접 쓴 수식). '도형 ▾'은 넓은 갤러리(`_ShapeMenuButton`, `MenuAnchor`) — 고르면 **끌어서 그리기**(덮개 `page-draw-overlay`: 끌기 = 그 상자·연결선은 끈 방향, 누르기 = 기본 크기 그 자리, Shift = 정사각형·선 45°, Enter = 가운데, Esc = 취소, `drawnShape`).
+    리본 줄 2 '모양 ▾' = 모양 바꾸기(`changeShape`, 자리·회전·서식·글 유지, 선 ↔ 면은 안 바뀜)·그라데이션 메뉴(방향·끝 색·없음)·'선 모양'·시작/끝 모양(열린 선)·'그림자'. custGeom 의 `ahXY`(숫자 범위만)도 노란 손잡이(`drawing_geometry._xy_handles`)
   - 항목은 `ImageStagingItem(imagePaths: [구운 PNG…], sourceName: 페이지 이름, sourcePath: null)` — 복사·옮기기·저장·PPTX(그림 한 장씩)는 손댈 게 없고 옛 앱에서도 보인다
   - **클릭 단계(애니메이션, 기획 `.claude-office/work/20261125-0002-ppt-anim-import/`, 사라짐 `…/20261125-0059-ppt-anim-exit/`)**: 요소마다 `appear`(0 = 처음부터, 1..30 = 몇 번째 클릭)와
     `disappear`(0 = 끝까지 보임, 아니면 appear 보다 큰 클릭 번호, 상한 30 — 틀린 값·appear 이하는 읽을 때 0). 둘 다 JSON 0 이면 키 없음 — 옛 JSON·굽기 캐시 키 그대로, 옛 앱은 disappear 를 모르고 끝까지 보인다.
