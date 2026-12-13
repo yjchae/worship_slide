@@ -55,7 +55,70 @@ const pageCloudStarPresets = [
   'star8',
   'star10',
   'star12',
+  'star16',
+  'star24',
+  'star32',
 ];
+
+/// '도형 ▾' 의 기본 도형 격자(사각형·타원 등 [PageShapeKind] 다음, 3차).
+const pageBasicPresets = [
+  'triangle',
+  'rtTriangle',
+  'diamond',
+  'parallelogram',
+  'trapezoid',
+  'pentagon',
+  'hexagon',
+  'octagon',
+  'plus',
+  'frame',
+  'donut',
+  'can',
+  'cube',
+  'heart',
+  'sun',
+  'moon',
+  'lightningBolt',
+  'snip1Rect',
+  'round1Rect',
+  'round2SameRect',
+  'plaque',
+];
+
+/// '도형 ▾' 의 블록 화살표 격자.
+const pageArrowPresets = [
+  'rightArrow',
+  'leftArrow',
+  'upArrow',
+  'downArrow',
+  'leftRightArrow',
+  'upDownArrow',
+  'chevron',
+  'homePlate',
+];
+
+/// '도형 ▾' 의 순서도 격자.
+const pageFlowPresets = [
+  'flowChartProcess',
+  'flowChartAlternateProcess',
+  'flowChartDecision',
+  'flowChartInputOutput',
+  'flowChartPredefinedProcess',
+  'flowChartDocument',
+  'flowChartTerminator',
+  'flowChartPreparation',
+  'flowChartManualInput',
+  'flowChartConnector',
+];
+
+/// '도형 ▾' 의 연결선(채우기 없는 열린 경로) 격자.
+const pageConnectorPresets = ['bentConnector3', 'curvedConnector3'];
+
+/// 격자 칸 아래 짧은 이름.
+String _gridLabel(String name) {
+  final label = PageGeometry.presetLabels[name] ?? name;
+  return label.replaceFirst('별 ', '').replaceFirst('순서도 ', '');
+}
 
 /// 정의에 있는 이름만 메뉴에 낸다(아직 못 읽었거나 없는 이름은 못 그리니 넣지 않게).
 bool _presetAvailable(String name) => PresetShapes.contains(name);
@@ -120,143 +183,211 @@ class _ShapeThumbPainter extends CustomPainter {
       old.preset != preset || old.color != color;
 }
 
-/// '도형 ▾' 구름·별 격자 한 칸 묶음(누르면 그 이름으로 메뉴를 닫는다).
-class _ShapeGridEntry extends PopupMenuEntry<Object> {
-  const _ShapeGridEntry(this.presets);
+/// '도형 ▾' 갤러리 한 칸(아이콘 + 짧은 이름). [value] = [PageShapeKind] 또는 정의 이름.
+class _ShapeCell extends StatelessWidget {
+  const _ShapeCell({
+    required this.value,
+    required this.label,
+    required this.thumb,
+    required this.onPick,
+  });
 
-  final List<String> presets;
+  final Object value;
+  final String label;
+  final Widget thumb;
+  final ValueChanged<Object> onPick;
 
-  @override
-  double get height => 56.0 * ((presets.length + 3) ~/ 4);
-
-  @override
-  bool represents(Object? value) => false;
-
-  @override
-  State<_ShapeGridEntry> createState() => _ShapeGridEntryState();
-}
-
-class _ShapeGridEntryState extends State<_ShapeGridEntry> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-      child: Wrap(
-        children: [
-          for (final name in widget.presets)
-            Tooltip(
-              message: PageGeometry.presetLabels[name] ?? name,
-              child: InkWell(
-                key: ValueKey('page-geom-$name'),
-                borderRadius: BorderRadius.circular(6),
-                onTap: () => Navigator.of(context).pop(name),
-                child: SizedBox(
-                  width: 56,
-                  height: 52,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      ShapeThumb(name, size: 22),
-                      const SizedBox(height: 3),
-                      Text(
-                        (PageGeometry.presetLabels[name] ?? name).replaceFirst(
-                          '별 ',
-                          '',
-                        ),
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+    return Tooltip(
+      message: label,
+      waitDuration: const Duration(milliseconds: 400),
+      child: InkWell(
+        key: ValueKey(switch (value) {
+          final PageShapeKind k => 'page-shape-${k.name}',
+          _ => 'page-geom-$value',
+        }),
+        borderRadius: BorderRadius.circular(6),
+        onTap: () => onPick(value),
+        child: SizedBox(
+          width: 52,
+          height: 50,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              thumb,
+              const SizedBox(height: 3),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant),
               ),
-            ),
-        ],
+            ],
+          ),
+        ),
       ),
     );
   }
 }
 
-/// '도형 ▾': 기본 도형 / 말풍선 / 구름·별 세 구역. 값은 [PageShapeKind](기본 도형) 이나 정의 이름(String).
-Widget _shapeMenuButton({
-  required ColorScheme cs,
-  required ValueChanged<PageShapeKind> onAddShape,
-  required ValueChanged<String> onAddGeom,
-}) {
-  PopupMenuItem<Object> header(String text) => PopupMenuItem<Object>(
-    enabled: false,
-    height: 28,
-    child: Text(
-      text,
-      style: TextStyle(
-        fontSize: 12,
-        fontWeight: FontWeight.w600,
-        color: cs.onSurfaceVariant,
+/// '도형 ▾': PowerPoint 처럼 넓은 갤러리 한 장 — 선 / 기본 도형 / 블록 화살표 / 순서도 / 말풍선 / 구름·별.
+/// 고르면 [onPick] 에 [PageShapeKind](기본 도형) 이나 정의 이름(String)이 온다(편집 창이 '끌어서 그리기'로 들어간다).
+/// 정의를 못 읽은 이름은 숨긴다.
+class _ShapeMenuButton extends StatefulWidget {
+  const _ShapeMenuButton({
+    required this.cs,
+    required this.onPick,
+    this.label = '도형',
+    this.tooltip = '도형 넣기',
+    this.icon = Icons.category_outlined,
+    this.only,
+  });
+
+  final ColorScheme cs;
+  final ValueChanged<Object> onPick;
+  final String label;
+  final String tooltip;
+  final IconData icon;
+
+  /// '모양 바꾸기': true = 선 묶음만, false = 선 빼고 면 도형만, null = 전부(넣기).
+  final bool? only;
+
+  @override
+  State<_ShapeMenuButton> createState() => _ShapeMenuButtonState();
+}
+
+class _ShapeMenuButtonState extends State<_ShapeMenuButton> {
+  final _menu = MenuController();
+
+  void _pick(Object v) {
+    _menu.close();
+    widget.onPick(v);
+  }
+
+  Widget _section(String title, List<Widget> cells) {
+    final cs = widget.cs;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: cs.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Wrap(children: cells),
+        ],
       ),
-    ),
-  );
-  final callouts = pageCalloutPresets.where(_presetAvailable).toList();
-  final grid = pageCloudStarPresets.where(_presetAvailable).toList();
-  return PopupMenuButton<Object>(
-    tooltip: '도형 넣기',
-    onSelected: (v) => switch (v) {
-      final PageShapeKind kind => onAddShape(kind),
-      final String preset => onAddGeom(preset),
-      _ => null,
-    },
-    itemBuilder: (_) => [
-      header('기본 도형'),
-      for (final k in PageShapeKind.values)
-        PopupMenuItem<Object>(
-          value: k,
-          height: 40,
-          child: Row(
-            children: [
-              Icon(pageShapeIcon(k), size: 18),
-              const SizedBox(width: 10),
-              Text(k.label),
-            ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = widget.cs;
+    List<String> have(List<String> names) =>
+        names.where(_presetAvailable).toList();
+    Widget kindCell(PageShapeKind k) => _ShapeCell(
+      value: k,
+      label: k.label,
+      thumb: Icon(pageShapeIcon(k), size: 22, color: cs.onSurface),
+      onPick: _pick,
+    );
+    Widget geomCell(String name, {bool full = false}) => _ShapeCell(
+      value: name,
+      label: full
+          ? (PageGeometry.presetLabels[name] ?? name)
+          : _gridLabel(name),
+      thumb: ShapeThumb(name, size: 22),
+      onPick: _pick,
+    );
+    final lines = [PageShapeKind.line, PageShapeKind.arrow];
+    final all = <(String, List<Widget>)>[
+      (
+        '선·연결선',
+        [
+          for (final k in lines) kindCell(k),
+          for (final n in have(pageConnectorPresets)) geomCell(n),
+        ],
+      ),
+      (
+        '기본 도형',
+        [
+          for (final k in PageShapeKind.values)
+            if (!lines.contains(k)) kindCell(k),
+          for (final n in have(pageBasicPresets)) geomCell(n),
+        ],
+      ),
+      ('블록 화살표', [for (final n in have(pageArrowPresets)) geomCell(n)]),
+      ('순서도', [for (final n in have(pageFlowPresets)) geomCell(n)]),
+      (
+        '말풍선',
+        [for (final n in have(pageCalloutPresets)) geomCell(n, full: true)],
+      ),
+      ('구름·별', [for (final n in have(pageCloudStarPresets)) geomCell(n)]),
+    ];
+    final sections = switch (widget.only) {
+      null => all,
+      true => all.take(1).toList(),
+      false => all.skip(1).toList(),
+    };
+    return MenuAnchor(
+      controller: _menu,
+      menuChildren: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: 52 * 11 + 20,
+            maxHeight: 640,
+          ),
+          child: SingleChildScrollView(
+            primary: false,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final (title, cells) in sections)
+                    if (cells.isNotEmpty) _section(title, cells),
+                ],
+              ),
+            ),
           ),
         ),
-      if (callouts.isNotEmpty) ...[
-        const PopupMenuDivider(),
-        header('말풍선'),
-        for (final name in callouts)
-          PopupMenuItem<Object>(
-            key: ValueKey('page-geom-$name'),
-            value: name,
-            height: 40,
+      ],
+      builder: (context, controller, _) => Tooltip(
+        message: widget.tooltip,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(6),
+          onTap: () =>
+              controller.isOpen ? controller.close() : controller.open(),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                ShapeThumb(name),
-                const SizedBox(width: 10),
-                Text(PageGeometry.presetLabels[name] ?? name),
+                Icon(widget.icon, size: 18, color: cs.onSurface),
+                const SizedBox(width: 8),
+                Text(widget.label, style: TextStyle(color: cs.onSurface)),
+                Icon(
+                  Icons.arrow_drop_down_rounded,
+                  size: 18,
+                  color: cs.onSurface,
+                ),
               ],
             ),
           ),
-      ],
-      if (grid.isNotEmpty) ...[
-        const PopupMenuDivider(),
-        header('구름·별'),
-        _ShapeGridEntry(grid),
-      ],
-    ],
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.category_outlined, size: 18, color: cs.onSurface),
-          const SizedBox(width: 8),
-          Text('도형', style: TextStyle(color: cs.onSurface)),
-          Icon(Icons.arrow_drop_down_rounded, size: 18, color: cs.onSurface),
-        ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// 리본 '도형 ▾' 메뉴 아이콘.
@@ -333,8 +464,7 @@ class PageInsertRow extends StatelessWidget {
     required this.onPickImage,
     required this.onPaste,
     required this.onAddText,
-    required this.onAddShape,
-    required this.onAddGeom,
+    required this.onPickShape,
     this.alignCount = 0,
     this.onAlign,
     this.onDuplicate,
@@ -352,10 +482,9 @@ class PageInsertRow extends StatelessWidget {
   final VoidCallback onPickImage;
   final VoidCallback onPaste;
   final VoidCallback onAddText;
-  final ValueChanged<PageShapeKind> onAddShape;
 
-  /// 특수 모양(말풍선·구름·별) 넣기 — 정의 이름.
-  final ValueChanged<String> onAddGeom;
+  /// '도형 ▾' 에서 고른 것 — [PageShapeKind](기본 도형) 또는 정의 이름(특수 모양). 편집 창은 끌어서 그리기로 들어간다.
+  final ValueChanged<Object> onPickShape;
 
   /// 고른 요소 수(맞춤 메뉴 머리 — 1 이면 '슬라이드 기준').
   final int alignCount;
@@ -432,11 +561,7 @@ class PageInsertRow extends StatelessWidget {
               '글 상자 추가 (고른 글 상자와 같은 글꼴·색)',
               onAddText,
             ),
-            _shapeMenuButton(
-              cs: cs,
-              onAddShape: onAddShape,
-              onAddGeom: onAddGeom,
-            ),
+            _ShapeMenuButton(cs: cs, onPick: onPickShape),
             _divider(cs),
             labeled(Icons.copy_all_outlined, '복제', '복제 (${mod}D)', onDuplicate),
             labeled(
@@ -490,7 +615,21 @@ typedef PageShapeFormat = ({
   double strokeWidth,
   PageVAlign valign,
   bool holdsText,
+  PageGradient? gradient,
+  String? dash,
+  bool shadow,
+  bool openLine,
+  PageLineEnd headEnd,
+  PageLineEnd tailEnd,
 });
+
+/// 그라데이션 방향 메뉴(키 → 이름·아이콘).
+const pageGradientModes = <(String, String, IconData)>[
+  ('down', '위 → 아래', Icons.south_rounded),
+  ('right', '왼쪽 → 오른쪽', Icons.east_rounded),
+  ('diag', '대각선', Icons.south_east_rounded),
+  ('radial', '가운데 → 바깥', Icons.blur_circular_rounded),
+];
 
 /// 테두리 두께 목록(pt, 540pt 기준).
 const pageStrokeWidths = <double>[1, 2, 3, 4, 6, 8, 12, 16, 24];
@@ -572,6 +711,24 @@ class _PageFormatRowState extends State<PageFormatRow> {
     );
   }
 
+  Future<void> _pickGradientEnd(
+    BuildContext context,
+    PageShapeFormat sh,
+  ) async {
+    final g = sh.gradient;
+    if (g == null) return;
+    final picked = await showDialog<Color>(
+      context: context,
+      builder: (_) => HexColorDialog(
+        title: '그라데이션 끝 색',
+        initialColor: g.stops.last.$2.withValues(alpha: 1),
+        colors: widget.colors,
+        inputFormatter: hexInputFormatter,
+      ),
+    );
+    if (picked != null) widget.onShape?.call('gradient_end', picked);
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -623,6 +780,15 @@ class _PageFormatRowState extends State<PageFormatRow> {
             ),
             const SizedBox(width: 12),
             if (sh != null) ...[
+              // 모양 바꾸기: 자리·서식·글은 그대로(선 ↔ 면 도형은 안 바뀐다).
+              _ShapeMenuButton(
+                cs: cs,
+                label: '모양',
+                tooltip: '모양 바꾸기 (자리·서식·글 유지)',
+                icon: Icons.swap_horiz_rounded,
+                only: sh.openLine,
+                onPick: (v) => shape('shape', v),
+              ),
               _ColorButton(
                 tooltip: '채우기 색',
                 icon: Icons.format_color_fill_rounded,
@@ -661,6 +827,49 @@ class _PageFormatRowState extends State<PageFormatRow> {
                   ),
                 ),
               ),
+              PopupMenuButton<Object>(
+                tooltip: '그라데이션',
+                enabled: body,
+                onSelected: (v) => v == 'end'
+                    ? _pickGradientEnd(context, sh)
+                    : shape('gradient', v),
+                itemBuilder: (_) => [
+                  for (final (key, label, icon) in pageGradientModes)
+                    PopupMenuItem<Object>(
+                      value: key,
+                      child: Row(
+                        children: [
+                          Icon(icon, size: 18),
+                          const SizedBox(width: 10),
+                          Text(label),
+                        ],
+                      ),
+                    ),
+                  const PopupMenuDivider(),
+                  PopupMenuItem<Object>(
+                    value: 'end',
+                    enabled: sh.gradient != null,
+                    child: const Text('끝 색 고르기…'),
+                  ),
+                  PopupMenuItem<Object>(
+                    value: 'off',
+                    enabled: sh.gradient != null,
+                    child: const Text('그라데이션 없음'),
+                  ),
+                ],
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Icon(
+                    Icons.gradient_rounded,
+                    size: 20,
+                    color: !body
+                        ? cs.onSurface.withValues(alpha: 0.38)
+                        : sh.gradient != null
+                        ? cs.primary
+                        : cs.onSurface,
+                  ),
+                ),
+              ),
               _ColorButton(
                 tooltip: '테두리 색',
                 icon: Icons.border_color_outlined,
@@ -690,6 +899,111 @@ class _PageFormatRowState extends State<PageFormatRow> {
                     ),
                   ),
                 ),
+              ),
+              PopupMenuButton<String>(
+                tooltip: '선 모양',
+                enabled: sh.stroke != null,
+                onSelected: (v) => shape('dash', v.isEmpty ? null : v),
+                itemBuilder: (_) => [
+                  for (final (key, label) in [
+                    ('', '실선'),
+                    for (final MapEntry(:key, :value) in pageDashLabels.entries)
+                      (key, value),
+                  ])
+                    PopupMenuItem(
+                      value: key,
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 48,
+                            height: 12,
+                            child: CustomPaint(
+                              painter: _DashSamplePainter(
+                                key.isEmpty ? null : key,
+                                cs.onSurface,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Text(label),
+                        ],
+                      ),
+                    ),
+                ],
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Icon(
+                    Icons.line_style_rounded,
+                    size: 20,
+                    color: sh.stroke != null
+                        ? (sh.dash != null ? cs.primary : cs.onSurface)
+                        : cs.onSurface.withValues(alpha: 0.38),
+                  ),
+                ),
+              ),
+              if (sh.openLine) ...[
+                for (final (key, tip, value) in [
+                  ('head_end', '시작 모양', sh.headEnd),
+                  ('tail_end', '끝 모양', sh.tailEnd),
+                ])
+                  PopupMenuButton<PageLineEnd>(
+                    tooltip: tip,
+                    onSelected: (v) => shape(key, v),
+                    itemBuilder: (_) => [
+                      for (final end in PageLineEnd.values)
+                        PopupMenuItem(
+                          value: end,
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 40,
+                                height: 14,
+                                child: CustomPaint(
+                                  painter: _LineEndSamplePainter(
+                                    end,
+                                    cs.onSurface,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Text(end.label),
+                            ],
+                          ),
+                        ),
+                    ],
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Transform.flip(
+                            flipX: key == 'head_end',
+                            child: SizedBox(
+                              width: 28,
+                              height: 14,
+                              child: CustomPaint(
+                                painter: _LineEndSamplePainter(
+                                  value,
+                                  cs.onSurface,
+                                ),
+                              ),
+                            ),
+                          ),
+                          Icon(
+                            Icons.arrow_drop_down_rounded,
+                            size: 16,
+                            color: cs.onSurface,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+              toggleOn(
+                Icons.filter_none_rounded,
+                '그림자',
+                sh.shadow,
+                () => shape('shadow', !sh.shadow),
               ),
               _divider(cs),
               for (final (v, icon, label) in const [
@@ -944,10 +1258,16 @@ class PageRectFields extends StatefulWidget {
     required this.rect,
     required this.onChanged,
     this.clamp = PageElement.clampRect,
+    this.rot,
+    this.onRotChanged,
   });
 
   final Rect rect;
   final ValueChanged<Rect> onChanged;
+
+  /// 회전(도, 시계 방향). null 이면 회전 칸을 안 보인다(선·화살표).
+  final double? rot;
+  final ValueChanged<double>? onRotChanged;
 
   /// 요소 규칙대로 맞추기(선·화살표는 높이 0 허용 — [PageElement.fitRect]).
   final Rect Function(Rect) clamp;
@@ -958,7 +1278,7 @@ class PageRectFields extends StatefulWidget {
 
 class _PageRectFieldsState extends State<PageRectFields> {
   late final _fields = [
-    for (var i = 0; i < 4; i++) (TextEditingController(), FocusNode()),
+    for (var i = 0; i < 5; i++) (TextEditingController(), FocusNode()),
   ];
 
   List<double> get _values => [
@@ -966,6 +1286,7 @@ class _PageRectFieldsState extends State<PageRectFields> {
     widget.rect.top * PageCanvas.height,
     widget.rect.width * PageCanvas.width,
     widget.rect.height * PageCanvas.height,
+    widget.rot ?? 0,
   ];
 
   @override
@@ -982,12 +1303,12 @@ class _PageRectFieldsState extends State<PageRectFields> {
   @override
   void didUpdateWidget(PageRectFields old) {
     super.didUpdateWidget(old);
-    if (old.rect != widget.rect) _sync();
+    if (old.rect != widget.rect || old.rot != widget.rot) _sync();
   }
 
   void _sync() {
     final values = _values;
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < 5; i++) {
       if (!_fields[i].$2.hasFocus) {
         _fields[i].$1.text = values[i].round().toString();
       }
@@ -996,9 +1317,13 @@ class _PageRectFieldsState extends State<PageRectFields> {
 
   void _submit() {
     final v = [
-      for (var i = 0; i < 4; i++)
+      for (var i = 0; i < 5; i++)
         double.tryParse(_fields[i].$1.text.trim()) ?? _values[i],
     ];
+    final rot = PageElement.normalizeRot(v[4]);
+    if (widget.rot != null && rot != widget.rot) {
+      widget.onRotChanged?.call(rot);
+    }
     final next = widget.clamp(
       Rect.fromLTWH(
         v[0] / PageCanvas.width,
@@ -1046,7 +1371,80 @@ class _PageRectFieldsState extends State<PageRectFields> {
         Row(
           children: [field(2, '폭'), const SizedBox(width: 8), field(3, '높이')],
         ),
+        if (widget.rot != null) ...[
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              field(4, '회전 (°)'),
+              const SizedBox(width: 8),
+              const Expanded(child: SizedBox()),
+            ],
+          ),
+        ],
       ],
     );
   }
+}
+
+/// '선 모양' 메뉴 견본(가로선 하나).
+class _DashSamplePainter extends CustomPainter {
+  const _DashSamplePainter(this.dash, this.color);
+
+  final String? dash;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(0, size.height / 2)
+      ..lineTo(size.width, size.height / 2);
+    canvas.drawPath(
+      dash == null
+          ? path
+          : PageShapePainter.dashedPath(path, pageDashPatterns[dash]!, 2),
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_DashSamplePainter old) =>
+      old.dash != dash || old.color != color;
+}
+
+/// 선 끝 모양 견본(오른쪽 끝에 모양).
+class _LineEndSamplePainter extends CustomPainter {
+  const _LineEndSamplePainter(this.end, this.color);
+
+  final PageLineEnd end;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const width = 2.0;
+    final y = size.height / 2;
+    final tip = Offset(size.width - 2, y);
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width;
+    canvas.drawLine(Offset(2, y), tip, paint);
+    if (end == PageLineEnd.none) return;
+    final head = PageShapePainter.lineEndPath(
+      end,
+      tip,
+      const Offset(1, 0),
+      width * PageShapePainter.arrowHead,
+    );
+    canvas.drawPath(
+      head,
+      end == PageLineEnd.arrow ? paint : (Paint()..color = color),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_LineEndSamplePainter old) =>
+      old.end != end || old.color != color;
 }

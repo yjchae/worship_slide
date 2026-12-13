@@ -343,7 +343,7 @@ def cloud_callout():
 
 # ── 별 ───────────────────────────────────────────────────────────────────────
 # adj = 안쪽 꼭짓점 반지름 ÷ 바깥 반지름 × 50000. 기본값은 PowerPoint 와 같게(별마다 다르다).
-STAR_DEFAULTS = {4: 12500, 5: 19098, 6: 28868, 8: 38250, 10: 42533, 12: 37500}
+STAR_DEFAULTS = {4: 12500, 5: 19098, 6: 28868, 8: 38250, 10: 42533, 12: 37500, 16: 37500, 24: 37500, 32: 37500}
 
 
 def star(n):
@@ -394,6 +394,588 @@ def star(n):
     return s
 
 
+# ── 기본 도형·블록 화살표·순서도·연결선 (3차) ───────────────────────────────────
+# 모두 이 레포가 새로 그린 모양이다. 조절값 이름·기본값만 PowerPoint 와 같게 두려 했고(확인 못 한 것도 있다 — 미확인),
+# PPT 에 다른 조절값이 들어 있으면 정의의 av 에 있는 이름만 쓴다(나머지는 무시).
+
+PCT = 100000
+
+
+def _f(s, axis, frac, name=None):
+    """상자 폭(axis 'w')·높이('h') × frac(0~1) 를 이름으로."""
+    name = name or f"{axis}{round(frac * PCT)}".replace("-", "m")
+    return s.g(name, f"*/ {axis} {round(frac * PCT)} {PCT}")
+
+
+def _poly(s, pts, **path):
+    """(x 비율, y 비율) 점들을 잇는 닫힌 다각형."""
+    cmds = []
+    for i, (fx, fy) in enumerate(pts):
+        cmds.append(["M" if i == 0 else "L", _f(s, "w", fx), _f(s, "h", fy)])
+    cmds.append(["Z"])
+    s.path(cmds, **path)
+
+
+def _text_frac(s, l, t, r, b):
+    s.rect = [_f(s, "w", l), _f(s, "h", t), _f(s, "w", r), _f(s, "h", b)]
+
+
+def triangle():
+    s = Shape(adj=50000)
+    s.g("a", "pin 0 adj 100000")
+    s.g("xA", "*/ w a 100000")
+    s.path([["M", "xA", "t"], ["L", "r", "b"], ["L", "l", "b"], ["Z"]])
+    s.g("il", "*/ xA 1 2")
+    s.g("ir0", "+- xA w 0")
+    s.g("ir", "*/ ir0 1 2")
+    s.rect = ["il", "vc", "ir", "b"]
+    s.handle("xA", "t", "adj", (0, 100000))
+    return s
+
+
+def rt_triangle():
+    s = Shape()
+    _poly(s, [(0, 0), (1, 1), (0, 1)])
+    _text_frac(s, 1 / 12, 7 / 12, 7 / 12, 11 / 12)
+    return s
+
+
+def diamond():
+    s = Shape()
+    _poly(s, [(0.5, 0), (1, 0.5), (0.5, 1), (0, 0.5)])
+    _text_frac(s, 0.25, 0.25, 0.75, 0.75)
+    return s
+
+
+def parallelogram():
+    s = Shape(adj=25000)
+    s.g("a", "pin 0 adj 100000")
+    s.g("x2", "*/ ss a 100000")
+    s.g("x3", "+- r 0 x2")
+    s.path([["M", "x2", "t"], ["L", "r", "t"], ["L", "x3", "b"], ["L", "l", "b"], ["Z"]])
+    s.g("il", "*/ x2 1 2")
+    s.g("ir", "+- r 0 il")
+    s.rect = ["il", "t", "ir", "b"]
+    s.handle("x2", "t", "adj", (0, 100000))
+    return s
+
+
+def trapezoid():
+    s = Shape(adj=25000)
+    s.g("a", "pin 0 adj 50000")
+    s.g("x2", "*/ ss a 100000")
+    s.g("x3", "+- r 0 x2")
+    s.path([["M", "l", "b"], ["L", "x2", "t"], ["L", "x3", "t"], ["L", "r", "b"], ["Z"]])
+    s.g("il", "*/ x2 2 3")
+    s.g("ir", "+- r 0 il")
+    s.rect = ["il", "vc", "ir", "b"]
+    s.handle("x2", "t", "adj", (0, 50000))
+    return s
+
+
+def pentagon():
+    s = Shape()
+    pts = [(0.5 + 0.5 * math.cos(math.radians(-90 + 72 * k)), math.sin(math.radians(-90 + 72 * k))) for k in range(5)]
+    ys = [p[1] for p in pts]
+    lo, hi = min(ys), max(ys)
+    _poly(s, [(x, (y - lo) / (hi - lo)) for x, y in pts])
+    _text_frac(s, 0.19, 0.3, 0.81, 0.92)
+    return s
+
+
+def hexagon():
+    s = Shape(adj=25000)
+    s.g("a", "pin 0 adj 50000")
+    s.g("x1", "*/ ss a 100000")
+    s.g("x2", "+- r 0 x1")
+    s.path([["M", "l", "vc"], ["L", "x1", "t"], ["L", "x2", "t"], ["L", "r", "vc"], ["L", "x2", "b"], ["L", "x1", "b"], ["Z"]])
+    s.g("il", "*/ x1 1 2")
+    s.g("ir", "+- r 0 il")
+    s.rect = ["il", "t", "ir", "b"]
+    s.handle("x1", "t", "adj", (0, 50000))
+    return s
+
+
+def octagon():
+    s = Shape(adj=29289)
+    s.g("a", "pin 0 adj 50000")
+    s.g("x1", "*/ ss a 100000")
+    s.g("x2", "+- r 0 x1")
+    s.g("y2", "+- b 0 x1")
+    s.path([["M", "l", "x1"], ["L", "x1", "t"], ["L", "x2", "t"], ["L", "r", "x1"], ["L", "r", "y2"],
+            ["L", "x2", "b"], ["L", "x1", "b"], ["L", "l", "y2"], ["Z"]])
+    s.g("il", "*/ x1 1 2")
+    s.g("ir", "+- r 0 il")
+    s.g("ib", "+- b 0 il")
+    s.rect = ["il", "il", "ir", "ib"]
+    s.handle("x1", "t", "adj", (0, 50000))
+    return s
+
+
+def plus():
+    s = Shape(adj=25000)
+    s.g("a", "pin 0 adj 50000")
+    s.g("x1", "*/ ss a 100000")
+    s.g("x2", "+- r 0 x1")
+    s.g("y2", "+- b 0 x1")
+    s.path([["M", "l", "x1"], ["L", "x1", "x1"], ["L", "x1", "t"], ["L", "x2", "t"], ["L", "x2", "x1"], ["L", "r", "x1"],
+            ["L", "r", "y2"], ["L", "x2", "y2"], ["L", "x2", "b"], ["L", "x1", "b"], ["L", "x1", "y2"], ["L", "l", "y2"], ["Z"]])
+    s.rect = ["l", "x1", "r", "y2"]
+    s.handle("x1", "t", "adj", (0, 50000))
+    return s
+
+
+def frame():
+    s = Shape(adj1=12500)
+    s.g("a", "pin 0 adj1 50000")
+    s.g("x1", "*/ ss a 100000")
+    s.g("x2", "+- r 0 x1")
+    s.g("y2", "+- b 0 x1")
+    # 안쪽 사각형은 반대 방향으로 돌아 구멍이 된다.
+    s.path([["M", "l", "t"], ["L", "r", "t"], ["L", "r", "b"], ["L", "l", "b"], ["Z"],
+            ["M", "x1", "x1"], ["L", "x1", "y2"], ["L", "x2", "y2"], ["L", "x2", "x1"], ["Z"]])
+    s.rect = ["x1", "x1", "x2", "y2"]
+    s.handle("x1", "t", "adj1", (0, 50000))
+    return s
+
+
+def can():
+    s = Shape(adj=25000)
+    s.g("a", "pin 0 adj 50000")
+    s.g("y1", "*/ ss a 200000")
+    s.g("y2", "+- y1 y1 0")
+    s.g("y3", "+- b 0 y1")
+    s.path([["M", "l", "y1"], ["L", "l", "y3"], ["A", "wd2", "y1", str(180 * DEG), str(-180 * DEG)],
+            ["L", "r", "y1"], ["A", "wd2", "y1", "0", str(-180 * DEG)], ["Z"]])
+    s.path([["M", "l", "y1"], ["A", "wd2", "y1", str(180 * DEG), str(360 * DEG)], ["Z"]], fill="lighten")
+    s.rect = ["l", "y2", "r", "y3"]
+    s.handle("hc", "y2", adj_y="adj", range_y=(0, 50000))
+    return s
+
+
+def cube():
+    s = Shape(adj=25000)
+    s.g("a", "pin 0 adj 100000")
+    s.g("dy", "*/ ss a 100000")
+    s.g("x4", "+- r 0 dy")
+    s.g("y4", "+- b 0 dy")
+    s.path([["M", "l", "dy"], ["L", "x4", "dy"], ["L", "x4", "b"], ["L", "l", "b"], ["Z"]])
+    s.path([["M", "l", "dy"], ["L", "dy", "t"], ["L", "r", "t"], ["L", "x4", "dy"], ["Z"]], fill="lightenLess")
+    s.path([["M", "x4", "dy"], ["L", "r", "t"], ["L", "r", "y4"], ["L", "x4", "b"], ["Z"]], fill="darkenLess")
+    s.rect = ["l", "dy", "x4", "b"]
+    s.handle("l", "dy", adj_y="adj", range_y=(0, 100000))
+    return s
+
+
+def heart():
+    s = Shape()
+    u = 100000
+
+    def p(x, y):
+        return [str(round(x * u / 100)), str(round(y * u / 100))]
+    s.path([["M", *p(50, 28)],
+            ["C", *p(50, 10), *p(70, 0), *p(85, 4)],
+            ["C", *p(100, 9), *p(102, 35), *p(90, 55)],
+            ["C", *p(80, 72), *p(60, 85), *p(50, 100)],
+            ["C", *p(40, 85), *p(20, 72), *p(10, 55)],
+            ["C", *p(-2, 35), *p(0, 9), *p(15, 4)],
+            ["C", *p(30, 0), *p(50, 10), *p(50, 28)],
+            ["Z"]], w=u, h=u)
+    _text_frac(s, 0.2, 0.2, 0.8, 0.65)
+    return s
+
+
+def lightning_bolt():
+    s = Shape()
+    _poly(s, [(0.40, 0), (0.70, 0), (0.52, 0.36), (0.78, 0.36), (0.26, 1), (0.40, 0.52), (0.18, 0.52)])
+    _text_frac(s, 0.3, 0.35, 0.6, 0.6)
+    return s
+
+
+def sun():
+    s = Shape(adj=25000)
+    s.g("a", "pin 12500 adj 46875")
+    # 해 반지름 비율 = 1 - 2·adj(반너비 대비), 살 밑동 = 그보다 조금 밖.
+    s.g("rc", "+- 100000 0 a")
+    s.g("rc2", "+- rc 0 a")
+    s.g("rb", "+- rc2 12000 0")
+    s.g("rxc", "*/ wd2 rc2 100000")
+    s.g("ryc", "*/ hd2 rc2 100000")
+    s.g("rxb", "*/ wd2 rb 100000")
+    s.g("ryb", "*/ hd2 rb 100000")
+    cmds = []
+    for k in range(8):
+        a = k * 45
+        for tag, ang, rx, ry in (("t", a, "wd2", "hd2"), ("b1", a - 9, "rxb", "ryb"), ("b2", a + 9, "rxb", "ryb")):
+            s.g(f"dx{k}{tag}", f"cos {rx} {ang * DEG}")
+            s.g(f"dy{k}{tag}", f"sin {ry} {ang * DEG}")
+            s.g(f"x{k}{tag}", f"+- hc dx{k}{tag} 0")
+            s.g(f"y{k}{tag}", f"+- vc dy{k}{tag} 0")
+        cmds += [["M", f"x{k}t", f"y{k}t"], ["L", f"x{k}b1", f"y{k}b1"], ["L", f"x{k}b2", f"y{k}b2"], ["Z"]]
+    s.g("xc", "+- hc rxc 0")
+    cmds += [["M", "xc", "vc"], ["A", "rxc", "ryc", "0", str(360 * DEG)], ["Z"]]
+    s.path(cmds)
+    s.g("tx", "*/ rxc 70711 100000")
+    s.g("ty", "*/ ryc 70711 100000")
+    s.g("il", "+- hc 0 tx")
+    s.g("ir", "+- hc tx 0")
+    s.g("it", "+- vc 0 ty")
+    s.g("ib", "+- vc ty 0")
+    s.rect = ["il", "it", "ir", "ib"]
+    s.g("hx", "+- hc 0 rxc")
+    s.handle("hx", "vc", "adj", (12500, 46875))
+    return s
+
+
+def moon():
+    s = Shape(adj=50000)
+    s.g("a", "pin 0 adj 87500")
+    s.g("ai", "+- 100000 0 a")
+    s.g("wi", "*/ w ai 100000")
+    s.g("xh", "+- r 0 wi")
+    s.path([["M", "r", "t"], ["A", "w", "hd2", str(270 * DEG), str(-180 * DEG)],
+            ["A", "wi", "hd2", str(90 * DEG), str(180 * DEG)], ["Z"]])
+    s.g("ir", "*/ xh 9 10")
+    s.g("ib", "+- vc hd4 0")
+    s.rect = ["wd8", "hd4", "ir", "ib"]
+    s.handle("xh", "vc", "adj", (0, 87500))
+    return s
+
+
+def donut():
+    s = Shape(adj=25000)
+    s.g("a", "pin 0 adj 50000")
+    s.g("dr", "*/ ss a 100000")
+    s.g("iwd2", "+- wd2 0 dr")
+    s.g("ihd2", "+- hd2 0 dr")
+    s.path([["M", "l", "vc"], ["A", "wd2", "hd2", str(180 * DEG), str(360 * DEG)], ["Z"],
+            ["M", "dr", "vc"], ["A", "iwd2", "ihd2", str(180 * DEG), str(-360 * DEG)], ["Z"]])
+    s.g("tx", "*/ wd2 70711 100000")
+    s.g("ty", "*/ hd2 70711 100000")
+    s.g("il", "+- hc 0 tx")
+    s.g("ir", "+- hc tx 0")
+    s.g("it", "+- vc 0 ty")
+    s.g("ib", "+- vc ty 0")
+    s.rect = ["il", "it", "ir", "ib"]
+    s.handle("dr", "vc", "adj", (0, 50000))
+    return s
+
+
+def chevron(home=False):
+    s = Shape(adj=50000)
+    s.g("a", "pin 0 adj 100000")
+    s.g("x1", "*/ ss a 100000")
+    s.g("x2", "+- r 0 x1")
+    cmds = [["M", "l", "t"], ["L", "x2", "t"], ["L", "r", "vc"], ["L", "x2", "b"], ["L", "l", "b"]]
+    if not home:
+        cmds.append(["L", "x1", "vc"])
+    cmds.append(["Z"])
+    s.path(cmds)
+    s.rect = ["l" if home else "x1", "t", "x2", "b"]
+    s.handle("x2", "t", "adj", (0, 100000))
+    return s
+
+
+def _arrow_h(s, left_head, right_head):
+    """가로 블록 화살표. adj1 = 몸통 두께(높이 대비), adj2 = 머리 길이(짧은 변 대비)."""
+    s.g("a1", "pin 0 adj1 100000")
+    s.g("a2", "pin 0 adj2 100000")
+    s.g("dy1", "*/ h a1 200000")
+    s.g("y1", "+- vc 0 dy1")
+    s.g("y2", "+- vc dy1 0")
+    s.g("dx2", "*/ ss a2 100000")
+    s.g("xR", "+- r 0 dx2")
+    s.g("xL", "+- l dx2 0")
+    x_start = "xL" if left_head else "l"
+    x_end = "xR" if right_head else "r"
+    cmds = [["M", x_start, "y1"], ["L", x_end, "y1"]]
+    cmds += [["L", "xR", "t"], ["L", "r", "vc"], ["L", "xR", "b"], ["L", "xR", "y2"]] if right_head else [["L", "r", "y2"]]
+    cmds += [["L", x_start, "y2"]]
+    cmds += [["L", "xL", "b"], ["L", "l", "vc"], ["L", "xL", "t"], ["Z"]] if left_head else [["L", "l", "y1"], ["Z"]]
+    if not left_head:
+        cmds = cmds[:-2] + [["Z"]]
+    s.path(cmds)
+    s.rect = [x_start, "y1", x_end, "y2"]
+    hx = "xR" if right_head else "xL"
+    s.handle(hx, "y1", "adj2", (0, 100000), "adj1", (0, 100000))
+
+
+def _arrow_v(s, up_head, down_head):
+    s.g("a1", "pin 0 adj1 100000")
+    s.g("a2", "pin 0 adj2 100000")
+    s.g("dx1", "*/ w a1 200000")
+    s.g("x1", "+- hc 0 dx1")
+    s.g("x2", "+- hc dx1 0")
+    s.g("dy2", "*/ ss a2 100000")
+    s.g("yB", "+- b 0 dy2")
+    s.g("yT", "+- t dy2 0")
+    y_start = "yT" if up_head else "t"
+    y_end = "yB" if down_head else "b"
+    cmds = [["M", "x1", y_start]]
+    if up_head:
+        cmds = [["M", "x1", "yT"], ["L", "l", "yT"], ["L", "hc", "t"], ["L", "r", "yT"], ["L", "x2", "yT"]]
+    else:
+        cmds = [["M", "x1", "t"], ["L", "x2", "t"]]
+    if down_head:
+        cmds += [["L", "x2", "yB"], ["L", "r", "yB"], ["L", "hc", "b"], ["L", "l", "yB"], ["L", "x1", "yB"]]
+    else:
+        cmds += [["L", "x2", "b"], ["L", "x1", "b"]]
+    cmds.append(["Z"])
+    s.path(cmds)
+    s.rect = ["x1", y_start, "x2", y_end]
+    hy = "yB" if down_head else "yT"
+    s.handle("x1", hy, "adj1", (0, 100000), "adj2", (0, 100000))
+
+
+def block_arrow(kind):
+    s = Shape(adj1=50000, adj2=50000)
+    if kind == "right":
+        _arrow_h(s, False, True)
+    elif kind == "left":
+        _arrow_h(s, True, False)
+    elif kind == "leftRight":
+        _arrow_h(s, True, True)
+    elif kind == "up":
+        _arrow_v(s, True, False)
+    elif kind == "down":
+        _arrow_v(s, False, True)
+    else:
+        _arrow_v(s, True, True)
+    return s
+
+
+def snip1_rect():
+    s = Shape(adj=16667)
+    s.g("a", "pin 0 adj 50000")
+    s.g("dx", "*/ ss a 100000")
+    s.g("x1", "+- r 0 dx")
+    s.path([["M", "l", "t"], ["L", "x1", "t"], ["L", "r", "dx"], ["L", "r", "b"], ["L", "l", "b"], ["Z"]])
+    s.g("it", "*/ dx 1 2")
+    s.rect = ["l", "it", "r", "b"]
+    s.handle("x1", "t", "adj", (0, 50000))
+    return s
+
+
+def round1_rect():
+    s = Shape(adj=16667)
+    s.g("a", "pin 0 adj 50000")
+    s.g("dx", "*/ ss a 100000")
+    s.g("x1", "+- r 0 dx")
+    s.path([["M", "l", "t"], ["L", "x1", "t"], ["A", "dx", "dx", str(270 * DEG), str(90 * DEG)],
+            ["L", "r", "b"], ["L", "l", "b"], ["Z"]])
+    s.g("it", "*/ dx 29289 100000")
+    s.g("ir", "+- r 0 it")
+    s.rect = ["l", "it", "ir", "b"]
+    s.handle("x1", "t", "adj", (0, 50000))
+    return s
+
+
+def round2_same_rect():
+    s = Shape(adj1=16667, adj2=0)
+    s.g("a1", "pin 0 adj1 50000")
+    s.g("a2", "pin 0 adj2 50000")
+    s.g("tx", "*/ ss a1 100000")
+    s.g("bx", "*/ ss a2 100000")
+    s.g("tr", "+- r 0 tx")
+    s.g("br", "+- r 0 bx")
+    s.g("by", "+- b 0 bx")
+    s.path([["M", "tx", "t"], ["L", "tr", "t"], ["A", "tx", "tx", str(270 * DEG), str(90 * DEG)],
+            ["L", "r", "by"], ["A", "bx", "bx", "0", str(90 * DEG)],
+            ["L", "bx", "b"], ["A", "bx", "bx", str(90 * DEG), str(90 * DEG)],
+            ["L", "l", "tx"], ["A", "tx", "tx", str(180 * DEG), str(90 * DEG)], ["Z"]])
+    s.g("it", "*/ tx 29289 100000")
+    s.rect = ["it", "it", "r", "b"]
+    s.handle("tr", "t", "adj1", (0, 50000))
+    return s
+
+
+def plaque():
+    s = Shape(adj=16667)
+    s.g("a", "pin 0 adj 50000")
+    s.g("x1", "*/ ss a 100000")
+    s.g("x2", "+- r 0 x1")
+    s.g("y2", "+- b 0 x1")
+    q = 90 * DEG
+    s.path([["M", "l", "x1"], ["A", "x1", "x1", str(90 * DEG), str(-q)],
+            ["L", "x2", "t"], ["A", "x1", "x1", str(180 * DEG), str(-q)],
+            ["L", "r", "y2"], ["A", "x1", "x1", str(270 * DEG), str(-q)],
+            ["L", "x1", "b"], ["A", "x1", "x1", "0", str(-q)], ["Z"]])
+    s.g("in", "*/ x1 70711 100000")
+    s.g("ir", "+- r 0 in")
+    s.g("ib", "+- b 0 in")
+    s.rect = ["in", "in", "ir", "ib"]
+    s.handle("x1", "t", "adj", (0, 50000))
+    return s
+
+
+def flow_terminator():
+    s = Shape()
+    s.g("rr", "min hd2 wd2")
+    s.g("x2", "+- r 0 rr")
+    s.path([["M", "rr", "t"], ["L", "x2", "t"], ["A", "rr", "hd2", str(270 * DEG), str(180 * DEG)],
+            ["L", "rr", "b"], ["A", "rr", "hd2", str(90 * DEG), str(180 * DEG)], ["Z"]])
+    s.g("il", "*/ rr 29289 100000")
+    s.g("ir", "+- r 0 il")
+    s.rect = ["il", "t", "ir", "b"]
+    return s
+
+
+def flow_document():
+    s = Shape()
+    u = 100000
+
+    def p(x, y):
+        return [str(round(x * u / 100)), str(round(y * u / 100))]
+    s.path([["M", *p(0, 0)], ["L", *p(100, 0)], ["L", *p(100, 80)],
+            ["C", *p(80, 66), *p(62, 72), *p(48, 84)],
+            ["C", *p(34, 96), *p(16, 100), *p(0, 90)], ["Z"]], w=u, h=u)
+    _text_frac(s, 0, 0, 1, 0.8)
+    return s
+
+
+def flow_predefined():
+    s = Shape()
+    _poly(s, [(0, 0), (1, 0), (1, 1), (0, 1)])
+    x1, x2 = _f(s, "w", 1 / 8), _f(s, "w", 7 / 8)
+    s.path([["M", x1, "t"], ["L", x1, "b"], ["M", x2, "t"], ["L", x2, "b"]], fill="none")
+    s.rect = [x1, "t", x2, "b"]
+    return s
+
+
+def flow_alt_process():
+    s = Shape()
+    s.g("rr", "*/ ss 1 6")
+    s.g("x2", "+- r 0 rr")
+    s.g("y2", "+- b 0 rr")
+    q = 90 * DEG
+    s.path([["M", "rr", "t"], ["L", "x2", "t"], ["A", "rr", "rr", str(270 * DEG), str(q)],
+            ["L", "r", "y2"], ["A", "rr", "rr", "0", str(q)],
+            ["L", "rr", "b"], ["A", "rr", "rr", str(90 * DEG), str(q)],
+            ["L", "l", "rr"], ["A", "rr", "rr", str(180 * DEG), str(q)], ["Z"]])
+    return s
+
+
+def flow_connector():
+    s = Shape()
+    s.path([["M", "l", "vc"], ["A", "wd2", "hd2", str(180 * DEG), str(360 * DEG)], ["Z"]])
+    _text_frac(s, 0.15, 0.15, 0.85, 0.85)
+    return s
+
+
+# ── 연결선(채우기 없는 열린 경로) ─────────────────────────────────────────────
+
+def _connector(s, cmds):
+    s.path(cmds, fill="none")
+
+
+def bent_connector(n):
+    if n == 2:
+        s = Shape()
+        _connector(s, [["M", "l", "t"], ["L", "r", "t"], ["L", "r", "b"]])
+        return s
+    s = Shape(**{f"adj{i}": 50000 for i in range(1, n - 1)})
+    s.g("x1", "*/ w adj1 100000")
+    if n == 3:
+        _connector(s, [["M", "l", "t"], ["L", "x1", "t"], ["L", "x1", "b"], ["L", "r", "b"]])
+        s.handle("x1", "vc", "adj1", TAIL_RANGE)
+        return s
+    s.g("y2", "*/ h adj2 100000")
+    if n == 4:
+        _connector(s, [["M", "l", "t"], ["L", "x1", "t"], ["L", "x1", "y2"], ["L", "r", "y2"], ["L", "r", "b"]])
+        s.g("hx", "*/ x1 1 1")
+        s.g("hy0", "+- t y2 0")
+        s.g("hy", "*/ hy0 1 2")
+        s.handle("x1", "hy", "adj1", TAIL_RANGE)
+        s.g("hx2", "+- x1 r 0")
+        s.g("hx2h", "*/ hx2 1 2")
+        s.handle("hx2h", "y2", adj_y="adj2", range_y=TAIL_RANGE)
+        return s
+    s.g("x3", "*/ w adj3 100000")
+    _connector(s, [["M", "l", "t"], ["L", "x1", "t"], ["L", "x1", "y2"], ["L", "x3", "y2"], ["L", "x3", "b"], ["L", "r", "b"]])
+    s.g("hy0", "*/ y2 1 2")
+    s.handle("x1", "hy0", "adj1", TAIL_RANGE)
+    s.g("hx2", "+- x1 x3 0")
+    s.g("hx2h", "*/ hx2 1 2")
+    s.handle("hx2h", "y2", adj_y="adj2", range_y=TAIL_RANGE)
+    s.g("hy3a", "+- y2 b 0")
+    s.g("hy3", "*/ hy3a 1 2")
+    s.handle("x3", "hy3", "adj3", TAIL_RANGE)
+    return s
+
+
+def curved_connector(n):
+    if n == 2:
+        s = Shape()
+        _connector(s, [["M", "l", "t"], ["C", "wd2", "t", "r", "hd2", "r", "b"]])
+        return s
+    s = Shape(**{f"adj{i}": 50000 for i in range(1, n - 1)})
+    s.g("x1", "*/ w adj1 100000")
+    s.g("x2", "*/ x1 1 2")
+    s.g("x3a", "+- r x1 0")
+    s.g("x3", "*/ x3a 1 2")
+    if n == 3:
+        # 두 번째 곡선의 첫 조절점은 가운데 아래 1/4(hd4 의 거울).
+        s.g("y3", "+- vc hd4 0")
+        _connector(s, [["M", "l", "t"], ["C", "x2", "t", "x1", "hd4", "x1", "vc"],
+                       ["C", "x1", "y3", "x3", "b", "r", "b"]])
+        s.handle("x1", "vc", "adj1", TAIL_RANGE)
+        return s
+    s.g("y2", "*/ h adj2 100000")
+    s.g("y1", "*/ y2 1 2")
+    s.g("y3a", "+- y2 b 0")
+    s.g("y3", "*/ y3a 1 2")
+    if n == 4:
+        s.g("x4", "+- x1 r 0")
+        s.g("x5", "*/ x4 1 2")
+        _connector(s, [["M", "l", "t"], ["C", "x2", "t", "x1", "y1", "x1", "y1"],
+                       ["C", "x1", "y2", "x5", "y2", "x5", "y2"],
+                       ["C", "r", "y2", "r", "y3", "r", "b"]])
+        s.handle("x1", "y1", "adj1", TAIL_RANGE)
+        s.handle("x5", "y2", adj_y="adj2", range_y=TAIL_RANGE)
+        return s
+    s.g("x6", "*/ w adj3 100000")
+    s.g("x7a", "+- x1 x6 0")
+    s.g("x7", "*/ x7a 1 2")
+    s.g("x8a", "+- x6 r 0")
+    s.g("x8", "*/ x8a 1 2")
+    _connector(s, [["M", "l", "t"], ["C", "x2", "t", "x1", "y1", "x1", "y1"],
+                   ["C", "x1", "y2", "x7", "y2", "x7", "y2"],
+                   ["C", "x6", "y2", "x6", "y3", "x6", "y3"],
+                   ["C", "x6", "b", "x8", "b", "r", "b"]])
+    s.handle("x1", "y1", "adj1", TAIL_RANGE)
+    s.handle("x7", "y2", adj_y="adj2", range_y=TAIL_RANGE)
+    s.handle("x6", "y3", "adj3", TAIL_RANGE)
+    return s
+
+
+
+def _rect_shape():
+    s = Shape()
+    _poly(s, [(0, 0), (1, 0), (1, 1), (0, 1)])
+    return s
+
+
+def _flow_io():
+    s = Shape()
+    _poly(s, [(0.2, 0), (1, 0), (0.8, 1), (0, 1)])
+    _text_frac(s, 0.2, 0, 0.8, 1)
+    return s
+
+
+def _flow_manual_input():
+    s = Shape()
+    _poly(s, [(0, 0.2), (1, 0), (1, 1), (0, 1)])
+    _text_frac(s, 0, 0.2, 1, 1)
+    return s
+
+
+def _flow_preparation():
+    s = Shape()
+    _poly(s, [(0, 0.5), (0.2, 0), (0.8, 0), (1, 0.5), (0.8, 1), (0.2, 1)])
+    _text_frac(s, 0.2, 0, 0.8, 1)
+    return s
+
+
 def build():
     shapes = {
         "wedgeRectCallout": wedge_rect_callout(),
@@ -402,6 +984,47 @@ def build():
         "cloud": cloud(),
         "cloudCallout": cloud_callout(),
         **{f"star{n}": star(n) for n in STAR_DEFAULTS},
+        "triangle": triangle(),
+        "rtTriangle": rt_triangle(),
+        "diamond": diamond(),
+        "parallelogram": parallelogram(),
+        "trapezoid": trapezoid(),
+        "pentagon": pentagon(),
+        "hexagon": hexagon(),
+        "octagon": octagon(),
+        "plus": plus(),
+        "frame": frame(),
+        "can": can(),
+        "cube": cube(),
+        "heart": heart(),
+        "lightningBolt": lightning_bolt(),
+        "sun": sun(),
+        "moon": moon(),
+        "donut": donut(),
+        "chevron": chevron(),
+        "homePlate": chevron(home=True),
+        "rightArrow": block_arrow("right"),
+        "leftArrow": block_arrow("left"),
+        "upArrow": block_arrow("up"),
+        "downArrow": block_arrow("down"),
+        "leftRightArrow": block_arrow("leftRight"),
+        "upDownArrow": block_arrow("upDown"),
+        "snip1Rect": snip1_rect(),
+        "round1Rect": round1_rect(),
+        "round2SameRect": round2_same_rect(),
+        "plaque": plaque(),
+        "flowChartProcess": _rect_shape(),
+        "flowChartAlternateProcess": flow_alt_process(),
+        "flowChartDecision": diamond(),
+        "flowChartTerminator": flow_terminator(),
+        "flowChartDocument": flow_document(),
+        "flowChartPredefinedProcess": flow_predefined(),
+        "flowChartConnector": flow_connector(),
+        "flowChartInputOutput": _flow_io(),
+        "flowChartManualInput": _flow_manual_input(),
+        "flowChartPreparation": _flow_preparation(),
+        **{f"bentConnector{n}": bent_connector(n) for n in (2, 3, 4, 5)},
+        **{f"curvedConnector{n}": curved_connector(n) for n in (2, 3, 4, 5)},
     }
     return {name: s.json() for name, s in shapes.items()}
 

@@ -86,7 +86,7 @@ class PageCanvas extends StatelessWidget {
                     top: element.rect.top * height,
                     width: element.rect.width * width,
                     height: element.rect.height * height,
-                    child: switch (element) {
+                    child: _rotated(element, switch (element) {
                       PageImageElement(:final path) => RawImage(
                         image: images[path],
                         fit: BoxFit.fill,
@@ -95,7 +95,7 @@ class PageCanvas extends StatelessWidget {
                       PageShapeElement() => _shape(element),
                       PageTextElement() => _text(element),
                       PageUnknownElement() => const SizedBox.shrink(),
-                    },
+                    }),
                   ),
               ],
             ),
@@ -104,6 +104,11 @@ class PageCanvas extends StatelessWidget {
       ),
     );
   }
+
+  /// 상자 가운데를 축으로 [PageElement.rot] 만큼 돌린다(0 이면 그대로 — 옛 페이지 위젯 트리 그대로).
+  static Widget _rotated(PageElement e, Widget child) => e.rot == 0
+      ? child
+      : Transform.rotate(angle: e.rot * math.pi / 180, child: child);
 
   /// 채우기 → 테두리, 그 위 안쪽 여백 안에 글(선·화살표는 글 없음).
   /// 특수 모양(말풍선 등)은 정의의 글 영역 안에 놓고, 꼬리처럼 상자 밖으로 나간 부분도 자르지 않는다.
@@ -171,110 +176,342 @@ class PageCanvas extends StatelessWidget {
   );
 }
 
-/// 도형 모양(채우기 → 테두리). 편집 창 캔버스와 굽기가 같이 쓴다. [scale] = 540pt → px.
+/// 도형 모양(그림자 → 채우기 → 테두리 → 선 끝). 편집 창 캔버스와 굽기가 같이 쓴다. [scale] = 540pt → px.
 /// 사각형·타원 테두리는 상자 안쪽으로 그린다(상자 밖으로 안 나가게 — PowerPoint 는 선 가운데 기준이라 반 두께 차이).
+/// 특수 모양은 정의 경로를 채우고(경로마다 명암 모드) 선은 PowerPoint 처럼 경로 가운데에 긋는다.
+/// 그라데이션·점선·그림자·선 끝 모양은 3차(기획 `planning/ppt-element-import/plan-phase3.md`).
 class PageShapePainter extends CustomPainter {
   const PageShapePainter(this.shape, this.scale);
 
   final PageShapeElement shape;
   final double scale;
 
-  /// 화살표 머리 길이·폭 = 두께 × 이 값.
+  /// 선 끝 모양 길이·폭 = 두께 × 이 값.
   static const double arrowHead = 4;
 
   @override
   void paint(Canvas canvas, Size size) {
     final e = shape;
-    if (e.geometry != null) {
-      _paintGeometry(canvas, size);
-      return;
-    }
     final width = e.strokeWidth * scale;
-    final stroke = e.stroke != null && width > 0
-        ? (Paint()
-            ..color = e.stroke!
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = width
-            ..isAntiAlias = true)
-        : null;
-    if (e.kind.isLine) {
-      if (stroke == null) return;
-      final a = Offset(e.flipH ? size.width : 0, e.flipV ? size.height : 0);
-      final b = Offset(e.flipH ? 0 : size.width, e.flipV ? 0 : size.height);
-      final length = (b - a).distance;
-      if (length == 0) return;
-      if (e.kind == PageShapeKind.line) {
-        canvas.drawLine(a, b, stroke);
-        return;
-      }
-      final dir = (b - a) / length;
-      final head = math.min(width * arrowHead, length);
-      final base = b - dir * head;
-      canvas.drawLine(a, base, stroke);
-      final side = Offset(-dir.dy, dir.dx) * head / 2;
-      canvas.drawPath(
-        Path()
-          ..moveTo(b.dx, b.dy)
-          ..lineTo(base.dx + side.dx, base.dy + side.dy)
-          ..lineTo(base.dx - side.dx, base.dy - side.dy)
-          ..close(),
-        Paint()..color = e.stroke!,
-      );
-      return;
-    }
-    final box = Offset.zero & size;
-    final inset = stroke == null
-        ? box
-        : box.deflate(math.min(width, size.shortestSide) / 2);
-    void draw(Rect r, Paint paint) => switch (e.kind) {
-      PageShapeKind.ellipse => canvas.drawOval(r, paint),
-      PageShapeKind.roundRect => canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          r,
-          Radius.circular(e.radius * size.shortestSide),
-        ),
-        paint,
-      ),
-      _ => canvas.drawRect(r, paint),
-    };
-    if (e.fill case final fill?) {
-      draw(inset, Paint()..color = fill.withValues(alpha: e.fillAlpha));
-    }
-    if (stroke != null) draw(inset, stroke);
-  }
+    final hasStroke = e.stroke != null && width > 0;
+    final parts = _parts(size, hasStroke ? width : 0);
+    if (parts == null) return;
+    final ends = hasStroke ? _ends(parts.tips, width) : const <(Path, bool)>[];
+    final strokes = [
+      for (final p in parts.strokes)
+        e.dash == null ? p : dashedPath(p, pageDashPatterns[e.dash]!, width),
+    ];
 
-  /// 특수 모양: 정의 경로를 채우고(경로마다 명암 모드) 선은 PowerPoint 처럼 경로 가운데에 긋는다.
-  /// 정의를 아직 못 읽었으면 아무것도 안 그린다(굽기는 읽은 뒤에 한다).
-  void _paintGeometry(Canvas canvas, Size size) {
-    final e = shape;
-    final outline = e.geometry!.outline(size, flipH: e.flipH, flipV: e.flipV);
-    if (outline == null) return;
-    final width = e.strokeWidth * scale;
-    final stroke = e.stroke != null && width > 0
-        ? (Paint()
-            ..color = e.stroke!
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = width
-            ..strokeJoin = StrokeJoin.round
-            ..isAntiAlias = true)
-        : null;
-    if (e.fill case final fill?) {
-      for (final p in outline.paths) {
-        final color = shadeFill(fill, p.fill);
+    if (e.shadow case final shadow?) {
+      final rad = shadow.direction * math.pi / 180;
+      final offset =
+          Offset(math.cos(rad), math.sin(rad)) * shadow.distance * scale;
+      final blur = shadow.blur * scale;
+      Paint shade() => Paint()
+        ..color = shadow.color
+        ..isAntiAlias = true
+        ..maskFilter = blur > 0
+            ? MaskFilter.blur(BlurStyle.normal, blur / 2)
+            : null;
+      canvas.save();
+      canvas.translate(offset.dx, offset.dy);
+      final filled = e.fill != null || e.gradient != null;
+      if (filled) {
+        for (final (path, _) in parts.fills) {
+          canvas.drawPath(path, shade());
+        }
+      }
+      if (hasStroke) {
+        final line = shade()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = width
+          ..strokeJoin = StrokeJoin.round;
+        for (final p in strokes) {
+          canvas.drawPath(p, line);
+        }
+        for (final (p, open) in ends) {
+          canvas.drawPath(
+            p,
+            open
+                ? (shade()
+                    ..style = PaintingStyle.stroke
+                    ..strokeWidth = width)
+                : shade(),
+          );
+        }
+      }
+      canvas.restore();
+    }
+
+    final box = Offset.zero & size;
+    if (e.gradient case final g?) {
+      final shader = gradientShader(g, box);
+      for (final (path, mode) in parts.fills) {
+        if (mode == ShapeFillMode.none) continue;
+        canvas.drawPath(
+          path,
+          Paint()
+            ..shader = shader
+            ..isAntiAlias = true,
+        );
+      }
+    } else if (e.fill case final fill?) {
+      for (final (path, mode) in parts.fills) {
+        final color = shadeFill(fill, mode);
         if (color == null) continue;
         canvas.drawPath(
-          p.path,
+          path,
           Paint()
             ..color = color.withValues(alpha: e.fillAlpha)
             ..isAntiAlias = true,
         );
       }
     }
-    if (stroke != null) {
-      for (final p in outline.paths) {
-        if (p.stroke) canvas.drawPath(p.path, stroke);
+    if (hasStroke) {
+      final paint = Paint()
+        ..color = e.stroke!
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = width
+        ..strokeJoin = e.geometry != null ? StrokeJoin.round : StrokeJoin.miter
+        ..isAntiAlias = true;
+      for (final p in strokes) {
+        canvas.drawPath(p, paint);
+      }
+      final head = Paint()
+        ..color = e.stroke!
+        ..isAntiAlias = true;
+      final open = Paint()
+        ..color = e.stroke!
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = width
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..isAntiAlias = true;
+      for (final (p, isOpen) in ends) {
+        canvas.drawPath(p, isOpen ? open : head);
       }
     }
+  }
+
+  /// 채울 경로(경로, 명암 모드)와 그을 경로. 선은 끝 모양 자리만큼 줄여 둔다. 정의를 못 읽었으면 null.
+  ({
+    List<(Path, ShapeFillMode)> fills,
+    List<Path> strokes,
+    List<(Offset, Offset)> tips,
+  })?
+  _parts(Size size, double width) {
+    final e = shape;
+    final head = e.headEnd, tail = e.effectiveTail;
+    if (e.geometry != null) {
+      final outline = e.geometry!.outline(size, flipH: e.flipH, flipV: e.flipV);
+      if (outline == null) return null;
+      final strokes = [
+        for (final p in outline.paths)
+          if (p.stroke) p.path,
+      ];
+      final tips = <(Offset, Offset)>[];
+      if (e.isOpenLine &&
+          (head != PageLineEnd.none || tail != PageLineEnd.none)) {
+        _trimOpen(strokes, width, head, tail, tips);
+      }
+      return (
+        fills: [for (final p in outline.paths) (p.path, p.fill)],
+        strokes: strokes,
+        tips: tips,
+      );
+    }
+    if (e.kind.isLine) {
+      final a = Offset(e.flipH ? size.width : 0, e.flipV ? size.height : 0);
+      final b = Offset(e.flipH ? 0 : size.width, e.flipV ? 0 : size.height);
+      final length = (b - a).distance;
+      if (length == 0) return null;
+      final dir = (b - a) / length;
+      final l = math.min(width * arrowHead, length);
+      final start = head == PageLineEnd.none ? a : a + dir * _trim(head, l);
+      final end = tail == PageLineEnd.none ? b : b - dir * _trim(tail, l);
+      return (
+        fills: const [],
+        strokes: [
+          Path()
+            ..moveTo(start.dx, start.dy)
+            ..lineTo(end.dx, end.dy),
+        ],
+        tips: [
+          if (head != PageLineEnd.none) (a, -dir),
+          if (tail != PageLineEnd.none) (b, dir),
+        ],
+      );
+    }
+    final box = Offset.zero & size;
+    final r = width > 0
+        ? box.deflate(math.min(width, size.shortestSide) / 2)
+        : box;
+    final path = switch (e.kind) {
+      PageShapeKind.ellipse => Path()..addOval(r),
+      PageShapeKind.roundRect =>
+        Path()..addRRect(
+          RRect.fromRectAndRadius(
+            r,
+            Radius.circular(e.radius * size.shortestSide),
+          ),
+        ),
+      _ => Path()..addRect(r),
+    };
+    return (
+      fills: [(path, ShapeFillMode.norm)],
+      strokes: [path],
+      tips: const [],
+    );
+  }
+
+  /// 끝 모양 때문에 선을 줄일 길이(뾰족한 모양만 — 선 끝이 꼭짓점 밖으로 안 삐져나오게).
+  static double _trim(PageLineEnd end, double l) => switch (end) {
+    PageLineEnd.triangle => l * 0.9,
+    PageLineEnd.stealth => l * 0.5,
+    _ => 0,
+  };
+
+  /// 열린 경로(연결선)의 처음·끝을 줄이고 끝 자리·바깥 방향을 [tips] 에 담는다.
+  void _trimOpen(
+    List<Path> strokes,
+    double width,
+    PageLineEnd head,
+    PageLineEnd tail,
+    List<(Offset, Offset)> tips,
+  ) {
+    if (strokes.isEmpty) return;
+    final l = width * arrowHead;
+    final first = strokes.first.computeMetrics().firstOrNull;
+    final last = strokes.last.computeMetrics().lastOrNull;
+    if (first == null || last == null) return;
+    if (head != PageLineEnd.none) {
+      final t = first.getTangentForOffset(0);
+      if (t != null) tips.add((t.position, -t.vector));
+    }
+    if (tail != PageLineEnd.none) {
+      final t = last.getTangentForOffset(last.length);
+      if (t != null) tips.add((t.position, t.vector));
+    }
+    // 한 경로(첫·끝 윤곽이 같은 것 포함)를 다시 이어 붙이며 줄인다.
+    Path trimmed(Path source, bool isFirst, bool isLast) {
+      final metrics = source.computeMetrics().toList();
+      final out = Path();
+      for (final (i, m) in metrics.indexed) {
+        var from = 0.0, to = m.length;
+        if (isFirst && i == 0 && head != PageLineEnd.none) {
+          from = math.min(_trim(head, math.min(l, m.length)), m.length);
+        }
+        if (isLast && i == metrics.length - 1 && tail != PageLineEnd.none) {
+          to = math.max(m.length - _trim(tail, math.min(l, m.length)), from);
+        }
+        out.addPath(m.extractPath(from, to), Offset.zero);
+      }
+      return out;
+    }
+
+    for (var i = 0; i < strokes.length; i++) {
+      final isFirst = i == 0, isLast = i == strokes.length - 1;
+      if (isFirst || isLast) strokes[i] = trimmed(strokes[i], isFirst, isLast);
+    }
+  }
+
+  /// 끝 모양 경로들(경로, 열린 화살촉 = 선으로 긋는 것).
+  List<(Path, bool)> _ends(List<(Offset, Offset)> tips, double width) {
+    final out = <(Path, bool)>[];
+    final e = shape;
+    final kinds = [
+      if (e.headEnd != PageLineEnd.none) e.headEnd,
+      if (e.effectiveTail != PageLineEnd.none) e.effectiveTail,
+    ];
+    for (final (i, (tip, vector)) in tips.indexed) {
+      if (i >= kinds.length) break;
+      final d = vector.distance == 0
+          ? const Offset(1, 0)
+          : vector / vector.distance;
+      out.add((
+        lineEndPath(kinds[i], tip, d, width * arrowHead),
+        kinds[i] == PageLineEnd.arrow,
+      ));
+    }
+    return out;
+  }
+
+  /// [tip] 에 바깥 방향 [d](단위 벡터)로 놓인 끝 모양. [l] = 길이(폭도 같음).
+  static Path lineEndPath(PageLineEnd kind, Offset tip, Offset d, double l) {
+    final n = Offset(-d.dy, d.dx);
+    final base = tip - d * l;
+    return switch (kind) {
+      PageLineEnd.triangle =>
+        Path()
+          ..moveTo(tip.dx, tip.dy)
+          ..lineTo((base + n * l / 2).dx, (base + n * l / 2).dy)
+          ..lineTo((base - n * l / 2).dx, (base - n * l / 2).dy)
+          ..close(),
+      PageLineEnd.stealth =>
+        Path()
+          ..moveTo(tip.dx, tip.dy)
+          ..lineTo((base + n * l / 2).dx, (base + n * l / 2).dy)
+          ..lineTo((tip - d * l * 0.6).dx, (tip - d * l * 0.6).dy)
+          ..lineTo((base - n * l / 2).dx, (base - n * l / 2).dy)
+          ..close(),
+      PageLineEnd.arrow =>
+        Path()
+          ..moveTo((base + n * l / 2).dx, (base + n * l / 2).dy)
+          ..lineTo(tip.dx, tip.dy)
+          ..lineTo((base - n * l / 2).dx, (base - n * l / 2).dy),
+      PageLineEnd.oval =>
+        Path()..addOval(Rect.fromCircle(center: tip, radius: l * 0.35)),
+      PageLineEnd.diamond =>
+        Path()
+          ..moveTo((tip + d * l * 0.4).dx, (tip + d * l * 0.4).dy)
+          ..lineTo((tip + n * l * 0.4).dx, (tip + n * l * 0.4).dy)
+          ..lineTo((tip - d * l * 0.4).dx, (tip - d * l * 0.4).dy)
+          ..lineTo((tip - n * l * 0.4).dx, (tip - n * l * 0.4).dy)
+          ..close(),
+      PageLineEnd.none => Path(),
+    };
+  }
+
+  /// [source] 를 점선으로(켬·끔 길이 = [pattern] × 두께 [width]).
+  static Path dashedPath(Path source, List<double> pattern, double width) {
+    final unit = math.max(width, 1.0);
+    final lengths = [for (final p in pattern) p * unit];
+    final total = lengths.fold<double>(0, (a, b) => a + b);
+    if (total <= 0) return source;
+    final out = Path();
+    for (final m in source.computeMetrics()) {
+      var d = 0.0, i = 0;
+      while (d < m.length) {
+        final len = lengths[i % lengths.length];
+        if (i.isEven) out.addPath(m.extractPath(d, d + len), Offset.zero);
+        d += len;
+        i++;
+      }
+    }
+    return out;
+  }
+
+  /// 그라데이션 → [box] 에 맞춘 셰이더. 선형은 상자를 꼭 덮는 길이, 원형은 가운데에서 먼 모서리까지.
+  static Shader gradientShader(PageGradient g, Rect box) {
+    final colors = [for (final s in g.stops) s.$2];
+    final stops = [for (final s in g.stops) s.$1];
+    if (g.radial) {
+      return ui.Gradient.radial(
+        box.center,
+        math.max(box.shortestSide / 2, (box.topLeft - box.center).distance),
+        colors,
+        stops,
+      );
+    }
+    final rad = g.angle * math.pi / 180;
+    final d = Offset(math.cos(rad), math.sin(rad));
+    final half = ((box.width * d.dx).abs() + (box.height * d.dy).abs()) / 2;
+    return ui.Gradient.linear(
+      box.center - d * half,
+      box.center + d * half,
+      colors,
+      stops,
+    );
   }
 
   /// 경로 채우기 모드 → 칠할 색(null = 안 칠함). 밝게·어둡게는 흰색·검정을 섞어 어림한다

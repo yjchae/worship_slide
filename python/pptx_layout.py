@@ -542,33 +542,58 @@ def _new_id():
     return uuid.uuid4().hex[:16]
 
 
+def _gradient(ctx, node, ph=None):
+    """a:gradFill → (첫 색 (hex, 알파), 앱 `fill_grad` JSON). 멈춤이 둘 미만이면 _Drop."""
+    stops = []
+    for gs in node.findall(f"{_A}gsLst/{_A}gs"):
+        color = ctx.colors.first(gs, ph)
+        if color is not None:
+            stops.append([round(_int(gs.get("pos")) / 100000, 4), color[0], round(color[1], 3)])
+    if len(stops) < 2:
+        raise _Drop("fill")
+    stops.sort(key=lambda s: s[0])
+    lin = node.find(f"{_A}lin")
+    radial = node.find(f"{_A}path") is not None
+    angle = _int(lin.get("ang")) / 60000 if lin is not None else 90
+    return (stops[0][1], stops[0][2]), {"type": "radial" if radial else "linear", "angle": round(angle % 360, 3), "stops": stops}
+
+
 def _resolve_fill(ctx, el):
-    """채우기 → None(없음) 또는 (색, 알파). 단색이 아니면 _Drop."""
+    """채우기 → (None | (색, 알파), 그라데이션 JSON | None). 무늬·그림 채우기는 _Drop."""
     sppr = el.find(f"{_P}spPr")
     for child in sppr if sppr is not None else ():
         kind = _local(child.tag)
         if kind == "noFill":
-            return None
+            return None, None
         if kind == "solidFill":
-            return ctx.colors.first(child)
-        if kind in ("gradFill", "pattFill", "blipFill", "grpFill"):
+            return ctx.colors.first(child), None
+        if kind == "gradFill":
+            return _gradient(ctx, child)
+        if kind in ("pattFill", "blipFill", "grpFill"):
             raise _Drop("fill")
     ref = el.find(f"{_P}style/{_A}fillRef")
     idx = _int(ref.get("idx")) if ref is not None else 0
     if idx == 0:
-        return None
+        return None, None
     styles = ctx.theme.bg_fill_styles if idx >= 1001 else ctx.theme.fill_styles
     pos = (idx - 1001 if idx >= 1001 else idx - 1)
     style = styles[pos] if 0 <= pos < len(styles) else None
     if style is None or _local(style.tag) == "noFill":
-        return None
+        return None, None
+    ph = ctx.colors.first(ref)
+    if _local(style.tag) == "gradFill":
+        return _gradient(ctx, style, ph)
     if _local(style.tag) != "solidFill":
         raise _Drop("fill")
-    return ctx.colors.first(style, ph=ctx.colors.first(ref))
+    return ctx.colors.first(style, ph=ph), None
+
+
+_DASHES = {"sysDot", "sysDash", "dash", "dashDot", "lgDash", "lgDashDot", "lgDashDotDot", "sysDashDot", "sysDashDotDot"}
+_LINE_ENDS = {"triangle", "stealth", "arrow", "oval", "diamond"}
 
 
 def _resolve_line(ctx, el, size_scale):
-    """선 → None(없음) 또는 (색, 두께 pt 540 기준, 끝 모양 (head, tail)). 단색 실선이 아니면 _Drop."""
+    """선 → None(없음) 또는 (색, 두께 pt 540 기준, (시작 모양, 끝 모양) | None, 점선 이름 | None). 그라데이션·무늬 선은 _Drop."""
     ln = el.find(f"{_P}spPr/{_A}ln")
     ref = el.find(f"{_P}style/{_A}lnRef")
     idx = _int(ref.get("idx")) if ref is not None else 0
@@ -589,21 +614,57 @@ def _resolve_line(ctx, el, size_scale):
     dash = None
     for n in nodes:
         d = n.find(f"{_A}prstDash")
-        if d is not None or n.find(f"{_A}custDash") is not None:
-            dash = d.get("val") if d is not None else "custom"
+        if d is not None:
+            dash = d.get("val")
             break
-    if dash not in (None, "solid"):
-        raise _Drop("line")
+        if n.find(f"{_A}custDash") is not None:
+            dash = "dash"  # 사용자 점선은 가장 가까운 파선으로
+            break
     width = _int(_first_attr(nodes, "w"), 9525) / EMU_PER_PT * size_scale
     def end(tag):
         node = ln.find(f"{_A}{tag}") if ln is not None else None
-        return node is not None and node.get("type") not in (None, "none")
-    return color, round(min(width, MAX_STROKE), 2), (end("headEnd"), end("tailEnd"))
+        kind = node.get("type") if node is not None else None
+        return kind if kind in _LINE_ENDS else None
+    return color, round(min(width, MAX_STROKE), 2), (end("headEnd"), end("tailEnd")), (dash if dash in _DASHES else None)
 
 
-def _shape_effect(el):
+def _shadow(ctx, el, size_scale):
+    """spPr 효과의 바깥 그림자 → 앱 `shadow` JSON(없으면 None)."""
+    node = el.find(f"{_P}spPr/{_A}effectLst/{_A}outerShdw")
+    if node is None:
+        return None
+    color = ctx.colors.first(node) or ("#000000", 0.4)
+    pt = lambda v: round(_int(v) / EMU_PER_PT * size_scale, 2)
+    return {
+        "color": color[0], "alpha": round(color[1], 3),
+        "blur": pt(node.get("blurRad")), "dist": pt(node.get("dist")),
+        "dir": round(_int(node.get("dir")) / 60000 % 360, 3),
+    }
+
+
+def _shape_effect(el, shadow_ok=False):
+    """앱이 못 그리는 효과가 있는지(shadow_ok 면 바깥 그림자는 그린다)."""
     effect = el.find(f"{_P}spPr/{_A}effectLst")
-    return effect is not None and len(effect) > 0
+    if effect is None:
+        return False
+    return any(not (shadow_ok and _local(c.tag) == "outerShdw") for c in effect)
+
+
+def _rot(xfrm):
+    """회전(도, 0 이상 360 미만)."""
+    return round(_int(xfrm.get("rot")) / 60000 % 360, 3)
+
+
+def _line_from_points(ax, ay, bx, by):
+    """두 끝점 → (x, y, w, h, flip_h, flip_v)."""
+    return min(ax, bx), min(ay, by), abs(bx - ax), abs(by - ay), ax > bx, ay > by
+
+
+def _rotate_point(px, py, cx, cy, deg):
+    import math
+    r = math.radians(deg)
+    dx, dy = px - cx, py - cy
+    return cx + dx * math.cos(r) - dy * math.sin(r), cy + dx * math.sin(r) + dy * math.cos(r)
 
 
 def _convert_sp(ctx, frame, el, tf, connector=False):
@@ -611,8 +672,7 @@ def _convert_sp(ctx, frame, el, tf, connector=False):
     xfrm = ctx.xfrm(el)
     if xfrm is None:
         raise _Drop("geometry")
-    if _int(xfrm.get("rot")) % 21600000:
-        raise _Drop("rotated")
+    rot = _rot(xfrm)
     geom = el.find(f"{_P}spPr/{_A}prstGeom")
     prst = geom.get("prst") if geom is not None else None
     if prst is None and el.find(f"{_P}spPr/{_A}custGeom") is not None:
@@ -621,20 +681,29 @@ def _convert_sp(ctx, frame, el, tf, connector=False):
         prst = "rect"  # 자리표시자는 모양을 레이아웃에서 물려받는다 — 사실상 사각형
     x, y, w, h = _apply(tf, *_xywh(xfrm))
     flip_h, flip_v = xfrm.get("flipH") == "1", xfrm.get("flipV") == "1"
+    shadow = _shadow(ctx, el, frame.size_scale)
+    decor = {"shadow": shadow}
 
-    if connector or prst in _LINE_GEOMS:
-        if prst not in _LINE_GEOMS:
-            raise _Drop("geometry")
+    if prst in _LINE_GEOMS:
         line = _resolve_line(ctx, el, frame.size_scale)
         if line is None:
             return [], False
-        color, width, (head, tail) = line
-        if head and tail:
-            raise _Drop("line")
-        if head:  # 앱 화살표 머리는 끝점 — 시작점에 머리가 있으면 방향을 뒤집는다
+        color, width, (head, tail), dash = line
+        if head and not tail:  # 앱 화살표 머리는 끝점 — 시작점에만 머리가 있으면 방향을 뒤집는다
             flip_h, flip_v = not flip_h, not flip_v
-        return [_shape_json(frame, x, y, w, h, "arrow" if head or tail else "line", None, color, width,
-                            flip_h=flip_h, flip_v=flip_v)], _shape_effect(el)
+            head, tail = None, head
+        if rot:  # 선은 회전 대신 돌린 두 끝점으로
+            ax, ay = x + (w if flip_h else 0), y + (h if flip_v else 0)
+            bx, by = x + (0 if flip_h else w), y + (0 if flip_v else h)
+            cx, cy = x + w / 2, y + h / 2
+            ax, ay = _rotate_point(ax, ay, cx, cy, rot)
+            bx, by = _rotate_point(bx, by, cx, cy, rot)
+            x, y, w, h, flip_h, flip_v = _line_from_points(ax, ay, bx, by)
+        return [_shape_json(frame, x, y, w, h, "arrow" if tail else "line", None, color, width,
+                            flip_h=flip_h, flip_v=flip_v, dash=dash, head_end=head, tail_end=tail,
+                            **decor)], _shape_effect(el, shadow_ok=True)
+    if connector and prst not in _PRESETS:
+        raise _Drop("geometry")
 
     body_prs = ctx.body_pr(el)
     if _first_attr(body_prs, "vert") not in (None, "horz"):
@@ -643,9 +712,9 @@ def _convert_sp(ctx, frame, el, tf, connector=False):
     font_scale = _int(autofit.get("fontScale"), 100000) / 100000 if autofit is not None and _local(autofit.tag) == "normAutofit" else 1
     lines, align, text_effect = _read_text(ctx, el, font_scale, frame.size_scale)
     has_text = any(t.strip() for spans, _ in lines for t, _ in spans)
-    fill = _resolve_fill(ctx, el)
+    fill, grad = _resolve_fill(ctx, el)
     line = _resolve_line(ctx, el, frame.size_scale)
-    effect = _shape_effect(el) or text_effect
+    effect = _shape_effect(el, shadow_ok=True) or text_effect
     valign = _VALIGN.get(_first_attr(body_prs, "anchor"), "top")
 
     if fill is None and line is None:
@@ -662,34 +731,47 @@ def _convert_sp(ctx, frame, el, tf, connector=False):
             grow = tw * 0.3
             tx -= {"left": 0, "center": grow / 2, "right": grow}[align]
             tw += grow
+        if rot:
+            # 글 상자를 돌릴 때도 축은 도형 가운데 — 안쪽 여백이 비대칭이면 가운데가 옮겨 가니 그만큼 되돌린다.
+            ox, oy = x + w / 2, y + h / 2
+            ncx, ncy = _rotate_point(tx + tw / 2, ty + th / 2, ox, oy, rot)
+            tx, ty = ncx - tw / 2, ncy - th / 2
         element = {"type": "text", "id": _new_id(), "rect": frame.rect(tx, ty, tw, th), **_text_fields(lines, align)}
         if valign != "top":
             element["valign"] = valign
+        if rot:
+            element["rot"] = rot
         return [element], effect
 
+    stroke = dict(stroke=line[0] if line else None, stroke_width=line[1] if line else 0)
+    line_decor = dict(dash=line[3] if line else None)
     if prst not in _SHAPES:
         geom = _geometry_spec(el, prst)
         if geom is None:
             raise _Drop("geometry")
-        shape = _shape_json(frame, x, y, w, h, "rect", fill, line[0] if line else None,
-                            line[1] if line else 0, flip_h=flip_h, flip_v=flip_v, valign=valign,
-                            text=_text_fields(lines, align) if has_text else None)
+        if line:
+            head, tail = line[2]
+            line_decor.update(head_end=head, tail_end=tail)
+        shape = _shape_json(frame, x, y, w, h, "rect", fill, stroke["stroke"], stroke["stroke_width"],
+                            flip_h=flip_h, flip_v=flip_v, valign=valign, grad=grad, rot=rot,
+                            text=_text_fields(lines, align) if has_text else None, **line_decor, **decor)
         return [_as_geom(shape, geom)], effect
     radius = 0.1667
     if prst == "roundRect":
         gd = el.find(f"{_P}spPr/{_A}prstGeom/{_A}avLst/{_A}gd")
         if gd is not None and (gd.get("fmla") or "").startswith("val "):
             radius = min(max(_int(gd.get("fmla")[4:]) / 100000, 0), 0.5)
-    return [_shape_json(frame, x, y, w, h, _SHAPES[prst], fill, line[0] if line else None,
-                        line[1] if line else 0, radius=radius, valign=valign,
-                        text=_text_fields(lines, align) if has_text else None)], effect
+    return [_shape_json(frame, x, y, w, h, _SHAPES[prst], fill, stroke["stroke"], stroke["stroke_width"],
+                        radius=radius, valign=valign, grad=grad, rot=rot,
+                        text=_text_fields(lines, align) if has_text else None, **line_decor, **decor)], effect
 
 
 def _shape_json(frame, x, y, w, h, kind, fill, stroke, stroke_width, flip_h=False, flip_v=False,
-                radius=0.1667, valign="middle", text=None):
-    """PageShapeElement.toJson 과 같은 키·순서."""
+                radius=0.1667, valign="middle", text=None, grad=None, dash=None, shadow=None,
+                head_end=None, tail_end=None, rot=0):
+    """PageShapeElement.toJson 과 같은 키·순서(새 꾸밈 키는 있을 때만)."""
     text = text or {"text": "", "font_size": 40, "color": "#000000", "bold": False, "align": "center", "font_family": "Pretendard"}
-    return {
+    out = {
         "type": "shape",
         "id": _new_id(),
         "rect": frame.rect(x, y, w, h),
@@ -701,9 +783,22 @@ def _shape_json(frame, x, y, w, h, kind, fill, stroke, stroke_width, flip_h=Fals
         "radius": round(radius, 4),
         "flip_h": flip_h,
         "flip_v": flip_v,
-        **text,
-        "valign": valign,
     }
+    if grad:
+        out["fill_grad"] = grad
+    if dash:
+        out["dash"] = dash
+    if shadow:
+        out["shadow"] = shadow
+    if head_end:
+        out["head_end"] = head_end
+    if tail_end and not (kind == "arrow" and tail_end == "triangle"):  # 화살표 기본 끝(1·2차 JSON 그대로)
+        out["tail_end"] = tail_end
+    out.update(text)
+    out["valign"] = valign
+    if rot:
+        out["rot"] = rot
+    return out
 
 
 def _geometry_spec(el, prst):
@@ -744,8 +839,6 @@ def _convert_pic(ctx, frame, el, tf, out_dir, name):
     xfrm = ctx.xfrm(el)
     if xfrm is None:
         return [], False
-    if _int(xfrm.get("rot")) % 21600000:
-        raise _Drop("rotated")
     geom = el.find(f"{_P}spPr/{_A}prstGeom")
     if geom is not None and geom.get("prst") != "rect":
         raise _Drop("geometry")
@@ -787,20 +880,26 @@ def _convert_pic(ctx, frame, el, tf, out_dir, name):
     x, y, w, h = _apply(tf, *_xywh(xfrm))
     ln = el.find(f"{_P}spPr/{_A}ln")
     border = ln is not None and ln.find(f"{_A}noFill") is None and len(ln) > 0
-    return [{"type": "image", "id": _new_id(), "rect": frame.rect(x, y, w, h), "path": str(path)}], border or _shape_effect(el)
+    image = {"type": "image", "id": _new_id(), "rect": frame.rect(x, y, w, h), "path": str(path)}
+    if _rot(xfrm):
+        image["rot"] = _rot(xfrm)
+    return [image], border or _shape_effect(el)
 
 
 def _convert(ctx, frame, el, tf, out_dir, name):
-    """맨 위 도형 하나(그룹이면 자식 전부) → (요소 목록, 효과 빠짐 수). 못 바꾸면 _Drop."""
+    """맨 위 도형 하나(그룹이면 자식 전부) → (요소 목록, 효과 빠짐 수). 못 바꾸면 _Drop.
+
+    요소마다 `_src`(그 요소를 만든 XML 도형 — 배경을 구울 때 지울 것)를 단다. 그룹 안에서 못 바꾼 자식은
+    그룹째 버리지 않고 떼어 낼 자리(`_detached`)로 그 자리에 남긴다 — 나중에 그 도형만 잘라 그림 요소가 된다.
+    """
     kind = _local(el.tag)
-    if kind == "sp":
-        elements, effect = _convert_sp(ctx, frame, el, tf)
-        return elements, int(effect)
-    if kind == "cxnSp":
-        elements, effect = _convert_sp(ctx, frame, el, tf, connector=True)
-        return elements, int(effect)
-    if kind == "pic":
-        elements, effect = _convert_pic(ctx, frame, el, tf, out_dir, name)
+    if kind in ("sp", "cxnSp", "pic"):
+        if kind == "pic":
+            elements, effect = _convert_pic(ctx, frame, el, tf, out_dir, name)
+        else:
+            elements, effect = _convert_sp(ctx, frame, el, tf, connector=kind == "cxnSp")
+        for e in elements:
+            e["_src"] = el
         return elements, int(effect)
     if kind == "graphicFrame":
         data = el.find(f".//{_A}graphicData")
@@ -808,21 +907,113 @@ def _convert(ctx, frame, el, tf, out_dir, name):
         raise _Drop(next((v for k, v in _GRAPHIC_KINDS.items() if uri.endswith(k) or f"/{k}" in uri), "other"))
     if kind == "grpSp":
         xfrm = el.find(f"{_P}grpSpPr/{_A}xfrm")
-        if xfrm is None or xfrm.find(f"{_A}off") is None:
+        if xfrm is None or xfrm.find(f"{_A}off") is None or xfrm.find(f"{_A}ext") is None:
             raise _Drop("group")
-        if _int(xfrm.get("rot")) % 21600000 or xfrm.get("flipH") == "1" or xfrm.get("flipV") == "1":
-            raise _Drop("rotated")
         child_tf = _child_transform(tf, xfrm)
         out, effects = [], 0
-        for i, child in enumerate(c for c in el if _local(c.tag) in ("sp", "cxnSp", "pic", "graphicFrame", "grpSp")):
+        for i, child in enumerate(c for c in el if _local(c.tag) in _SHAPE_TAGS):
             try:
                 elements, effect = _convert(ctx, frame, child, child_tf, out_dir, f"{name}_{i + 1}")
-            except _Drop:
-                raise _Drop("group")
+            except _Drop as drop:
+                elements, effect = [_detached(ctx, frame, child, child_tf, drop.args[0])], 0
             out += elements
             effects += effect
+        gx, gy, gw, gh = _apply(tf, *_xywh(xfrm))
+        _transform_group(out, frame, (gx, gy, gw, gh), _rot(xfrm), xfrm.get("flipH") == "1", xfrm.get("flipV") == "1")
         return out, effects
     raise _Drop("other")  # AlternateContent·contentPart 등
+
+
+_SHAPE_TAGS = ("sp", "cxnSp", "pic", "graphicFrame", "grpSp")
+
+
+def _detached(ctx, frame, el, tf, reason):
+    """요소로 못 바꾼 도형 → 떼어 낼 자리. 배경을 두 번 구워(그 도형 있음·없음) 그 도형만 잘라 그림 요소로 바꾼다.
+    box = 캔버스 픽셀 바깥 상자(실수). media 는 떼지 않고 배경에 둔다(keep)."""
+    x0, y0, x1, y1 = _item_bbox(ctx, el, tf)
+
+    def px(v, off, size, full):
+        return min(max((v + off) / size * full, 0), full)
+
+    box = (
+        px(x0, frame.off_x, frame.canvas_w, CANVAS_W), px(y0, frame.off_y, frame.canvas_h, CANVAS_H),
+        px(x1, frame.off_x, frame.canvas_w, CANVAS_W), px(y1, frame.off_y, frame.canvas_h, CANVAS_H),
+    )
+    return {"type": "_detach", "els": [el], "box": box, "reason": reason, "keep": reason == "media"}
+
+
+def _transform_group(elements, frame, group, rot, flip_h, flip_v):
+    """그룹 회전·뒤집기를 자식 요소(그룹을 안 돌린 자리로 바꾼 것)에 입힌다 — 캔버스 픽셀에서 그룹 가운데를 축으로.
+    뒤집기는 자리를 거울로 옮기고 도형은 flip 을 뒤집고 회전은 반대로, 그림은 파일을 뒤집는다. 글은 뒤집을 수 없어
+    위아래 뒤집기를 180° 회전으로 본다(PowerPoint 와 같다). 선은 회전 대신 끝점을 옮긴다."""
+    if not (rot or flip_h or flip_v):
+        return
+    gr = frame.rect(*group)
+    cx, cy = (gr[0] + gr[2] / 2) * CANVAS_W, (gr[1] + gr[3] / 2) * CANVAS_H
+
+    def point(px, py):
+        if flip_h:
+            px = 2 * cx - px
+        if flip_v:
+            py = 2 * cy - py
+        return _rotate_point(px, py, cx, cy, rot)
+
+    for e in elements:
+        if e["type"] == "_detach":
+            x0, y0, x1, y1 = e["box"]
+            pts = [point(x, y) for x in (x0, x1) for y in (y0, y1)]
+            e["box"] = (
+                max(min(p[0] for p in pts), 0), max(min(p[1] for p in pts), 0),
+                min(max(p[0] for p in pts), CANVAS_W), min(max(p[1] for p in pts), CANVAS_H),
+            )
+            continue
+        x, y, w, h = e["rect"]
+        x, y, w, h = x * CANVAS_W, y * CANVAS_H, w * CANVAS_W, h * CANVAS_H
+        if e["type"] == "shape" and e.get("shape") in ("line", "arrow"):
+            ax, ay = x + (w if e["flip_h"] else 0), y + (h if e["flip_v"] else 0)
+            bx, by = x + (0 if e["flip_h"] else w), y + (0 if e["flip_v"] else h)
+            (ax, ay), (bx, by) = point(ax, ay), point(bx, by)
+            x, y, w, h, e["flip_h"], e["flip_v"] = _line_from_points(ax, ay, bx, by)
+            e["rect"] = _ratio_rect(x, y, w, h)
+            continue
+        r = e.get("rot", 0)
+        if flip_h != flip_v:
+            r = -r
+        if e["type"] in ("shape", "geom"):
+            e["flip_h"] = e.get("flip_h", False) != flip_h
+            e["flip_v"] = e.get("flip_v", False) != flip_v
+        elif e["type"] == "image":
+            _flip_image_file(e["path"], flip_h, flip_v)
+        elif e["type"] == "text" and flip_v:
+            r += 180
+        r = round((r + rot) % 360, 3)
+        ncx, ncy = point(x + w / 2, y + h / 2)
+        e["rect"] = _ratio_rect(ncx - w / 2, ncy - h / 2, w, h)
+        if r:
+            e["rot"] = r
+        else:
+            e.pop("rot", None)
+
+
+def _ratio_rect(x, y, w, h):
+    """캔버스 픽셀 → 요소 rect(0~1)."""
+    return [round(x / CANVAS_W, 5), round(y / CANVAS_H, 5), round(w / CANVAS_W, 5), round(h / CANVAS_H, 5)]
+
+
+def _flip_image_file(path, flip_h, flip_v):
+    from PIL import Image, ImageOps
+
+    with Image.open(path) as image:
+        image.load()
+        fmt = image.format
+        if flip_h:
+            image = ImageOps.mirror(image)
+        if flip_v:
+            image = ImageOps.flip(image)
+        if fmt == "JPEG":
+            image.convert("RGB").save(path, quality=95)
+        else:
+            image.save(path)
 
 
 def _item_bbox(ctx, el, tf=(1, 0, 1, 0)):
@@ -902,78 +1093,99 @@ def _number_steps(info):
 
 
 def convert_slide(prs, slide, index, frame, out_dir, theme_cache):
-    """슬라이드 하나 → (결과 dict, 사본에서 지울 도형 목록, 애니메이션 걸린 배경 도형 [(도형, 바깥 상자, (나타남, 사라짐), 번호)])."""
+    """슬라이드 하나 → (결과 dict, 사본에서 지울 도형 목록).
+
+    결과 elements 에는 떼어 낼 자리(`type: _detach`)가 겹침 순서대로 섞여 있다 — 배경을 구우면(`_bake_backgrounds`)
+    그 도형만 잘라 낸 그림 요소로 바뀌고, 굽지 않으면 빠진다. 서로 겹치는 떼어 낼 자리는 한 장으로 묶는다
+    (따로 자르면 서로의 조각이 비친다) — 자리는 가장 아래 것.
+    """
     ctx = _Slide(prs, slide, theme_cache)
     tree = slide._element.find(f"{_P}cSld/{_P}spTree")
     items = [c for c in tree if _local(c.tag) not in ("nvGrpSpPr", "grpSpPr", "extLst")]
-    results = []  # (el, elements | None, reason, effects)
+    results = []  # [el, elements, effects]
     for n, el in enumerate(items):
         try:
             elements, effects = _convert(ctx, frame, el, (1, 0, 1, 0), out_dir, f"s{index:03d}_{n + 1}")
-            results.append([el, elements, None, effects])
+            results.append([el, elements, effects])
         except _Drop as drop:
-            results.append([el, None, drop.args[0], 0])
+            results.append([el, [_detached(ctx, frame, el, (1, 0, 1, 0), drop.args[0])], 0])
         except Exception as error:  # 이상한 도형 하나 때문에 가져오기 전체가 죽지 않게
             print(json.dumps({"warning": f"슬라이드 {index} 도형을 그림으로 둡니다: {error}"}, ensure_ascii=True), file=sys.stderr)
-            results.append([el, None, "other", 0])
-    # 그림으로 남는 도형이 위에서 덮는 그림·도형은 같이 그림으로 둔다 — 요소는 늘 배경 그림 위에 그려져
-    # 겹침 순서가 뒤집히니까(사진 위 말풍선). 글 상자는 고칠 수 있는 게 목적이라 그대로 요소로 둔다.
-    covers = []
-    for r in reversed(results):
-        el, elements, reason, _ = r
-        if reason is not None:
-            covers.append(_item_bbox(ctx, el))
-        elif (
-            elements
-            and any(e["type"] != "text" for e in elements)
-            and any(_overlaps(_item_bbox(ctx, el), c) for c in covers)
-        ):
-            for e in elements:
-                if e["type"] == "image":
-                    Path(e["path"]).unlink(missing_ok=True)
-            r[1], r[2] = None, "covered"
-            covers.append(_item_bbox(ctx, el))
+            results.append([el, [_detached(ctx, frame, el, (1, 0, 1, 0), "other")], 0])
     steps, lost = _appear_steps(slide._element, items)
-    anim_bg = []
+    removals = []
     for n, r in enumerate(results):
-        if n not in steps:
-            continue
-        el, elements, reason, _ = r
-        appear, disappear = steps[n]
+        el, elements, _ = r
+        appear, disappear = steps.get(n, (0, None))
         if disappear == 0:  # 쉬는 장에선 안 보인다 — 요소도 배경도 없이
-            for e in elements or ():
+            for e in elements:
                 if e["type"] == "image":
                     Path(e["path"]).unlink(missing_ok=True)
-            r[1], r[2], r[3] = [], None, 0
-        elif reason is None:
-            for e in elements:
+            r[1], r[2] = [], 0
+            removals.append(el)
+            continue
+        if not elements and _local(el.tag) != "grpSp":
+            removals.append(el)  # 안 보이는 도형
+        for e in elements:
+            if e["type"] != "_detach":
+                removals.append(e.pop("_src"))
+            if n in steps:
                 e.update(_step_keys(appear, disappear))
-        else:
-            anim_bg.append((el, _item_bbox(ctx, el), (appear, disappear), n))
-    # 배경 도형은 A 판(다 있음)에서 잘라 내므로, 단계가 다른 것끼리 겹치면 서로 비친다 → 처음부터 끝까지 보이게 둔다.
-    overlap = {
-        i for i, a in enumerate(anim_bg) for j, b in enumerate(anim_bg)
-        if i != j and a[2] != b[2] and _overlaps(a[1], b[1])
-    }
-    if overlap:
-        lost["overlap"] = len(overlap)
-        anim_bg = [a for i, a in enumerate(anim_bg) if i not in overlap]
     dropped = {}
-    for _, _, reason, _ in results:
-        if reason:
-            dropped[reason] = dropped.get(reason, 0) + 1
+    flat = []
+    for _, elements, _ in results:
+        for e in elements:
+            if e["type"] == "_detach":
+                dropped[e["reason"]] = dropped.get(e["reason"], 0) + 1
+                if e["keep"]:
+                    continue  # media — 배경에 그대로
+            flat.append(e)
+    overlap = _cluster_detached(flat)
+    if overlap:
+        lost["overlap"] = lost.get("overlap", 0) + overlap
     info = {
         "index": index,
         "hidden": False,
         "title": _slide_title(slide),
         "background_png": None,
-        "elements": [e for r in results if r[1] for e in r[1]],
+        "elements": flat,
         "dropped": dropped,
-        "effects_lost": sum(r[3] for r in results if r[2] is None),
+        "effects_lost": sum(r[2] for r in results),
     }
     if lost:
         info["anim_lost"] = lost
-    return info, [r[0] for r in results if r[2] is None], anim_bg
+    return info, removals
+
+
+def _cluster_detached(elements):
+    """겹치는 떼어 낼 자리를 하나로 합친다(가장 아래 자리에, 상자는 합집합). 클릭 단계가 서로 다르면 처음부터 보이게 두고
+    그 수를 돌려준다(anim_lost.overlap)."""
+    spots = [e for e in elements if e["type"] == "_detach"]
+    merged = True
+    while merged:
+        merged = False
+        for i, a in enumerate(spots):
+            for b in spots[i + 1:]:
+                if _overlaps(a["box"], b["box"]):
+                    a["els"] += b["els"]
+                    a["box"] = (min(a["box"][0], b["box"][0]), min(a["box"][1], b["box"][1]),
+                                max(a["box"][2], b["box"][2]), max(a["box"][3], b["box"][3]))
+                    a.setdefault("members", [_step_keys(a.get("appear"), a.get("disappear"))])
+                    a["members"].append(_step_keys(b.get("appear"), b.get("disappear")))
+                    spots.remove(b)
+                    elements.remove(b)
+                    merged = True
+                    break
+            if merged:
+                break
+    overlap = 0
+    for a in spots:
+        members = a.pop("members", None)
+        if members and any(m != members[0] for m in members):
+            overlap += sum(1 for m in members if m)
+            a.pop("appear", None)
+            a.pop("disappear", None)
+    return overlap
 
 
 # ── 글꼴 ──────────────────────────────────────────────────────────────
@@ -1107,22 +1319,31 @@ def _baked_pages(prs, folder, to_pdf, slides):
             yield image, info
 
 
-def _crop_box(frame, bbox):
-    """슬라이드 EMU 바깥 상자 → 캔버스 픽셀 (x0, y0, x1, y1), 캔버스 밖은 자른다."""
-    def px(v, off, size, full):
-        return min(max(round((v + off) / size * full), 0), full)
-    return (
-        px(bbox[0], frame.off_x, frame.canvas_w, CANVAS_W), px(bbox[1], frame.off_y, frame.canvas_h, CANVAS_H),
-        px(bbox[2], frame.off_x, frame.canvas_w, CANVAS_W), px(bbox[3], frame.off_y, frame.canvas_h, CANVAS_H),
-    )
+def _detached_image(a, b):
+    """A 판 조각(그 도형 있음)과 B 판 조각(없음) → (투명 바탕 RGBA, 그린 자리 bbox) — 두 판이 같은 픽셀은 투명.
+    가장자리 안티에일리어싱은 차이만큼 반투명. 다른 데가 없으면 (None, None)."""
+    from PIL import Image, ImageChops
+
+    diff = ImageChops.difference(a, b)
+    r, g, bl = diff.split()
+    strength = ImageChops.lighter(ImageChops.lighter(r, g), bl)
+    alpha = strength.point(lambda v: 255 if v >= _DETACH_THRESHOLD else v * 255 // _DETACH_THRESHOLD)
+    box = alpha.point(lambda v: 255 if v >= 8 else 0).getbbox()
+    if box is None:
+        return None, None
+    out = a.convert("RGBA")
+    out.putalpha(alpha)
+    return out.crop(box), box
 
 
-def _bake_backgrounds(prs, slides, removals, anim_bg, frame, out_dir, to_pdf):
-    """요소로 바꾼 도형을 지운 사본을 구워 slides[i]['background_png'] 를 채운다.
+_DETACH_THRESHOLD = 24  # 채널 차이 이만큼이면 불투명(PDF 굽기 잡음·JPEG 아님 — 같은 판 두 번이라 작다)
 
-    애니메이션 걸린 배경 도형(anim_bg: 장 번호 → convert_slide 의 목록)이 있으면 두 번 굽는다 — A 판(그 도형 있음)에서
-    그 자리를 잘라 그림 요소(+ appear·disappear)로 요소 목록 맨 앞에 넣고, 배경은 그 도형까지 지운 B 판.
-    ponytail: 회전 도형은 바깥 상자째, PDF 해상도 그대로 잘린다.
+
+def _bake_backgrounds(prs, slides, removals, frame, out_dir, to_pdf):
+    """요소로 바꾼 도형을 지운 사본을 구워 slides[i]['background_png'] 를 채우고, 떼어 낼 자리(`_detach`)를 그림 요소로 바꾼다.
+
+    떼어 낼 자리가 있으면 두 번 굽는다 — A 판(그 도형 있음)과 B 판(지움, 배경)이 다른 픽셀만 남겨 투명 바탕 그림으로 자르고
+    그 자리(겹침 순서)에 그림 요소로 둔다. 회전 도형도 그린 모양대로 잘린다(바깥 상자 안 다른 픽셀만).
     """
     for slide in prs.slides:
         root = slide._element
@@ -1131,31 +1352,52 @@ def _bake_backgrounds(prs, slides, removals, anim_bg, frame, out_dir, to_pdf):
         if timing is not None:
             root.remove(timing)  # 지운 도형을 가리키는 애니메이션이 남지 않게
     _remove(removals)
+    spots = {
+        info["index"]: [e for e in info["elements"] if e["type"] == "_detach"]
+        for info in slides if not info["hidden"]
+    }
     with tempfile.TemporaryDirectory(prefix="praise_ppt_layout_") as temp:
-        if anim_bg:
-            cut = []
+        crops = {}  # id(spot) → A 판 조각 경로
+        if any(spots.values()):
             for image, info in _baked_pages(prs, Path(temp) / "a", to_pdf, slides):
-                crops = []
-                for el, bbox, (appear, disappear), n in anim_bg.get(info["index"], ()):
-                    box = _crop_box(frame, bbox)
+                for k, spot in enumerate(spots.get(info["index"], ())):
+                    box = tuple(round(v) for v in spot["box"])
                     if box[2] <= box[0] or box[3] <= box[1]:
-                        continue  # 캔버스 밖 — 배경에 그대로(어차피 안 보인다)
-                    path = Path(out_dir) / f"s{info['index']:03d}_{n + 1}.png"
+                        continue  # 캔버스 밖 — 어차피 안 보인다
+                    path = Path(temp) / f"a_{info['index']:03d}_{k}.png"
                     image.crop(box).save(path)
-                    crops.append({
-                        "type": "image", "id": _new_id(),
-                        "rect": [round(box[0] / CANVAS_W, 5), round(box[1] / CANVAS_H, 5),
-                                 round((box[2] - box[0]) / CANVAS_W, 5), round((box[3] - box[1]) / CANVAS_H, 5)],
-                        "path": str(path), **_step_keys(appear, disappear),
-                    })
-                    cut.append(el)
-                info["elements"][:0] = crops
-            _remove(cut)
+                    crops[id(spot)] = (path, box)
+            for found in spots.values():
+                for spot in found:
+                    _remove(spot["els"])
             _progress("render", n=2)
+        from PIL import Image
+
         for image, info in _baked_pages(prs, Path(temp) / "b", to_pdf, slides):
             path = Path(out_dir) / f"bg_{info['index']:03d}.png"
             image.save(path)
             info["background_png"] = str(path)
+            out = []
+            for e in info["elements"]:
+                if e["type"] != "_detach":
+                    out.append(e)
+                    continue
+                crop = crops.get(id(e))
+                if crop is None:
+                    continue
+                with Image.open(crop[0]) as a:
+                    piece, inner = _detached_image(a.convert("RGB"), image.crop(crop[1]))
+                if piece is None:
+                    continue  # 배경과 똑같다 — 떼어 낼 것이 없다
+                x0, y0 = crop[1][0] + inner[0], crop[1][1] + inner[1]
+                file = Path(out_dir) / f"s{info['index']:03d}_cut{len(out) + 1}.png"
+                piece.save(file)
+                out.append({
+                    "type": "image", "id": _new_id(),
+                    "rect": _ratio_rect(x0, y0, piece.width, piece.height),
+                    "path": str(file), **_step_keys(e.get("appear"), e.get("disappear")),
+                })
+            info["elements"] = out
 
 
 def layout_presentation(pptx_path, out_dir, to_pdf=None, source_name=None):
@@ -1165,7 +1407,7 @@ def layout_presentation(pptx_path, out_dir, to_pdf=None, source_name=None):
     prs = Presentation(str(pptx_path))
     width, height = prs.slide_width, prs.slide_height
     frame = _Frame(width, height)
-    theme_cache, slides, removals, anim_bg = {}, [], [], {}
+    theme_cache, slides, removals = {}, [], []
     total = len(prs.slides)
     for index, slide in enumerate(prs.slides, start=1):
         _progress("read", n=index, total=total)
@@ -1175,14 +1417,15 @@ def layout_presentation(pptx_path, out_dir, to_pdf=None, source_name=None):
                 "elements": [], "dropped": {}, "effects_lost": 0, "steps": 1,
             })
             continue
-        info, remove, animated = convert_slide(prs, slide, index, frame, out_dir, theme_cache)
+        info, remove = convert_slide(prs, slide, index, frame, out_dir, theme_cache)
         slides.append(info)
         removals += remove
-        if animated:
-            anim_bg[index] = animated
     if to_pdf is not None:
         _progress("render")
-        _bake_backgrounds(prs, slides, removals, anim_bg, frame, out_dir, to_pdf)
+        _bake_backgrounds(prs, slides, removals, frame, out_dir, to_pdf)
+    else:  # 굽지 않으면 떼어 낼 자리는 그릴 그림이 없다
+        for info in slides:
+            info["elements"] = [e for e in info["elements"] if e["type"] != "_detach"]
     for info in slides:
         if not info["hidden"]:
             _number_steps(info)

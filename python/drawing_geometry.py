@@ -48,12 +48,48 @@ def custom_geometry(node, ns=A):
             "stroke": p.get("stroke", "true") not in ("false", "0"),
             "cmds": cmds,
         })
-    return {
+    out = {
         "av": _gds(node.find(f"{ns}avLst")),
         "gd": _gds(node.find(f"{ns}gdLst")),
         "rect": [rect.get(k) for k in ("l", "t", "r", "b")] if rect is not None else ["l", "t", "r", "b"],
         "paths": paths,
     }
+    handles = _xy_handles(node.find(f"{ns}ahLst"), ns)
+    if handles:
+        out["ah"] = handles
+    return out
+
+
+def _xy_handles(node, ns):
+    """`a:ahLst` 의 `ahXY` → 앱 손잡이 형식 `{x, y, adj_x, min_x, max_x, adj_y, min_y, max_y}`.
+    범위가 수식(가이드 이름)이거나 극좌표 손잡이(`ahPolar`)면 그 손잡이는 뺀다 — 앱은 숫자 범위만 안다.
+    하나라도 틀리면 앱이 손잡이를 모두 버리므로 여기서 미리 거른다."""
+    out = []
+    for h in (node if node is not None else []):
+        if _local(h.tag) != "ahXY":
+            continue
+        pos = h.find(f"{ns}pos")
+        if pos is None or pos.get("x") is None or pos.get("y") is None:
+            continue
+        item = {"x": pos.get("x"), "y": pos.get("y")}
+        ok = True
+        for axis in ("x", "y"):
+            ref = h.get(f"gdRef{axis.upper()}")
+            if not ref:
+                continue
+            lo, hi = h.get(f"min{axis.upper()}", "0"), h.get(f"max{axis.upper()}", "0")
+            try:
+                lo, hi = int(lo), int(hi)
+            except ValueError:
+                ok = False
+                break
+            if lo > hi:
+                ok = False
+                break
+            item.update({f"adj_{axis}": ref, f"min_{axis}": lo, f"max_{axis}": hi})
+        if ok and ("adj_x" in item or "adj_y" in item):
+            out.append(item)
+    return out
 
 
 

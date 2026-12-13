@@ -472,6 +472,11 @@ void main() {
     }
     await tester.tap(find.text('타원'));
     await tester.pumpAndSettle();
+    // 고르면 끌어서 그리기 — Enter = 가운데에 기본 크기.
+    expect(find.byKey(const ValueKey('page-draw-overlay')), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('page-draw-overlay')), findsNothing);
     expect(find.text('도형 서식'), findsOneWidget);
     PopupMenuButton<double> width() => tester.widget(
       find.byWidgetPredicate(
@@ -618,6 +623,8 @@ void main() {
       }
       await tester.tap(find.text('타원 말풍선'));
       await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
       expect(find.byType(QuillEditor), findsOneWidget); // 바로 글 편집
       final c = tester.widget<QuillEditor>(find.byType(QuillEditor)).controller;
       c.replaceText(0, c.document.length - 1, '안녕', null);
@@ -650,6 +657,8 @@ void main() {
       await tester.tap(find.byTooltip('도형 넣기'));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('page-geom-star5')));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(find.byType(QuillEditor), findsNothing);
       expect(find.text('도형 서식'), findsOneWidget);
