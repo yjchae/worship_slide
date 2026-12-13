@@ -760,7 +760,7 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
   - 편집 창 `PageEditorDialog`(`presentation/page_editor_dialog.dart`)는 '완료' 때 창 안에서 `compose` 콜백으로 굽고, 실패하면 창을 닫지 않는다. 다시 고쳐도 항목 uid 는 그대로
   - 콘티 불러오기·뒤에 붙이기 때 구운 PNG 가 없으면 요소 목록으로 다시 굽는다(`_restoreFreePages`, `app.log` `[page]`)
   - 2차 '이미지 페이지'(`image_rect`·제목 키, 렌더러 네 곳 변경)는 되돌렸다(`SlideBackground.imageRect` 등도 지웠다)
-  - **PPT 를 편집 페이지로 가져오기** (기획 `planning/ppt-style-editor/` 3단계, 파일 메뉴): 파일 → `PythonBridge.layout`(`Process.start`, 임시 작업 폴더, 진행 창 문구는 stderr 진행 줄 → `pptLayoutProgressLabel`.
+  - **PPT 를 편집 페이지로 가져오기** (기획 `planning/ppt-style-editor/` 3단계, 파일 메뉴 'PPT · PDF 가져오기' — 고른 파일 중 .ppt·.pptx 는 늘 이 길(파일마다 결과 창), .pdf 만 예전 그림 페이지 길 `_insertPptImages`): 파일 → `PythonBridge.layout`(`Process.start`, 임시 작업 폴더, 진행 창 문구는 stderr 진행 줄 → `pptLayoutProgressLabel`.
     '취소' = macOS SIGTERM(Python 이 soffice·osascript 를 죽이고 PowerPoint 는 우리 사본만 닫는다)·Windows `taskkill /T`(실행 미확인) → 끝나기를 기다려 작업 폴더를 지운다) →
     결과 창 `PptLayoutResultDialog`(s6: 슬라이드 N장 중 M장·그림으로 둔 요소·빠진 꾸밈·없는 글꼴·16:9 아님·숨긴 슬라이드·'애니메이션 N장 → 클릭 단계 M장'·'처음부터 보이게 둔 애니메이션'(`anim_lost` 까닭, exit 빼고)·'다시 나타나지 않는 애니메이션'(`anim_lost.exit`, 사라진 채로 둠), 0 인 줄 숨김) → '콘티에 담기'면
     배경 PNG·그림을 `page_images/` 로 복사(`register`)하고 작업 폴더를 지운 뒤 슬라이드마다 편집 페이지(검정 + 배경 PNG + 요소, 이름 = 슬라이드 제목 또는 '파일 이름 N')를 구워
