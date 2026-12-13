@@ -5,10 +5,10 @@ import 'dart:ui';
 
 import 'package:flutter/services.dart' show rootBundle;
 
-/// PowerPoint 도형 정의(프리셋 187종·자유 경로 custGeom)를 계산해 외곽선과 글 영역을 낸다.
+/// PowerPoint 도형 정의(앱이 직접 그린 프리셋 말풍선·구름·별 11종·자유 경로 custGeom)를 계산해 외곽선과 글 영역을 낸다.
 ///
 /// 정의는 '수식(gd) → 경로(paths) + 글 영역(rect)'(ECMA-376 DrawingML). 프리셋은
-/// `assets/shapes/preset_shapes.json`(`scripts/make_preset_shapes.py` 가 만듦), 자유 경로는 요소 JSON 에 그대로 든다.
+/// `assets/shapes/preset_shapes.json`(`scripts/make_basic_shapes.py` 가 만듦), 자유 경로는 요소 JSON 에 그대로 든다.
 /// 기획 `planning/ppt-element-import/`.
 
 /// 경로 하나의 채우기 방식. lighten·darken 은 입체 도형의 명암 면이다.
@@ -50,7 +50,7 @@ class ShapeGeometryDef {
   final List<String> rect;
   final List<ShapePathDef> paths;
 
-  /// JSON(`make_preset_shapes.py` `custom_geometry` 모양) → 정의. 틀리면 null.
+  /// JSON(`drawing_geometry.py` `custom_geometry` 모양) → 정의. 틀리면 null.
   static ShapeGeometryDef? fromJson(Object? raw) {
     if (raw is! Map) return null;
     List<(String, String)>? pairs(Object? v) {

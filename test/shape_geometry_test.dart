@@ -1,4 +1,4 @@
-// 도형 정의 수식 엔진(shape_geometry.dart): 프리셋 187종 계산·말풍선 꼬리·글 영역·호 각도·뒤집기·자유 경로.
+// 도형 정의 수식 엔진(shape_geometry.dart): 앱이 직접 그린 프리셋(말풍선·구름·별) 계산·말풍선 꼬리·글 영역·호 각도·뒤집기·자유 경로.
 import 'dart:io';
 import 'dart:ui';
 
@@ -12,6 +12,18 @@ ShapeOutline outline(
   bool flipH = false,
 }) => evaluateShape(PresetShapes.preset(name)!, size, adj: adj, flipH: flipH)!;
 
+/// 곡선이 실제로 지나는 범위(`getBounds` 는 베지어 조절점까지 넣는다).
+Rect curveBounds(Path path) {
+  Rect? r;
+  for (final m in path.computeMetrics()) {
+    for (var d = 0.0; d <= m.length; d += 1) {
+      final p = m.getTangentForOffset(d)!.position;
+      r = r == null ? Rect.fromPoints(p, p) : r.expandToInclude(Rect.fromPoints(p, p));
+    }
+  }
+  return r!;
+}
+
 void main() {
   setUpAll(() {
     PresetShapes.loadFromString(
@@ -21,7 +33,19 @@ void main() {
 
   test('프리셋 정의를 모두 계산한다', () {
     final names = PresetShapes.names.toList();
-    expect(names.length, greaterThan(180));
+    expect(names.toSet(), {
+      'wedgeRectCallout',
+      'wedgeRoundRectCallout',
+      'wedgeEllipseCallout',
+      'cloud',
+      'cloudCallout',
+      'star4',
+      'star5',
+      'star6',
+      'star8',
+      'star10',
+      'star12',
+    });
     final failed = [
       for (final n in names)
         if (PresetShapes.preset(n) == null ||
@@ -50,15 +74,15 @@ void main() {
     expect(o.paths.single.path.contains(const Offset(200, 125)), isTrue);
   });
 
-  test('구름: 늘인 도형에서도 몸통이 상자 안에, 글 영역 약 65%', () {
+  test('구름: 늘인 도형에서도 몸통이 상자 안에, 글 영역 약 63%', () {
     const size = Size(500, 260);
     final o = outline('cloud', size);
-    final b = o.paths.first.path.getBounds();
+    final b = curveBounds(o.paths.first.path);
     expect(b.left, greaterThan(-2));
     expect(b.right, lessThan(502));
     expect(b.top, greaterThan(-2));
     expect(b.bottom, lessThan(262));
-    expect(o.textRect.width / size.width, closeTo(0.65, 0.02));
+    expect(o.textRect.width / size.width, closeTo(0.63, 0.005));
   });
 
   test('둥근 사각형 말풍선: 기본 꼬리는 아래로 나간다', () {

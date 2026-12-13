@@ -1,7 +1,7 @@
 """DrawingML 도형 정의(프리셋 정의·a:custGeom) → JSON. 표준 라이브러리만 쓴다.
 
 앱 `lib/src/features/praise/domain/shape_geometry.dart` 가 이 JSON 을 계산한다.
-`scripts/make_preset_shapes.py`(프리셋 에셋 만들기)와 `pptx_layout.py`(custGeom 가져오기)가 같이 쓴다.
+`pptx_layout.py`(custGeom 가져오기)가 쓰고, 프리셋 에셋 `assets/shapes/preset_shapes.json`(`scripts/make_basic_shapes.py` 가 만듦)도 같은 모양이다.
 """
 
 import json
