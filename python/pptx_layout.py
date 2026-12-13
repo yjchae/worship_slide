@@ -935,11 +935,20 @@ def _detached(ctx, frame, el, tf, reason):
     def px(v, off, size, full):
         return min(max((v + off) / size * full, 0), full)
 
+    # 도형은 xfrm 상자 밖으로도 그린다(광선·부드러운 가장자리·넘친 세로 글, ext 보다 길게 그려진 표 행). 잘라 낼 자리를
+    # 넓혀 두고 A·B 판이 다른 픽셀만 남긴다(`_detached_image`) — 다른 떼어 낼 자리와 겹치면 `_cluster_detached` 가 한 장으로 묶는다.
+    # ponytail: 고정 여백 — 이보다 멀리 그려진 효과는 잘린다. 표는 행이 아래로만 늘어나니 캔버스 아래 끝까지.
+    pad_x, pad_y = CANVAS_W * _DETACH_PAD, CANVAS_H * _DETACH_PAD
     box = (
-        px(x0, frame.off_x, frame.canvas_w, CANVAS_W), px(y0, frame.off_y, frame.canvas_h, CANVAS_H),
-        px(x1, frame.off_x, frame.canvas_w, CANVAS_W), px(y1, frame.off_y, frame.canvas_h, CANVAS_H),
+        max(px(x0, frame.off_x, frame.canvas_w, CANVAS_W) - pad_x, 0),
+        max(px(y0, frame.off_y, frame.canvas_h, CANVAS_H) - pad_y, 0),
+        min(px(x1, frame.off_x, frame.canvas_w, CANVAS_W) + pad_x, CANVAS_W),
+        CANVAS_H if _local(el.tag) == "graphicFrame" else min(px(y1, frame.off_y, frame.canvas_h, CANVAS_H) + pad_y, CANVAS_H),
     )
     return {"type": "_detach", "els": [el], "box": box, "reason": reason, "keep": reason == "media"}
+
+
+_DETACH_PAD = 0.05  # 떼어 낼 자리 둘레 여백(캔버스 비율)
 
 
 def _transform_group(elements, frame, group, rot, flip_h, flip_v):

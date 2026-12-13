@@ -217,7 +217,8 @@ class PageShapePainter extends CustomPainter {
       canvas.translate(offset.dx, offset.dy);
       final filled = e.fill != null || e.gradient != null;
       if (filled) {
-        for (final (path, _) in parts.fills) {
+        for (final (path, mode) in parts.fills) {
+          if (mode == ShapeFillMode.none) continue; // 실제 채우기처럼 선만 있는 경로는 건너뛴다
           canvas.drawPath(path, shade());
         }
       }

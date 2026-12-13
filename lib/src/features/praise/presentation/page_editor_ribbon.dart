@@ -1316,9 +1316,13 @@ class _PageRectFieldsState extends State<PageRectFields> {
   }
 
   void _submit() {
+    // 안 고친 칸(보여 준 반올림 값 그대로)은 원래 값을 쓴다 — X 만 고쳐도 회전 12.345° 가 12° 로 바뀌지 않게.
+    final exact = _values;
     final v = [
       for (var i = 0; i < 5; i++)
-        double.tryParse(_fields[i].$1.text.trim()) ?? _values[i],
+        _fields[i].$1.text.trim() == exact[i].round().toString()
+            ? exact[i]
+            : double.tryParse(_fields[i].$1.text.trim()) ?? exact[i],
     ];
     final rot = PageElement.normalizeRot(v[4]);
     if (widget.rot != null && rot != widget.rot) {

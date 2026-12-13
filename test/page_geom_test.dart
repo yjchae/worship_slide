@@ -76,6 +76,11 @@ Future<Color> _pixelAt(ui.Image image, int x, int y) async {
   return Color.fromARGB(b[o + 3], b[o], b[o + 1], b[o + 2]);
 }
 
+/// 편집 창 되돌리기 키: macOS 는 ⌘, 그 밖은 Ctrl(`PageEditorDialog._isMac` 과 같다 — 테스트도 실제 OS 를 따른다).
+final _cmd = Platform.isMacOS
+    ? LogicalKeyboardKey.metaLeft
+    : LogicalKeyboardKey.controlLeft;
+
 void main() {
   setUpAll(() {
     PresetShapes.loadFromString(
@@ -379,7 +384,7 @@ void main() {
       expect(find.byKey(const ValueKey('page-adjust-0')), findsNothing);
     });
 
-    testWidgets('꼬리 끝을 끌면 놓은 자리로 가고 adj 에 남는다, Ctrl+Z 로 되돌린다', (
+    testWidgets('꼬리 끝을 끌면 놓은 자리로 가고 adj 에 남는다, ⌘/Ctrl+Z 로 되돌린다', (
       tester,
     ) async {
       final done = await openEditor(tester, [_callout()]);
@@ -399,9 +404,9 @@ void main() {
       expect((moved - drop).distance, lessThan(4));
 
       // Ctrl+Z → 원래 꼬리.
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(_cmd);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyUpEvent(_cmd);
       await tester.pumpAndSettle();
       expect((tester.getCenter(handle) - from).distance, lessThan(1));
       // 다시 하기 대신 한 번 더 끌어서 결과 JSON 을 본다.
@@ -439,7 +444,7 @@ void main() {
       expect(shape.geometry!.adj, _callout().geometry!.adj);
     });
 
-    testWidgets('끄는 중 Ctrl+Z = 끌기 전 모양, 남은 움직임은 무시', (tester) async {
+    testWidgets('끄는 중 ⌘/Ctrl+Z = 끌기 전 모양, 남은 움직임은 무시', (tester) async {
       final done = await openEditor(tester, [_callout()]);
       await tapAt(tester, at(tester, _callout().rect.center));
       final handle = find.byKey(const ValueKey('page-adjust-0'));
@@ -449,9 +454,9 @@ void main() {
         await g.moveTo(from + Offset(30.0 * i, 0));
         await tester.pump();
       }
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(_cmd);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyUpEvent(_cmd);
       await tester.pump();
       await g.moveTo(from + const Offset(200, 40));
       await tester.pump();
@@ -499,6 +504,32 @@ void main() {
       await tapAt(tester, at(tester, rel(0.95, 1.3)));
       expect(find.byKey(const ValueKey('page-adjust-0')), findsNothing);
       await done();
+    });
+  });
+
+  group('코드 리뷰 고침', () {
+    test('연결선 뒤에 넣는 사각형은 연결선 서식(채우기 없음·흰 선)을 안 이어받는다', () {
+      final connector = newGeomShape(const [], null, 'bentConnector3');
+      expect(connector.isOpenLine, isTrue);
+      final rect = newShape([connector], connector.id, PageShapeKind.rect);
+      expect(rect.fill, isNotNull);
+      expect(rect.stroke, isNull);
+    });
+
+    test('가로선 → 연결선은 높이가 생겨 보이고, 회전 연결선 → 선은 회전이 0', () {
+      final line = newShape(const [], null, PageShapeKind.line);
+      expect(line.rect.height, 0);
+      final bent = changeShape(line, 'bentConnector3');
+      expect(bent.isOpenLine, isTrue);
+      expect(bent.rect.height, greaterThan(0));
+      final rotated = newGeomShape(
+        const [],
+        null,
+        'bentConnector3',
+      ).copyWith(rot: 30);
+      final back = changeShape(rotated, PageShapeKind.line);
+      expect(back.kind, PageShapeKind.line);
+      expect(back.rot, 0);
     });
   });
 }

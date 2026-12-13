@@ -305,8 +305,11 @@ def check_anim_baked(s6):
     x, y, w, h = lone["rect"]
     with Image.open(lone["path"]) as crop:  # 그린 자리만(투명 바탕) — 가운데는 빨강
         assert abs(crop.width - w * 1920) <= 1 and crop.getpixel((crop.width // 2, crop.height // 2))[0] > 200
-    assert close(x + w / 2, 3 / 13.333, 0.003) and close(y + h / 2, 3 / 7.5, 0.003), lone["rect"]
-    assert close(pair["rect"][0], 8 / 13.333, 0.005) and close(pair["rect"][2], 3 / 13.333, 0.005), pair["rect"]
+    # 도형 상자(2~4in)를 감싸고 그 둘레 그림자·흐림(상자 밖으로 그린 것)까지만 — 예전엔 상자로 잘라 그림자가 빠졌다
+    assert 2 / 13.333 - 0.01 <= x <= 2 / 13.333 and 4 / 13.333 <= x + w <= 4 / 13.333 + 0.01, lone["rect"]
+    assert 2 / 7.5 - 0.02 <= y <= 2 / 7.5 and 4 / 7.5 <= y + h <= 4 / 7.5 + 0.02, lone["rect"]
+    px0, _, pw, _ = pair["rect"]  # 8~11in 를 감싸고 그림자까지만
+    assert 8 / 13.333 - 0.01 <= px0 <= 8 / 13.333 and 11 / 13.333 <= px0 + pw <= 11 / 13.333 + 0.01, pair["rect"]
     with Image.open(s6["background_png"]) as bg:
         def px(x_in, y_in):
             return bg.getpixel((round(x_in / 13.333 * 1920), round(y_in / 7.5 * 1080)))[:3]

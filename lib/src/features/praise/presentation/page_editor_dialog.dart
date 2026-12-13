@@ -75,7 +75,7 @@ PageShapeElement newShape(
 ) {
   // 선끼리·면 도형끼리만 이어받는다(선의 흰 테두리가 사각형으로 넘어가지 않게).
   final shapes = elements.whereType<PageShapeElement>().where(
-    (e) => e.kind.isLine == kind.isLine,
+    (e) => e.isOpenLine == kind.isLine, // 연결선(kind = rect)도 선 쪽
   );
   final from =
       shapes.where((e) => e.id == selectedId).firstOrNull ?? shapes.lastOrNull;
@@ -197,7 +197,7 @@ PageShapeElement changeShape(PageShapeElement e, Object tool) {
     _ => e.isOpenLine,
   };
   if (toLine != e.isOpenLine) return e;
-  return switch (tool) {
+  final changed = switch (tool) {
     // 기본 선 ↔ 연결선은 상자가 같아도 그리는 방식이 달라 자리만 이어 간다(끝점·방향 = flip).
     final PageShapeKind k => e.copyWith(kind: k, geometry: null),
     final String preset => e.copyWith(
@@ -206,6 +206,12 @@ PageShapeElement changeShape(PageShapeElement e, Object tool) {
     ),
     _ => e,
   };
+  // 선은 높이 0 상자·회전 없음, 연결선은 최소 크기 상자 — 새 모양 규칙으로 다시 맞춘다
+  // (가로선 → 연결선이 0 높이로 안 보이거나, 회전된 연결선 → 선이 저장 뒤 튀지 않게).
+  return changed.copyWith(
+    rect: changed.fitRect(changed.rect),
+    rot: changed.kind.isLine ? 0 : null,
+  );
 }
 
 /// 리본 도형 서식 하나를 도형에 적용한다. 선·화살표·연결선은 채우기·세로 맞춤이 없고 테두리를 '없음'으로 못 한다
