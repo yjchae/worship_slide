@@ -28,6 +28,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # windows-latest 이미지에서 unzip 이 빠져 flutter-action 이 SDK 를 못 푼다(2026-12).
+      - name: Install unzip
+        run: choco install unzip -y --no-progress
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
