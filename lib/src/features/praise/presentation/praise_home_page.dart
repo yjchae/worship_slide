@@ -5255,7 +5255,8 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     await _sendCurrentSlide();
   }
 
-  /// 로컬 PPT/PPTX를 골라 페이지별 이미지로 변환한 뒤 콘티에 넣는다.
+  /// 'PPT · PDF 가져오기': PPT/PPTX 는 편집 페이지로([_importPptAsPages], 파일마다 결과 창),
+  /// PDF 는 페이지별 이미지로 콘티에 넣는다.
   Future<void> _addPptImages() async {
     await FilePicker.skipEntitlementsChecks();
     final picked = await FilePicker.pickFiles(
@@ -5267,7 +5268,13 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     );
     final paths = picked?.paths.whereType<String>().toList() ?? const [];
     if (paths.isEmpty || !mounted) return;
-    await _insertPptImages(paths);
+    bool isPdf(String path) => p.extension(path).toLowerCase() == '.pdf';
+    final pdfs = paths.where(isPdf).toList();
+    if (pdfs.isNotEmpty) await _insertPptImages(pdfs);
+    for (final path in paths.where((path) => !isPdf(path))) {
+      if (!mounted) return;
+      await _importPptAsPages(path);
+    }
   }
 
   /// [paths] 를 차례로 구워 고른 항목 뒤에 넣는다. LibreOffice 가 없어 못 구운 파일이
@@ -7940,7 +7947,6 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                           onImportPressed: _pickAndImportFolder,
                           onBibleImportPressed: _pickAndImportBible,
                           onImportPptPressed: _addPptImages,
-                          onImportPptPagesPressed: _importPptAsPages,
                           onImportSheetPressed: _importSheetMusic,
                           onPasteSheetPressed: () =>
                               _importSheetMusic(fromClipboard: true),
@@ -8619,7 +8625,6 @@ class _TopBar extends StatelessWidget {
     required this.onImportPressed,
     required this.onBibleImportPressed,
     required this.onImportPptPressed,
-    required this.onImportPptPagesPressed,
     required this.onImportSheetPressed,
     required this.onPasteSheetPressed,
     required this.onExportSongsPressed,
@@ -8644,7 +8649,6 @@ class _TopBar extends StatelessWidget {
   final VoidCallback onImportPressed;
   final VoidCallback onBibleImportPressed;
   final VoidCallback onImportPptPressed;
-  final VoidCallback onImportPptPagesPressed;
   final VoidCallback onImportSheetPressed;
   final VoidCallback onPasteSheetPressed;
   final VoidCallback onExportSongsPressed;
@@ -8711,12 +8715,7 @@ class _TopBar extends StatelessWidget {
                         onImportPptPressed,
                         Icons.slideshow_rounded,
                         'PPT · PDF 가져오기',
-                      ),
-                      _item(
-                        onImportPptPagesPressed,
-                        Icons.edit_note_rounded,
-                        'PPT 를 편집 페이지로 가져오기…',
-                        subtitle: '글·도형을 고칠 수 있게',
+                        subtitle: 'PPT 는 고칠 수 있는 페이지로',
                       ),
                       _item(
                         onExportPresentation,
