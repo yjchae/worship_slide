@@ -721,7 +721,8 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
     flip 은 경로·글 영역 자리만 뒤집고 글자는 안 뒤집는다. 넘침 경고도 글 영역 기준. 범위 고르기·맞춤은 **상자 기준**이고, 누르기는 상자 안 **또는 그린 모양 안**(상자 밖 꼬리를 눌러도 그 말풍선, `_GeomHitPainter` — 덮개를 상자∪경로 범위로 넓히고 꾸밈은 상자 자리에)
     **2차(기획 `planning/ppt-element-import/plan-phase2.md`)**: 리본 '도형 ▾' 메뉴가 기본 도형·말풍선 4종·구름·별(격자, `ShapeThumb` 썸네일) 세 묶음(`pageCalloutPresets`·`pageCloudStarPresets`, 정의에 없는 이름은 숨김) → `newGeomShape`(말풍선 = 30%×25%, 구름·별 = 화면 정사각형, 서식은 `newShape` 처럼 이어받기). 말풍선·구름은 넣자마자 글 편집, 별은 아님.
     **노란 조절 손잡이**: 정의 JSON 의 `ah`(`[{x, y, adj_x, min_x, max_x, adj_y, min_y, max_y}]`, 우리 형식 — `make_basic_shapes.py` `Shape.handle`)를 `ShapeHandleDef` 로 읽어 `ShapeOutline.handlePoints`(flip 반영)에 그린다(말풍선 꼬리 끝, 둥근 말풍선 둥글기, 별 뾰족함). 하나만 골랐고 글 편집 중이 아닐 때만, 크기 손잡이와 12px 안이면 그리는 자리만 비킨다.
-    끌면 끈 자리(슬라이드 안으로 묶음)에 손잡이가 오도록 `solveHandle` 이 축마다 할선+이분법으로 조절값을 거꾸로 풀어 정수로 `geom.adj` 에 쓴다(`PageGeometry.withAdj`). `DragStartBehavior.down`(끌기 문턱만큼 뒤처지지 않게), 끌기 하나 = 되돌리기 한 묶음, 끄는 중 Esc = 끌기 전 모양 + 기록 버림(`PageEditHistory.dropLast`). 꼬리 조절값 범위는 ±1000000(슬라이드 밖은 끌기에서 막는다).
+    끌면 끈 자리(슬라이드 안으로 묶음)에 손잡이가 오도록 `solveHandle` 이 축마다 할선+이분법으로 조절값을 거꾸로 풀어 정수로 `geom.adj` 에 쓴다(`PageGeometry.withAdj`). `DragStartBehavior.down`(끌기 문턱만큼 뒤처지지 않게), 끌기 하나 = 되돌리기 한 묶음, 끄는 중 Esc = 끌기 전 모양 + 기록 버림(`PageEditHistory.dropLast`), 끄는 중 되돌리기는 그 끌기를 끝낸다. 풀이는 Illinois 거짓 위치법.
+    굽기 캐시 키(`PageComposer.cacheKey`)에 쓰인 프리셋 정의 JSON 을 싣는다(`PresetShapes.definitionText` — 정의를 고치면 다시 굽는다, 특수 모양 없는 페이지 키는 그대로). 메뉴는 정의를 읽은 이름만 낸다. 꼬리 조절값 범위는 ±1000000(슬라이드 밖은 끌기에서 막는다).
     구름 말풍선 생각 거품은 반지름으로 간격을 잡아 꼬리 끝에서 차례로 놓는다(짧은 꼬리면 같이 작아진다). 회전·끌어서 그리기는 없다
     가져오기(`pptx_layout.py` `_geometry_spec`·`_as_geom`): 채우기·선이 지금 규칙(단색·실선)이고 회전 없고 앱 에셋에 있는 프리셋(`_PRESETS`)이거나 custGeom 이면 `geom`, 아니면 예전처럼 `dropped`(rotated·fill·line·geometry). PyInstaller 는 JSON 을 `shapes/` 로 싣는다(build.sh·ps1)
   - 항목은 `ImageStagingItem(imagePaths: [구운 PNG…], sourceName: 페이지 이름, sourcePath: null)` — 복사·옮기기·저장·PPTX(그림 한 장씩)는 손댈 게 없고 옛 앱에서도 보인다

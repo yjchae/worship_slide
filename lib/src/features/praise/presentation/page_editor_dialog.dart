@@ -1154,6 +1154,8 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
 
   void _applyHistory(List<PageElement> elements) {
     _editSession = false;
+    // 손잡이를 끄는 중에 되돌리면 그 끌기는 끝낸다(남은 움직임이 되돌린 모양을 다시 덮지 않게).
+    _adjust = null;
     setState(() {
       _elements = elements;
       _selection = [

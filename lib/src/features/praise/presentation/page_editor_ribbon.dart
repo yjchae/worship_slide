@@ -57,9 +57,8 @@ const pageCloudStarPresets = [
   'star12',
 ];
 
-/// 정의를 다 읽었는데 그 이름이 없으면 메뉴에서 뺀다(못 그리는 모양을 넣지 않게).
-bool _presetAvailable(String name) =>
-    !PresetShapes.isLoaded || PresetShapes.contains(name);
+/// 정의에 있는 이름만 메뉴에 낸다(아직 못 읽었거나 없는 이름은 못 그리니 넣지 않게).
+bool _presetAvailable(String name) => PresetShapes.contains(name);
 
 /// 특수 모양 작은 그림(메뉴용). 실제 정의로 외곽선만 그린다 — 정의가 없으면 빈칸.
 class ShapeThumb extends StatelessWidget {

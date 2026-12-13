@@ -177,6 +177,26 @@ void main() {
     });
   });
 
+  test('굽기 캐시 키: 쓰는 프리셋 정의가 바뀌면 달라지고, 특수 모양 없는 페이지는 그대로', () async {
+    final original = File(PresetShapes.assetPath).readAsStringSync();
+    final plain = PageElement.fromJson({
+      'type': 'shape',
+      'id': 'r1',
+      'rect': [0.1, 0.1, 0.2, 0.2],
+      'shape': 'rect',
+    })!;
+    Future<String> key(PageElement e) =>
+        PageComposer.cacheKey([e], Colors.black, null, const []);
+    final callout1 = await key(_callout());
+    final plain1 = await key(plain);
+    final defs = (jsonDecode(original) as Map).cast<String, dynamic>();
+    (defs['wedgeEllipseCallout'] as Map)['rect'] = ['0', '0', 'w', 'h'];
+    PresetShapes.loadFromString(jsonEncode(defs));
+    addTearDown(() => PresetShapes.loadFromString(original));
+    expect(await key(_callout()), isNot(callout1));
+    expect(await key(plain), plain1);
+  });
+
   testWidgets('글은 정의의 글 영역(타원 말풍선 = 약 71%) 안에 놓인다', (tester) async {
     tester.view.physicalSize = const Size(1920, 1080);
     tester.view.devicePixelRatio = 1;
@@ -412,6 +432,28 @@ void main() {
       }
       expect((tester.getCenter(handle) - from).distance, greaterThan(50));
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await g.up();
+      await tester.pumpAndSettle();
+      final shape = (await done())!.elements.single as PageShapeElement;
+      expect(shape.geometry!.adj, _callout().geometry!.adj);
+    });
+
+    testWidgets('끄는 중 Ctrl+Z = 끌기 전 모양, 남은 움직임은 무시', (tester) async {
+      final done = await openEditor(tester, [_callout()]);
+      await tapAt(tester, at(tester, _callout().rect.center));
+      final handle = find.byKey(const ValueKey('page-adjust-0'));
+      final from = tester.getCenter(handle);
+      final g = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
+      for (var i = 1; i <= 5; i++) {
+        await g.moveTo(from + Offset(30.0 * i, 0));
+        await tester.pump();
+      }
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      await g.moveTo(from + const Offset(200, 40));
       await tester.pump();
       await g.up();
       await tester.pumpAndSettle();

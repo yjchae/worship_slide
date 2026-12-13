@@ -214,6 +214,12 @@ class PresetShapes {
 
   static bool contains(String name) => _raw?.containsKey(name) ?? false;
 
+  /// 이름의 정의 JSON 글(굽기 캐시 키용 — 정의를 고치면 다시 굽게). 없으면 null.
+  static String? definitionText(String name) {
+    final def = _raw?[name];
+    return def == null ? null : jsonEncode(def);
+  }
+
   /// 이름의 정의(없거나 틀리면 null).
   static ShapeGeometryDef? preset(String name) =>
       _defs.putIfAbsent(name, () => ShapeGeometryDef.fromJson(_raw?[name]));
@@ -490,6 +496,9 @@ Map<String, double> solveHandle(
     fb -= goal;
     // 범위 밖이면 가까운 끝.
     if (fa.sign == fb.sign) return fa.abs() <= fb.abs() ? a : b;
+    // 같은 쪽 끝이 연달아 바뀌면 다른 끝 값을 반으로 줄인다(Illinois) — 곡선이 휘면 거짓 위치법이
+    // 한쪽 끝에 붙어 아주 느리게 좁혀진다.
+    var side = 0;
     for (var i = 0; i < 40; i++) {
       // 할선 → 범위 밖이거나 진전이 적으면 가운데.
       var m = a - fa! * (b - a) / (fb! - fa);
@@ -503,9 +512,13 @@ Map<String, double> solveHandle(
       if (fm.sign == fa.sign) {
         a = m;
         fa = fm;
+        if (side == -1) fb = fb / 2;
+        side = -1;
       } else {
         b = m;
         fb = fm;
+        if (side == 1) fa = fa / 2;
+        side = 1;
       }
     }
     return (a + b) / 2;

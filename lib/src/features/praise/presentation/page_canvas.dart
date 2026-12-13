@@ -388,7 +388,7 @@ class PageComposer {
       p.join(
         appDir.path,
         BackgroundImageLibrary.pageImagesFolder,
-        'render_${await _cacheKey(elements, bg.color, bg.imagePath, paths, transparent: transparent)}.png',
+        'render_${await cacheKey(elements, bg.color, bg.imagePath, paths, transparent: transparent)}.png',
       ),
     );
     if (await file.exists()) return file.path;
@@ -424,7 +424,8 @@ class PageComposer {
     return file.path;
   }
 
-  static Future<String> _cacheKey(
+  @visibleForTesting
+  static Future<String> cacheKey(
     List<PageElement> elements,
     Color color,
     String? imagePath,
@@ -441,6 +442,16 @@ class PageComposer {
           if (transparent) 'transparent': true,
         }),
       );
+    // 특수 모양은 정의(에셋)가 바뀌면 같은 요소도 모양이 달라진다. 쓰는 프리셋 정의만 싣는다
+    // (특수 모양이 없는 페이지의 키는 예전 그대로).
+    final presets = {
+      for (final e in elements)
+        if (e is PageShapeElement && e.geometry?.preset != null)
+          e.geometry!.preset!,
+    }.toList()..sort();
+    for (final name in presets) {
+      buffer.write('|$name:${PresetShapes.definitionText(name) ?? '-'}');
+    }
     for (final path in paths.toSet()) {
       final file = File(path);
       if (await file.exists()) {

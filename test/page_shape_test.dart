@@ -633,6 +633,18 @@ void main() {
       expect(shape.rect.height, closeTo(0.25, 1e-9));
     });
 
+    testWidgets('정의를 못 읽었으면 기본 도형만 보인다', (tester) async {
+      final original = File(PresetShapes.assetPath).readAsStringSync();
+      PresetShapes.loadFromString('{}');
+      addTearDown(() => PresetShapes.loadFromString(original));
+      await _open(tester, elements: const []);
+      await tester.tap(find.byTooltip('도형 넣기'));
+      await tester.pumpAndSettle();
+      expect(find.text('기본 도형'), findsOneWidget);
+      expect(find.text('말풍선'), findsNothing);
+      expect(find.text('구름·별'), findsNothing);
+    });
+
     testWidgets('별은 격자에서 넣고 글 편집에 안 들어간다, 화면 정사각형', (tester) async {
       final h = await _open(tester, elements: const []);
       await tester.tap(find.byTooltip('도형 넣기'));
