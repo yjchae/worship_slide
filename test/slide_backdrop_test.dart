@@ -158,4 +158,21 @@ void main() {
     final other = await tester.runAsync(() => renderer.render(_page('다른 가사')));
     expect(other, isNot(path));
   });
+
+  test('편집 페이지 투명 PNG 는 가사 PNG 폴더로 복사해 쓴다(같은 그림은 한 번만)', () async {
+    final dir = Directory.systemTemp.createTempSync('overlay_adopt');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final pages = Directory('${dir.path}/page_images')..createSync();
+    final overlays = Directory('${dir.path}/overlays');
+    final renderer = LyricsOverlayRenderer(directory: () async => overlays);
+    final source = File('${pages.path}/render_abc.png')
+      ..writeAsBytesSync([1, 2, 3]);
+
+    final path = await renderer.adopt(source.path);
+    expect(path, isNotNull);
+    expect(File(path!).parent.path, overlays.path);
+    expect(File(path).readAsBytesSync(), [1, 2, 3]);
+    expect(await renderer.adopt(source.path), path);
+    expect(await renderer.adopt('${pages.path}/none.png'), isNull);
+  });
 }

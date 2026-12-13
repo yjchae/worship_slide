@@ -275,12 +275,19 @@ class PageComposer {
       : (color: style.backgroundColor, imagePath: style.backgroundImagePath);
 
   /// 구운 PNG 경로. 같은 내용이 이미 있으면 굽지 않고 그 경로를 준다.
+  ///
+  /// [transparent] 면 배경(색·그림) 없이 요소만 투명 바탕에 굽는다 — 배경 영상을 건 편집 페이지.
+  /// 발표 창은 그 PNG 를 영상 위에 얹고, 미리보기·PPTX·영상이 없을 때는 그림 페이지처럼
+  /// 항목 배경(색·그림) 위에 얹혀 평소와 같게 보인다.
   Future<String> compose({
     required List<PageElement> elements,
     SlideBackground? background,
     required ExportStyle style,
+    bool transparent = false,
   }) async {
-    final bg = backgroundOf(background, style);
+    final ({Color color, String? imagePath}) bg = transparent
+        ? (color: const Color(0x00000000), imagePath: null)
+        : backgroundOf(background, style);
     final paths = [
       for (final e in elements)
         if (e is PageImageElement) e.path,
@@ -291,7 +298,7 @@ class PageComposer {
       p.join(
         appDir.path,
         BackgroundImageLibrary.pageImagesFolder,
-        'render_${await _cacheKey(elements, bg.color, bg.imagePath, paths)}.png',
+        'render_${await _cacheKey(elements, bg.color, bg.imagePath, paths, transparent: transparent)}.png',
       ),
     );
     if (await file.exists()) return file.path;
@@ -331,14 +338,17 @@ class PageComposer {
     List<PageElement> elements,
     Color color,
     String? imagePath,
-    List<String> paths,
-  ) async {
+    List<String> paths, {
+    bool transparent = false,
+  }) async {
     final buffer = StringBuffer('v$_renderVersion|')
       ..write(
         jsonEncode({
           'elements': [for (final e in elements) e.toJson()],
           'background_color': colorToHex(color),
           'background_image_path': imagePath,
+          // colorToHex 는 투명도를 버린다. 불투명 페이지의 키는 예전 그대로 두려고 투명일 때만 싣는다.
+          if (transparent) 'transparent': true,
         }),
       );
     for (final path in paths.toSet()) {

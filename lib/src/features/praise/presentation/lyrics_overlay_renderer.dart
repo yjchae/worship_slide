@@ -58,7 +58,41 @@ class LyricsOverlayRenderer {
   final _done = <String, String>{};
 
   /// 이번 실행에서 이미 구운 페이지인지(기다리지 않고 바로 보낼 수 있는지).
-  bool isCached(SlidePageData page) => _done.containsKey(_keyOf(page));
+  bool isCached(SlidePageData page) => page.backdrop != null &&
+          page.imagePath != null
+      ? _adopted.containsKey(page.imagePath)
+      : _done.containsKey(_keyOf(page));
+
+  // 이번 실행에서 가져다 둔 그림 → 이 폴더 안 사본.
+  final _adopted = <String, String>{};
+
+  /// 이미 구운 투명 PNG [source](배경 영상을 건 슬라이드 편집 페이지)를 이 폴더로 복사한 경로.
+  /// 발표 창 Windows 레이어는 처음 띄울 때 연결한 폴더 하나만 읽어서, 가사 PNG 와 같은 폴더에 둔다.
+  /// 못 복사하면 null(발표 창은 평소 그림 페이지를 낸다).
+  Future<String?> adopt(String source) async {
+    final done = _adopted[source];
+    if (done != null) return done;
+    try {
+      final from = File(source);
+      if (!await from.exists()) return null;
+      final dir = await _ensureDir();
+      final file = File(
+        p.join(dir.path, 'ov_p_${fnvHex(utf8.encode(source))}.png'),
+      );
+      // 같은 경로라도 다시 구워졌을 수 있다 — 편집 페이지 이름은 내용 해시라 실제로는 같다.
+      if (!await file.exists()) {
+        await atomicWrite(
+          file,
+          (temp) => from.copy(temp.path),
+          overwrite: false,
+        );
+      }
+      return _adopted[source] = file.path;
+    } catch (e, st) {
+      await AppLogger.instance.error('[overlay] 편집 페이지 PNG 복사 실패', e, st);
+      return null;
+    }
+  }
 
   /// [page] 의 가사 PNG 경로. 굽지 못하면 null(발표 창은 평소 슬라이드를 낸다).
   /// 같은 페이지를 동시에 여러 번 불러도 한 번만 굽는다.
