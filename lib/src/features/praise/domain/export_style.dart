@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 final RegExp _hexColorPattern = RegExp(r'^[0-9A-F]{6}$');
 
 String colorToHex(Color color) =>
-    '#${color.toARGB32().toRadixString(16).substring(2).toUpperCase()}';
+    '#${color.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
 
 Color? tryParseHexColor(String? value) {
   if (value == null) return null;
