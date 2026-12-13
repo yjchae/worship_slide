@@ -1848,8 +1848,8 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     String head(String t) => t.length > 20 ? t.substring(0, 20) : t;
     return Semantics(
       label: switch (e) {
-        PageShapeElement(:final kind, :final text) =>
-          '도형: ${kind.label}${text.trim().isEmpty ? '' : ' ${head(text)}'}',
+        PageShapeElement(:final shapeLabel, :final text) =>
+          '도형: $shapeLabel${text.trim().isEmpty ? '' : ' ${head(text)}'}',
         PageImageElement(:final path) =>
           '그림: ${BackgroundImageLibrary.displayName(path)}',
         PageTextElement(:final text) => '글 상자: ${head(text)}',
@@ -2175,8 +2175,8 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                   ],
                   ..._backgroundProperties(cs, label),
                 ],
-                PageShapeElement(:final kind) => [
-                  Text(kind.label, style: label),
+                PageShapeElement(:final kind, :final shapeLabel) => [
+                  Text(shapeLabel, style: label),
                   const SizedBox(height: 12),
                   ..._rectProperties(e, label),
                   const SizedBox(height: 12),
@@ -2402,15 +2402,22 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     ),
   ];
 
-  /// 굽기와 같은 글자 배치(1920x1080)로 재서 상자(도형은 안쪽 여백 뺀) 높이를 넘는지.
+  /// 굽기와 같은 글자 배치(1920x1080)로 재서 상자(도형은 안쪽 여백 뺀, 특수 모양은 글 영역) 높이를 넘는지.
   bool _textOverflows(PageTextElement e) {
     if (e.text.isEmpty || !e.holdsText) return false;
     final shape = e is PageShapeElement;
     const k = PageCanvas.fontScale;
     final insetH = shape ? PageShapeElement.textInsetH * k * 2 : 0.0;
     final insetV = shape ? PageShapeElement.textInsetV * k * 2 : 0.0;
-    return measurePageText(e, k, e.rect.width * PageCanvas.width - insetH) >
-        e.rect.height * PageCanvas.height - insetV + 0.5;
+    var box = Size(
+      e.rect.width * PageCanvas.width,
+      e.rect.height * PageCanvas.height,
+    );
+    if (e is PageShapeElement && e.geometry != null) {
+      box = e.geometry!.outline(box)?.textRect.size ?? box;
+    }
+    return measurePageText(e, k, box.width - insetH) >
+        box.height - insetV + 0.5;
   }
 
   List<Widget> _imageProperties(

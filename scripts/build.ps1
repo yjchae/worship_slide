@@ -57,7 +57,8 @@ Invoke-Checked ".venv\Scripts\python.exe" @(
     "--name",
     "ppt_tool",
     "--add-data=$projectRoot\assets\fonts\Pretendard-Bold.ttf;fonts",
-    "--add-data=$projectRoot\assets\fonts\Pretendard-Regular.ttf;fonts"
+    "--add-data=$projectRoot\assets\fonts\Pretendard-Regular.ttf;fonts",
+    "--add-data=$projectRoot\assets\shapes\preset_shapes.json;shapes"
 )
 
 if (-not (Test-Path "python\ppt_tool\ppt_tool.exe")) {

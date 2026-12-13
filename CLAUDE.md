@@ -38,6 +38,7 @@ flutter test test/thumb_click_test.dart # 썸네일 원클릭=고르기·더블�
 flutter test test/page_image_test.dart # 슬라이드 편집 페이지: 요소 JSON·clamp·배경 page_elements·.wsconti 경로·화면 밖 PNG 굽기
 flutter test test/page_rich_text_test.dart # 글 상자 글 줄 모델(Delta → 줄): 색 8자리·bold·글머리·번호·깨진 rich·저장 정규화·상자째 서식·모르는 요소 왕복
 flutter test test/page_editor_test.dart # 슬라이드 편집 창: 손잡이·되돌리기·자동 이름·틀·캔버스 안 편집(더블클릭·Enter/F2·글자 키·Esc)·리본 서식·여러 개 고르기·순서
+flutter test test/shape_geometry_test.dart test/page_geom_test.dart # PPT 특수 모양(말풍선·구름·별·custGeom): 정의 수식 엔진(187종·꼬리·글 영역·호 각도·뒤집기) + geom 요소 JSON 왕복·모르는 프리셋 보존·굽기 픽셀(상자 밖 꼬리)·글 영역·편집 창 글 고치기
 flutter test test/page_shape_test.dart # 편집 페이지 도형: shape JSON 왕복·틀린 값·선 높이 0·끝점 flip·valign 없는 옛 JSON·굽기 픽셀·도형 넣기/서식/안 글·선 끝점 손잡이·범위 고르기·맞춤
 flutter test test/page_text_layout_test.dart # 캔버스 안 편집기(Quill)와 굽기(PageTextBlock) 줄 배치 일치: 24·40·96pt × Pretendard·나눔명조 × 정렬 × 목록
 flutter test test/page_template_test.dart # 페이지 틀: JSON 왕복·깨진 항목·기본 3개·그림 없으면 색만·틀 배경 입히기
@@ -64,7 +65,7 @@ python3 python/test_sheet_lyrics.py      # 악보 가사 추출 self-check (Tess
 python3 python/test_media.py             # PPT 안 동영상 꺼내기 self-check (LibreOffice 불필요)
 python3 python/test_clipboard.py         # 편집 페이지 클립보드 그림(`clipboard` 명령) self-check
 python3 python/test_eot_font.py [pptx]   # PPT 심은 글꼴(EOT/MTX) 풀기 self-check (pptx 를 주면 실제 글꼴까지 풀어 본다)
-python3 python/test_pptx_layout.py       # PPT → 편집 페이지 요소(layout 명령) self-check — 진행 줄·SIGTERM 자식 정리·애니메이션 클릭 단계(appear·steps·anim_lost)·A/B판 잘라 내기 포함 (LibreOffice 없으면 두 번 굽기만 skip)
+python3 python/test_pptx_layout.py       # PPT → 편집 페이지 요소(layout 명령) self-check — 특수 모양(geom)·진행 줄·SIGTERM 자식 정리·애니메이션 클릭 단계(appear·steps·anim_lost)·A/B판 잘라 내기 포함 (LibreOffice 없으면 두 번 굽기만 skip)
 
 # 배포용 전체 빌드 (PyInstaller + Flutter 릴리즈 + dist/ 구성)
 ./scripts/build.sh    # macOS
@@ -121,7 +122,8 @@ lib/
       lyrics_text.dart               -- normalizeEditableLyrics(가사 편집 글 정규화, lyrics_page_grid 가 다시 내보냄)
       export_style.dart              -- ExportStyle (가사/성경 각각의 색·크기·정렬·제목 표시 등)
       slide_background.dart          -- SlideBackground (콘티 항목 하나만 배경을 다르게, 편집 페이지 요소 page_elements)
-      page_element.dart              -- 슬라이드 편집 페이지 요소 PageElement(그림·글 상자·도형 PageShapeElement·모르는 종류 보존 PageUnknownElement)
+      page_element.dart              -- 슬라이드 편집 페이지 요소 PageElement(그림·글 상자·도형 PageShapeElement(+특수 모양 PageGeometry)·모르는 종류 보존 PageUnknownElement)
+      shape_geometry.dart            -- PPT 도형 정의 수식 엔진(evaluateShape → 외곽선·글 영역) + 프리셋 정의 PresetShapes(assets/shapes/preset_shapes.json)
       offering_design.dart           -- OfferingDesign (헌금송 배경·계좌·색·크기·띠 높낮이)
       staging_item.dart              -- sealed StagingItem: Song / Bible / Image / Blank
       worship_conti.dart             -- 콘티 모델
@@ -710,6 +712,14 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
     사각형·둥근 사각형·타원은 더블클릭·Enter·F2 로 안에 글, 선·화살표는 두 번 누름 인식기를 안 단다(달면 빠른 두 번 누름이 고르기를 푼다) — 양 끝 손잡이 2개(`_lineHandles`), 덮개는 16px 로 넓히고 선에서 8px 안만 누름(`_LineHitPainter`). 크기 손잡이는 도형이면 Shift = 비율 고정(그림은 반대).
     빈 곳 끌기 = 범위로 고르기(`PageCanvas` 를 감싼 GestureDetector, `DragStartBehavior.down`, 걸친 요소 `pageElementsInRange`, Shift/⌘·Ctrl = 더하기, 편집 중엔 꺼서 글자 고르기와 안 겹침). 콘티 목록 둘째 줄·틀 목록은 도형 수를 따로 센다.
     옛 앱(1단계 이전)은 도형을 버리고 1단계 앱은 `PageUnknownElement` 로 보존한다(편집 창엔 안 보임). 회전·반지름 손잡이·끌어서 그리기·45° 붙이기는 없다
+  - **특수 모양** (기획 `planning/ppt-element-import/`, 1차): PPT 의 말풍선·구름·별 등 프리셋(187종)과 자유 경로(custGeom)를 **모양 그대로 그리고 안의 글을 고칠 수 있는 요소**로 가져온다.
+    같은 `PageShapeElement` 에 `geometry`(`PageGeometry`)만 더했고 JSON 은 **type `geom`**(`shape`·`radius` 대신 `geom: {preset, adj}` 또는 `{custom: 정의}`, 나머지 키는 도형과 같다) — 지금 배포판(2단계)은 모르는 `shape` 값을 사각형으로 굳히므로 새 type 으로 둬 `PageUnknownElement` 로 보존되게 했다.
+    `geom` 은 읽은 JSON 그대로(`PageGeometry.raw`) 되돌려 써서 이 판이 모르는 프리셋 이름도 지우지 않는다(모양만 안 그림). `geom` 이 깨졌으면 `PageUnknownElement`.
+    모양 계산은 `domain/shape_geometry.dart` `evaluateShape`(ECMA-376 DrawingML 수식 17종, 결과 캐시) → 외곽선 경로 + 글 영역. **`arcTo` 각도는 '보이는 각도'라 경로 자기 좌표의 반지름으로 타원 매개변수 각으로 바꾼 뒤 늘인다**(안 그러면 타원 말풍선·구름이 어긋난다).
+    프리셋 정의는 `assets/shapes/preset_shapes.json`(`scripts/make_preset_shapes.py` 가 ECMA `presetShapeDefinitions.xml` 에서 만든다, Python 공용 `python/drawing_geometry.py`) — `main.dart`·굽기 전(`PageComposer.compose`)에 `PresetShapes.ensureLoaded()`. 못 읽으면 그 도형만 안 보인다.
+    그리기 = `PageShapePainter._paintGeometry`(채우기 → 선, 선은 PowerPoint 처럼 **경로 가운데**, 경로 fill 모드 lighten/darken 은 흰·검정 섞기 어림) + 글은 정의의 글 영역(`textRect`) 안 + 기존 안쪽 여백. 꼬리처럼 **상자 밖으로 나간 부분도 자르지 않는다**(`Clip.none`, 슬라이드 경계에서만 잘림).
+    flip 은 경로·글 영역 자리만 뒤집고 글자는 안 뒤집는다. 넘침 경고도 글 영역 기준. 고르기·누름·범위·맞춤은 **상자 기준**(꼬리는 안 잡힌다). 새로 그리기·노란 조절 손잡이는 2차
+    가져오기(`pptx_layout.py` `_geometry_spec`·`_as_geom`): 채우기·선이 지금 규칙(단색·실선)이고 회전 없고 앱 에셋에 있는 프리셋(`_PRESETS`)이거나 custGeom 이면 `geom`, 아니면 예전처럼 `dropped`(rotated·fill·line·geometry). PyInstaller 는 JSON 을 `shapes/` 로 싣는다(build.sh·ps1)
   - 항목은 `ImageStagingItem(imagePaths: [구운 PNG…], sourceName: 페이지 이름, sourcePath: null)` — 복사·옮기기·저장·PPTX(그림 한 장씩)는 손댈 게 없고 옛 앱에서도 보인다
   - **클릭 단계(애니메이션, 기획 `.claude-office/work/20261125-0002-ppt-anim-import/`, 사라짐 `…/20261125-0059-ppt-anim-exit/`)**: 요소마다 `appear`(0 = 처음부터, 1..30 = 몇 번째 클릭)와
     `disappear`(0 = 끝까지 보임, 아니면 appear 보다 큰 클릭 번호, 상한 30 — 틀린 값·appear 이하는 읽을 때 0). 둘 다 JSON 0 이면 키 없음 — 옛 JSON·굽기 캐시 키 그대로, 옛 앱은 disappear 를 모르고 끝까지 보인다.

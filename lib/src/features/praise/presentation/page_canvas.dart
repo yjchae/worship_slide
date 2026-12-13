@@ -12,6 +12,7 @@ import '../data/background_image_library.dart';
 import '../data/fnv_hash.dart';
 import '../domain/export_style.dart';
 import '../domain/page_element.dart';
+import '../domain/shape_geometry.dart';
 import 'page_rich_text.dart';
 import '../domain/slide_background.dart';
 import 'lyrics_overlay_renderer.dart';
@@ -105,7 +106,43 @@ class PageCanvas extends StatelessWidget {
   }
 
   /// 채우기 → 테두리, 그 위 안쪽 여백 안에 글(선·화살표는 글 없음).
-  Widget _shape(PageShapeElement e) => Stack(
+  /// 특수 모양(말풍선 등)은 정의의 글 영역 안에 놓고, 꼬리처럼 상자 밖으로 나간 부분도 자르지 않는다.
+  Widget _shape(PageShapeElement e) {
+    if (e.geometry case final geometry?) {
+      return LayoutBuilder(
+        builder: (context, box) {
+          final size = box.biggest;
+          final outline = geometry.outline(
+            size,
+            flipH: e.flipH,
+            flipV: e.flipV,
+          );
+          final text = outline?.textRect ?? Offset.zero & size;
+          return Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned.fill(
+                child: CustomPaint(painter: PageShapePainter(e, fontScale)),
+              ),
+              Positioned.fromRect(
+                rect: text,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: PageShapeElement.textInsetH * fontScale,
+                    vertical: PageShapeElement.textInsetV * fontScale,
+                  ),
+                  child: _text(e),
+                ),
+              ),
+            ],
+          );
+        },
+      );
+    }
+    return _basicShape(e);
+  }
+
+  Widget _basicShape(PageShapeElement e) => Stack(
     fit: StackFit.expand,
     children: [
       CustomPaint(painter: PageShapePainter(e, fontScale)),
@@ -148,6 +185,10 @@ class PageShapePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final e = shape;
+    if (e.geometry != null) {
+      _paintGeometry(canvas, size);
+      return;
+    }
     final width = e.strokeWidth * scale;
     final stroke = e.stroke != null && width > 0
         ? (Paint()
@@ -201,6 +242,51 @@ class PageShapePainter extends CustomPainter {
     }
     if (stroke != null) draw(inset, stroke);
   }
+
+  /// 특수 모양: 정의 경로를 채우고(경로마다 명암 모드) 선은 PowerPoint 처럼 경로 가운데에 긋는다.
+  /// 정의를 아직 못 읽었으면 아무것도 안 그린다(굽기는 읽은 뒤에 한다).
+  void _paintGeometry(Canvas canvas, Size size) {
+    final e = shape;
+    final outline = e.geometry!.outline(size, flipH: e.flipH, flipV: e.flipV);
+    if (outline == null) return;
+    final width = e.strokeWidth * scale;
+    final stroke = e.stroke != null && width > 0
+        ? (Paint()
+            ..color = e.stroke!
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = width
+            ..strokeJoin = StrokeJoin.round
+            ..isAntiAlias = true)
+        : null;
+    if (e.fill case final fill?) {
+      for (final p in outline.paths) {
+        final color = shadeFill(fill, p.fill);
+        if (color == null) continue;
+        canvas.drawPath(
+          p.path,
+          Paint()
+            ..color = color.withValues(alpha: e.fillAlpha)
+            ..isAntiAlias = true,
+        );
+      }
+    }
+    if (stroke != null) {
+      for (final p in outline.paths) {
+        if (p.stroke) canvas.drawPath(p.path, stroke);
+      }
+    }
+  }
+
+  /// 경로 채우기 모드 → 칠할 색(null = 안 칠함). 밝게·어둡게는 흰색·검정을 섞어 어림한다
+  /// (PowerPoint 실제 비율은 미확인 — 입체 도형의 면이라 말풍선엔 없다).
+  static Color? shadeFill(Color fill, ShapeFillMode mode) => switch (mode) {
+    ShapeFillMode.none => null,
+    ShapeFillMode.norm => fill,
+    ShapeFillMode.lighten => Color.lerp(fill, const Color(0xFFFFFFFF), 0.4),
+    ShapeFillMode.lightenLess => Color.lerp(fill, const Color(0xFFFFFFFF), 0.2),
+    ShapeFillMode.darken => Color.lerp(fill, const Color(0xFF000000), 0.4),
+    ShapeFillMode.darkenLess => Color.lerp(fill, const Color(0xFF000000), 0.2),
+  };
 
   @override
   bool shouldRepaint(PageShapePainter old) =>
@@ -293,6 +379,10 @@ class PageComposer {
         if (e is PageImageElement) e.path,
       ?bg.imagePath,
     ];
+    // 특수 모양 정의를 읽기 전에 구우면 모양 없는 PNG 가 캐시에 남는다.
+    if (elements.any((e) => e is PageShapeElement && e.geometry != null)) {
+      await PresetShapes.ensureLoaded();
+    }
     final appDir = await getApplicationSupportDirectory();
     final file = File(
       p.join(

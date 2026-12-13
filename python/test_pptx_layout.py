@@ -30,6 +30,7 @@ A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 TEXT_KEYS = {"type", "id", "rect", "text", "font_size", "color", "bold", "align", "font_family"}
 SHAPE_KEYS = TEXT_KEYS | {"shape", "fill", "fill_alpha", "stroke", "stroke_width", "radius", "flip_h", "flip_v", "valign"}
 IMAGE_KEYS = {"type", "id", "rect", "path"}
+GEOM_KEYS = (SHAPE_KEYS - {"shape", "radius"}) | {"geom"}  # 특수 모양(말풍선 등)
 
 
 def close(a, b, tol=0.002):
@@ -315,7 +316,7 @@ def check_main(result, tmp):
     for s in slides:
         assert s["steps"] == 1 and "anim_lost" not in s, s  # 애니메이션 없는 슬라이드는 steps 만 더해진다
         for e in s["elements"]:
-            keys = {"text": TEXT_KEYS, "shape": SHAPE_KEYS, "image": IMAGE_KEYS}[e["type"]]
+            keys = {"text": TEXT_KEYS, "shape": SHAPE_KEYS, "image": IMAGE_KEYS, "geom": GEOM_KEYS}[e["type"]]
             assert keys <= set(e) <= keys | {"rich", "valign"}, (e["type"], set(e) ^ keys)
 
     s1 = slides[0]
@@ -386,6 +387,74 @@ def check_baked(result):
     bg2 = slides[1]["background_png"]
     assert near(px(bg2, 2, 1.5), colors[2]), "요소로 바꾼 빨간 사각형이 배경에 남았다"
     assert near(px(bg2, 9, 5.5), (0xFF, 0xFF, 0x00)), "회전 도형은 배경에 남아야 한다"
+
+
+def make_geom(path, picture):
+    """말풍선·구름·별·자유 경로 + 요소가 못 되는 것(회전·그라데이션·모르는 프리셋) + 그룹·사진 위 말풍선."""
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    blank = prs.slide_layouts[6]
+    s1 = prs.slides.add_slide(blank)
+    solid_bg(s1, "102030")
+    oval = solid_shape(s1, MSO_SHAPE.OVAL_CALLOUT, 0.5, 0.5, 4, 2.5, "EEEEEE")
+    oval.adjustments[0], oval.adjustments[1] = -0.4, 0.8
+    oval.text_frame.text = "말풍선 안 글"
+    oval.line.color.rgb = RGBColor(0, 0, 0)
+    solid_shape(s1, MSO_SHAPE.CLOUD_CALLOUT, 5, 0.5, 3.5, 2.5, "FFFFFF").text_frame.text = "구름"
+    solid_shape(s1, MSO_SHAPE.STAR_5_POINT, 9.5, 0.5, 3, 3, "FFD700")
+    tri = s1.shapes.build_freeform(1, 6.5, scale=Inches(1))  # 시작점도 배율 단위(인치)
+    tri.add_line_segments([(1, -2), (2, 0)], close=True)
+    free = tri.convert_to_shape()
+    free.fill.solid()
+    free.fill.fore_color.rgb = RGBColor(0, 0x80, 0)
+    rotated = solid_shape(s1, MSO_SHAPE.RECTANGULAR_CALLOUT, 4, 4, 2, 1, "FF0000")
+    rotated.rotation = 20
+    grad = s1.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGULAR_CALLOUT, Inches(7), Inches(4), Inches(2), Inches(1))
+    grad.fill.gradient()
+    future = solid_shape(s1, MSO_SHAPE.RECTANGLE, 10, 4, 1, 1, "00FFFF")
+    future._element.spPr.find(qn("a:prstGeom")).set("prst", "futureShape")
+    # 2: 말풍선이 든 그룹, 사진 위 말풍선(예전엔 말풍선이 배경이 되며 사진까지 덮여 배경으로 갔다)
+    s2 = prs.slides.add_slide(blank)
+    solid_bg(s2, "203040")
+    group = s2.shapes.add_group_shape()
+    solid_shape(group.shapes, MSO_SHAPE.RECTANGLE, 1, 1, 1, 1, "FF00FF")
+    solid_shape(group.shapes, MSO_SHAPE.RECTANGULAR_CALLOUT, 3, 1, 2, 1, "00FFFF").text_frame.text = "그룹"
+    s2.shapes.add_picture(str(picture), Inches(7), Inches(1), Inches(4), Inches(3))
+    solid_shape(s2, MSO_SHAPE.ROUNDED_RECTANGULAR_CALLOUT, 8, 1.5, 2, 1, "FFFFFF").text_frame.text = "사진 위"
+    prs.save(str(path))
+
+
+def check_geom(result):
+    s1, s2 = result["slides"]
+    for s in (s1, s2):
+        for e in s["elements"]:
+            if e["type"] == "geom":
+                assert GEOM_KEYS <= set(e) <= GEOM_KEYS | {"rich"}, set(e) ^ GEOM_KEYS
+    geoms = [e for e in s1["elements"] if e["type"] == "geom"]
+    assert [e["geom"].get("preset") for e in geoms] == ["wedgeEllipseCallout", "cloudCallout", "star5", None], geoms
+    oval, cloud, star, free = geoms
+    assert oval["geom"]["adj"] == {"adj1": -40000, "adj2": 80000}, oval["geom"]
+    assert oval["text"] == "말풍선 안 글" and oval["fill"] == "#EEEEEE" and oval["stroke"] == "#000000"
+    assert cloud["text"] == "구름" and "adj" not in cloud["geom"]
+    assert star["fill"] == "#FFD700" and star["text"] == ""
+    custom = free["geom"]["custom"]
+    assert custom["paths"][0]["cmds"][0][0] == "M" and len(custom["paths"][0]["cmds"]) == 4, custom
+    assert free["fill"] == "#008000"
+    assert close(oval["rect"][0], 0.5 / 13.333) and close(oval["rect"][2], 4 / 13.333)
+    assert s1["dropped"] == {"rotated": 1, "fill": 1, "geometry": 1}, s1["dropped"]
+    kinds = [e["type"] for e in s2["elements"]]
+    assert kinds == ["shape", "geom", "image", "geom"], kinds  # 그룹 자식 둘 → 사진 → 말풍선, 겹침 순서 그대로
+    assert s2["dropped"] == {}, s2["dropped"]
+
+
+def check_geom_baked(result):
+    """요소가 된 말풍선은 배경에서 지워지고, 회전 말풍선은 남는다."""
+    s1 = result["slides"][0]
+    with Image.open(s1["background_png"]) as bg:
+        def px(x_in, y_in):
+            return bg.getpixel((round(x_in / 13.333 * 1920), round(y_in / 7.5 * 1080)))[:3]
+        assert all(abs(v - w) <= 6 for v, w in zip(px(2.5, 1.75), (0x10, 0x20, 0x30))), "말풍선이 배경에 남았다"
+        assert px(5, 4.5)[0] > 200, "회전 말풍선은 배경에 남아야 한다"
 
 
 def check_sizes(tmp, bake):
@@ -491,6 +560,10 @@ def main():
         bake = ppt_tool._convert_to_pdf if can_bake else None
         result = pptx_layout.layout_presentation(sample, tmp / "out", bake)
         check_main(result, tmp)
+        geom = tmp / "geom.pptx"
+        make_geom(geom, picture)
+        geom_result = pptx_layout.layout_presentation(geom, tmp / "out_geom", bake)
+        check_geom(geom_result)
         check_sizes(tmp, bake)
         check_font_names()
         check_progress(sample, tmp)
@@ -506,6 +579,7 @@ def main():
             check_anim_baked(s6)
             check_exit_baked(s8)
             check_baked(result)
+            check_geom_baked(geom_result)
             via_command = ppt_tool.layout_presentation(sample, tmp / "out_cmd")
             assert "error" not in via_command and len(via_command["slides"]) == 5
             print("ok (두 번 굽기 포함)")
