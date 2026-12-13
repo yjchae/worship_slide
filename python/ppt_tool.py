@@ -842,8 +842,9 @@ def _paragraph_range(shape_target):
 def _click_steps(slide_root, with_kind=False):
     """메인 시퀀스를 클릭 단위로 끊는다 → [[(entr|exit, spid, 문단들|None), ...], ...]
 
-    with_kind=True 면 묶음마다 (첫 효과의 nodeType, 효과들) — 편집 페이지 가져오기(pptx_layout)가
-    첫 묶음이 클릭 없이 시작(withEffect·afterEffect)하는지 본다."""
+    with_kind=True 면 묶음마다 (첫 효과의 nodeType, 효과들, 묶음 p:par) — 편집 페이지 가져오기(pptx_layout)가
+    첫 묶음이 클릭 없이 시작(withEffect·afterEffect)하는지 보고 효과 속성(길이·지연·동작)을 읽는다. 이때 효과는
+    (presetClass, spid, 문단들|None, 효과 cTn) 이고 강조·경로 효과도 담는다(셈용)."""
     timing = slide_root.find(_p("timing"))
     if timing is None:
         return []
@@ -867,14 +868,20 @@ def _click_steps(slide_root, with_kind=False):
             preset = node.get("presetClass")
             if preset and kind is None:
                 kind = node.get("nodeType")
-            if preset not in ("entr", "exit"):
+            if preset not in ("entr", "exit") and not (with_kind and preset):
                 continue
+            seen = set()
             for target in node.iter(_p("spTgt")):
                 spid = target.get("spid")
-                if spid:
+                if not spid:
+                    continue
+                if not with_kind:
                     effects.append((preset, spid, _paragraph_range(target)))
+                elif spid not in seen:  # 동작마다 같은 대상이 다시 나온다
+                    seen.add(spid)
+                    effects.append((preset, spid, _paragraph_range(target), node))
         if effects:
-            steps.append((kind, effects) if with_kind else effects)
+            steps.append((kind, effects, click_group) if with_kind else effects)
     return steps
 
 

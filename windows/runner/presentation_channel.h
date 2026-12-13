@@ -69,6 +69,11 @@ class PresentationChannel {
   void PaintBackgroundImage(HDC hdc, int w, int h) const;
   void PaintImage(HDC hdc, int w, int h) const;
   void PaintPointer(HDC hdc, int w, int h) const;
+  // 편집 페이지 클릭 단계 효과(Dart SlidePageData.anim, 기획 planning/ppt-animation/plan.md).
+  // 재생하는 동안 바탕 그림 위에 움직이는 요소 층을 그리고, 끝나면 단계 그림(image_path) 그대로.
+  void PaintAnim(HDC hdc, int w, int h) const;
+  void StartAnim(const flutter::EncodableMap& anim);
+  void StopAnim();
   // 확대 변환(px 기준). 확대가 꺼져 있으면 false. 이미지 슬라이드는 레터박스 안쪽
   // 사각형을 기준으로 잡아 발표자 미리보기와 같은 영역이 나오게 한다.
   bool ZoomTransform(int w, int h, float* scale, float* tx, float* ty) const;
@@ -106,6 +111,23 @@ class PresentationChannel {
   // 배경 이미지도 같은 이유로 캐시한다. 슬라이드 이미지와 동시에 쓰일 수 있어 따로 둔다.
   mutable std::unique_ptr<Gdiplus::Image> bg_image_cache_;
   mutable std::wstring bg_image_cache_path_;
+  struct AnimFx {
+    std::string t, shape, dir;
+    double off[2] = {0.0, 0.0};  // move: 화면 비율 차이, scale: 배율, rot: off[0] 도
+  };
+  struct AnimLayer {
+    std::unique_ptr<Gdiplus::Image> image;  // 슬라이드 전체 크기 투명 PNG
+    double rect[4] = {0.0, 0.0, 1.0, 1.0};  // 요소 바깥 상자(0~1) — 자르기·회전·크기의 기준
+    bool out = false;
+    double start = 0.0, dur = 1.0;  // ms
+    int ease = 0;                   // 0 직선 1 천천히 시작 2 천천히 끝 3 둘 다
+    std::vector<AnimFx> fx;
+  };
+  std::unique_ptr<Gdiplus::Image> anim_base_;
+  std::vector<AnimLayer> anim_layers_;
+  ULONGLONG anim_t0_ = 0;
+  double anim_end_ = 0.0;
+  static constexpr UINT_PTR kAnimTimerId = 0x414E;  // 'AN'
   std::unique_ptr<Channel> cmd_;
   std::unique_ptr<Channel> main_;
   // 싱어용 화면(현재 + 다음 페이지). 관객 화면과 따로 뜨는 두 번째 창.

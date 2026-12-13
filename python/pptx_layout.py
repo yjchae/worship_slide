@@ -1041,48 +1041,213 @@ def _slide_title(slide):
     return None
 
 
-def _appear_steps(root, items):
-    """메인 시퀀스 → ({맨 위 도형 번호: (나타나는 단계, 사라지는 단계 | None)}, anim_lost 셈).
+def _appear_steps(root, items, box=None, scale=(1, 1)):
+    """메인 시퀀스 → ({맨 위 도형 번호: (나타나는 단계, 사라지는 단계 | None)}, anim_lost 셈, {번호: 효과 키}).
 
-    클릭 순서만 살린다(효과 종류·속도는 버림). 첫 묶음이 클릭 없이 시작(withEffect·afterEffect)하면 그 묶음은 단계 0
-    (처음부터). 나타남이 먼저면 그 단계에 나타나고(아니면 처음부터 보임), 그 뒤 첫 사라짐에 사라진다. 사라지는 단계 0 =
-    쉬는 장에선 한 번도 안 보임(자동 시작 묶음에서 사라짐·같은 클릭에 나타났다 사라짐) — 요소를 뺀다.
-    사라진 뒤 다시 나타남(끝까지 사라진 채)·문단 단위(상자째 첫 문단 단계, 문단 사라짐은 무시)·그룹 안 도형만 노린 것은 센다.
+    첫 묶음이 클릭 없이 시작(withEffect·afterEffect)하면 그 묶음은 단계 0(처음부터 — 효과는 슬라이드가 처음 보일 때),
+    중간 묶음이 클릭 없이 시작하면 앞 클릭에 합친다(PowerPoint 는 앞 묶음 뒤 저절로 재생). 나타남이 먼저면 그 단계에
+    나타나고(아니면 처음부터 보임), 그 뒤 첫 사라짐에 사라진다. 사라지는 단계 0 = 쉬는 장에선 한 번도 안 보임 — 요소를 뺀다.
+    사라진 뒤 다시 나타남(끝까지 사라진 채)·문단 단위(상자째 첫 문단 단계, 문단 사라짐은 무시)·그룹 안 도형만 노린 것·
+    강조·이동 경로·트리거는 센다. 효과 키(`anim_in`·`anim_out`, `_effect_spec`)는 box(번호 → 슬라이드 비율 상자)가 있을 때만.
     """
     import ppt_tool  # 늦은 import — ppt_tool 이 이 모듈을 부른다
 
     groups = ppt_tool._click_steps(root, with_kind=True)
     top = {ppt_tool._shape_id(el): n for n, el in enumerate(items)}
     nested = {ppt_tool._shape_id(c) for el in items if _local(el.tag) == "grpSp" for c in ppt_tool._iter_shapes(el)}
-    auto = 1 if groups and groups[0][0] != "clickEffect" else 0
     events, lost = {}, {}
-    for g, (_, effects) in enumerate(groups):
-        step = g + 1 - auto
-        for preset, spid, paragraphs in effects:
+    step, step_end, last_offset = -1, 0, 0
+    for kind, effects, group in groups:
+        for preset, spid, _, _ in effects:
+            if preset in ("emph", "path"):
+                lost.setdefault(preset, set()).add(spid)
+        effects = [e for e in effects if e[0] in ("entr", "exit")]
+        if not effects:
+            continue
+        if step < 0 or kind == "clickEffect":
+            step = step + 1 if step >= 0 else (1 if kind == "clickEffect" else 0)
+            offset = step_end = 0
+        else:  # 클릭 없이 앞 묶음에 이어짐 — 같은 단계, 앞 묶음 뒤(이전과 함께면 앞 묶음과 같이)
+            offset = last_offset if kind == "withEffect" else step_end
+        last_offset = offset
+        for preset, spid, paragraphs, node in effects:
+            start = offset + _start_delay(node, group)
+            step_end = max(step_end, start + _effect_dur(node))
             if spid in top:
                 if paragraphs is not None:
                     lost.setdefault("paragraph", set()).add(spid)
                     if preset == "exit":
                         continue
-                events.setdefault(top[spid], []).append((step, preset))
+                events.setdefault(top[spid], []).append((step, preset, node, start))
             elif spid in nested:
                 lost.setdefault("group_child", set()).add(spid)
-    steps = {}
+    trigger = sum(1 for seq in root.iter(f"{_P}cTn") if seq.get("nodeType") == "interactiveSeq"
+                  for c in seq.iter(f"{_P}cTn") if c.get("presetClass"))
+    if trigger:
+        lost["trigger"] = set(range(trigger))
+    steps, anims = {}, {}
     for n, evs in events.items():
         appear = evs[0][0] if evs[0][1] == "entr" else 0
         disappear = None
-        for step, preset in evs:
+        keys = {}
+        if evs[0][1] == "entr" and box:
+            keys["anim_in"] = _effect_spec(evs[0][2], evs[0][3], box(n), scale)
+        for step, preset, node, start in evs:
             if disappear is None and preset == "exit":
                 disappear = step if step > appear else 0
+                if disappear and box:
+                    keys["anim_out"] = _effect_spec(node, start, box(n), scale)
             elif disappear is not None and preset == "entr":
                 lost.setdefault("exit", set()).add(n)  # 다시 나타남 — 사라진 채로 둔다
                 break
         if appear or disappear is not None:
             steps[n] = (appear, disappear)
+        keys = {k: v for k, v in keys.items() if v}
+        if keys and disappear != 0:
+            anims[n] = keys
     if len({k for a, d in steps.values() for k in (a, d) if k}) > ppt_tool.ANIM_MAX_STEPS_PER_SLIDE:
         lost["too_many"] = set(steps)
-        steps = {}
-    return steps, {kind: len(v) for kind, v in lost.items()}
+        steps, anims = {}, {}
+    return steps, {kind: len(v) for kind, v in lost.items()}, anims
+
+
+# ── 효과 속성(길이·지연·동작) ─────────────────────────────────────────
+
+def _cond_delay(ctn):
+    cond = ctn.find(f"{_P}stCondLst/{_P}cond")
+    v = cond.get("delay") if cond is not None else None
+    return int(v) if v and v.lstrip("-").isdigit() else 0  # indefinite(클릭 기다림) = 0
+
+
+def _start_delay(node, group):
+    """효과 cTn 이 클릭 묶음 시작에서 몇 ms 뒤에 시작하는지 — 묶음 안 조상 cTn 의 지연을 다 더한다(이어서 실행 사슬)."""
+    stop = group.find(f"{_P}cTn")
+    total, x = 0, node
+    while x is not None and x is not stop and x is not group:
+        if x.tag == f"{_P}cTn":
+            total += _cond_delay(x)
+        x = x.getparent()
+    return total
+
+
+def _behaviors(node):
+    kids = node.find(f"{_P}childTnLst")
+    return [] if kids is None else [b for b in kids if b.find(f"{_P}cBhvr") is not None]
+
+
+def _effect_dur(node):
+    """효과 길이(ms) = 동작마다 (지연 + 길이) 중 가장 긴 것. indefinite 는 뺀다."""
+    end = 0
+    for b in _behaviors(node):
+        ctn = b.find(f"{_P}cBhvr/{_P}cTn")
+        dur = ctn.get("dur", "") if ctn is not None else ""
+        if dur.isdigit():
+            end = max(end, _cond_delay(ctn) + int(dur))
+    return end
+
+
+def _fmla(text, env):
+    """PowerPoint 값 수식(`#ppt_x+.1`, `0-#ppt_w/2`) → 숫자. 모르면 None. 사칙연산·괄호·몇 함수만(eval 안 씀)."""
+    import ast
+    import math
+
+    funcs = {"sin": math.sin, "cos": math.cos, "tan": math.tan, "abs": abs, "sqrt": math.sqrt, "min": min, "max": max}
+    ops = {ast.Add: lambda a, b: a + b, ast.Sub: lambda a, b: a - b, ast.Mult: lambda a, b: a * b,
+           ast.Div: lambda a, b: a / b, ast.Pow: lambda a, b: a ** b}
+
+    def ev(n):
+        if isinstance(n, ast.Expression):
+            return ev(n.body)
+        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)):
+            return float(n.value)
+        if isinstance(n, ast.Name) and n.id in env:
+            return env[n.id]
+        if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.USub, ast.UAdd)):
+            return -ev(n.operand) if isinstance(n.op, ast.USub) else ev(n.operand)
+        if isinstance(n, ast.BinOp) and type(n.op) in ops:
+            return ops[type(n.op)](ev(n.left), ev(n.right))
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in funcs:
+            return funcs[n.func.id](*[ev(a) for a in n.args])
+        raise ValueError(n)
+
+    try:
+        return ev(ast.parse(str(text).replace("#", "").replace("^", "**").strip(), mode="eval"))
+    except (SyntaxError, ValueError, TypeError, ZeroDivisionError, OverflowError):
+        return None
+
+
+def _anim_values(b, env):
+    """p:anim 의 키프레임 값(첫·끝). tavLst 가 없으면 from/to."""
+    vals = []
+    for tav in b.iter(f"{_P}tav"):
+        v = next((x.get("val") for x in tav.iter() if x.tag in (f"{_P}fltVal", f"{_P}strVal", f"{_P}intVal")), None)
+        vals.append(_fmla(v, env) if v is not None else None)
+    if not vals:
+        vals = [_fmla(b.get(k), env) if b.get(k) is not None else None for k in ("from", "to")]
+    return (vals[0], vals[-1]) if vals and vals[0] is not None and vals[-1] is not None else None
+
+
+def _effect_spec(node, start, box, scale):
+    """효과 cTn → `anim_in`/`anim_out` 값 {start, dur, fx, ease?, src} (계약 `planning/ppt-animation/plan.md` 6절).
+
+    fx 의 off = 효과 바깥 상태(나타내기 = 시작, 끝내기 = 끝): fade / clip(PowerPoint filter 이름·방향) /
+    move(캔버스 비율 차이) / scale(배율) / rot(도). 바로 나타나기(set 만, 지연 없음)는 None — 지금처럼 그 단계에 바로.
+    box = 슬라이드 비율 (x0, y0, x1, y1), scale = 슬라이드 비율 → 캔버스 비율.
+    ponytail: 키프레임은 첫·끝만(튕기기 같은 중간 값 버림), animMotion(경로)·animClr 무시.
+    """
+    import math
+
+    out = node.get("presetClass") == "exit"
+    x0, y0, x1, y1 = box if all(math.isfinite(v) for v in box) else (0, 0, 0, 0)  # 상자를 모름 — 이동·크기는 0 기준
+    env = {"ppt_x": (x0 + x1) / 2, "ppt_y": (y0 + y1) / 2, "ppt_w": x1 - x0, "ppt_h": y1 - y0}
+    fx, move, size = [], [0.0, 0.0], [1.0, 1.0]
+    for b in _behaviors(node):
+        tag = _local(b.tag)
+        attrs = [a.text for a in b.iter(f"{_P}attrName")]
+        if tag == "animEffect":
+            name = b.get("filter", "")
+            if name == "fade":
+                fx.append({"t": "fade"})
+            elif name:
+                shape, _, arg = name.partition("(")
+                fx.append({"t": "clip", "shape": shape.strip(), **({"dir": arg.rstrip(")")} if arg else {})})
+        elif tag == "anim" and attrs:
+            pair = _anim_values(b, env)
+            if pair is None:
+                continue
+            v = pair[-1] if out else pair[0]
+            a = attrs[0]
+            if a in ("ppt_x", "ppt_y"):
+                i = a == "ppt_y"
+                move[i] = (v - env[a]) * scale[i]
+            elif a in ("ppt_w", "ppt_h") and env[a] > 0:
+                size[a == "ppt_h"] = max(v / env[a], 0)
+            elif a in ("style.rotation", "r"):
+                fx.append({"t": "rot", "off": round(v, 2)})
+            elif a == "style.opacity" and v < 1:
+                fx.append({"t": "fade"})
+        elif tag == "animScale":
+            src = b.find(f"{_P}from")
+            if src is not None:
+                fx.append({"t": "scale", "off": [_int(src.get("x")) / 100000, _int(src.get("y")) / 100000]})
+        elif tag == "animRot" and b.get("by"):
+            by = _int(b.get("by")) / 60000
+            fx.append({"t": "rot", "off": round(by if out else -by, 2)})
+    if move != [0.0, 0.0]:
+        fx.append({"t": "move", "off": [round(move[0], 5), round(move[1], 5)]})
+    if size != [1.0, 1.0]:
+        fx.append({"t": "scale", "off": [round(size[0], 5), round(size[1], 5)]})
+    if not fx and not start:
+        return None
+    spec = {"start": start, "dur": _effect_dur(node) if fx else 0, "fx": fx}
+    accel, decel = _int(node.get("accel")) / 100000, _int(node.get("decel")) / 100000
+    if accel or decel:
+        spec["ease"] = [accel, decel]
+    spec["src"] = {"preset": _int(node.get("presetID")), "sub": _int(node.get("presetSubtype"))}
+    return spec
+
+
+_ANIM_KEYS = ("anim_in", "anim_out")
 
 
 def _step_keys(appear, disappear):
@@ -1121,7 +1286,11 @@ def convert_slide(prs, slide, index, frame, out_dir, theme_cache):
         except Exception as error:  # 이상한 도형 하나 때문에 가져오기 전체가 죽지 않게
             print(json.dumps({"warning": f"슬라이드 {index} 도형을 그림으로 둡니다: {error}"}, ensure_ascii=True), file=sys.stderr)
             results.append([el, [_detached(ctx, frame, el, (1, 0, 1, 0), "other")], 0])
-    steps, lost = _appear_steps(slide._element, items)
+    sw, sh = prs.slide_width, prs.slide_height
+    steps, lost, anims = _appear_steps(
+        slide._element, items,
+        box=lambda n: tuple(v / d for v, d in zip(_item_bbox(ctx, items[n]), (sw, sh, sw, sh))),
+        scale=(sw / frame.canvas_w, sh / frame.canvas_h))
     removals = []
     for n, r in enumerate(results):
         el, elements, _ = r
@@ -1140,6 +1309,7 @@ def convert_slide(prs, slide, index, frame, out_dir, theme_cache):
                 removals.append(e.pop("_src"))
             if n in steps:
                 e.update(_step_keys(appear, disappear))
+            e.update(anims.get(n, {}))
     dropped = {}
     flat = []
     for _, elements, _ in results:
@@ -1192,8 +1362,8 @@ def _cluster_detached(elements):
         members = a.pop("members", None)
         if members and any(m != members[0] for m in members):
             overlap += sum(1 for m in members if m)
-            a.pop("appear", None)
-            a.pop("disappear", None)
+            for key in ("appear", "disappear", *_ANIM_KEYS):
+                a.pop(key, None)
     return overlap
 
 
@@ -1405,6 +1575,7 @@ def _bake_backgrounds(prs, slides, removals, frame, out_dir, to_pdf):
                     "type": "image", "id": _new_id(),
                     "rect": _ratio_rect(x0, y0, piece.width, piece.height),
                     "path": str(file), **_step_keys(e.get("appear"), e.get("disappear")),
+                    **{k: e[k] for k in _ANIM_KEYS if k in e},
                 })
             info["elements"] = out
 

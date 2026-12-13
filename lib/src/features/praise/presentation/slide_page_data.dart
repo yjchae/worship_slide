@@ -58,7 +58,11 @@ class SlidePageData {
     this.backdrop,
     this.originalOnly = false,
     this.bibleHeader,
+    this.anim,
   });
+
+  /// 편집 페이지 단계로 한 칸 넘어갈 때만: 바탕 PNG + 움직이는 요소 층(`pageAnimJson`). 발표 창은 재생 뒤 [imagePath] 로 바꿔 끼운다.
+  final Map<String, dynamic>? anim;
 
   final String mainText;
   final String englishText;
@@ -124,6 +128,7 @@ class SlidePageData {
             'html': mediaPlayerHtml(media!, windows: Platform.isWindows),
           }
         : _sentBackdrop?.toPageJson(style, windows: Platform.isWindows),
+    'anim': ?anim,
   };
 
   factory SlidePageData.fromJson(Map<String, dynamic> json) {
@@ -151,21 +156,29 @@ class SlidePageData {
   SlidePageData withImage(String path) =>
       _copy(imagePath: path, backdrop: backdrop);
 
-  SlidePageData _copy({String? imagePath, SlideBackdrop? backdrop}) =>
-      SlidePageData(
-        mainText: mainText,
-        englishText: englishText,
-        extraText: extraText,
-        title: title,
-        isBible: isBible,
-        pageIndex: pageIndex,
-        totalPages: totalPages,
-        style: style,
-        imagePath: imagePath,
-        media: media,
-        mediaGroup: mediaGroup,
-        backdrop: backdrop,
-        originalOnly: originalOnly,
-        bibleHeader: bibleHeader,
-      );
+  /// 발표 창에 보내는 사본에 효과([anim])를 싣는다.
+  SlidePageData withAnim(Map<String, dynamic> value) =>
+      _copy(imagePath: imagePath, backdrop: backdrop, anim: value);
+
+  SlidePageData _copy({
+    String? imagePath,
+    SlideBackdrop? backdrop,
+    Map<String, dynamic>? anim,
+  }) => SlidePageData(
+    mainText: mainText,
+    englishText: englishText,
+    extraText: extraText,
+    title: title,
+    isBible: isBible,
+    pageIndex: pageIndex,
+    totalPages: totalPages,
+    style: style,
+    imagePath: imagePath,
+    media: media,
+    mediaGroup: mediaGroup,
+    backdrop: backdrop,
+    originalOnly: originalOnly,
+    bibleHeader: bibleHeader,
+    anim: anim,
+  );
 }

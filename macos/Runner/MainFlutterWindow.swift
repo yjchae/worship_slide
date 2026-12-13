@@ -188,7 +188,36 @@ class PresentationWindowController: NSWindowController, NSWindowDelegate, WKNavi
   private var _loadedImageShell: String?
   private var _pendingImageShell: (nav: WKNavigation?, shell: String)?
 
+  /// 새로 읽은 문서가 다 읽히면 부를 효과 JS(`playAnim`).
+  private var _pendingAnimJS: (nav: WKNavigation?, js: String)?
+
+  /// Dart `SlidePageData.anim` → `playAnim(...)` JS 와 바탕 그림 data URI. 그림을 못 읽으면 nil(효과 없이).
+  private func animCall(_ raw: Any?, final finalSrc: String) -> (js: String, base: String)? {
+    guard let anim = raw as? [String: Any], let basePath = anim["base"] as? String,
+          let base = dataURI(basePath), let layers = anim["layers"] as? [[String: Any]] else { return nil }
+    var out: [[String: Any]] = []
+    for layer in layers {
+      guard let path = layer["path"] as? String, let src = dataURI(path) else { return nil }
+      var l = layer
+      l["src"] = src
+      l.removeValue(forKey: "path")
+      out.append(l)
+    }
+    let cfg: [String: Any] = ["base": base, "final": finalSrc, "layers": out]
+    guard let json = try? JSONSerialization.data(withJSONObject: cfg),
+          let text = String(data: json, encoding: .utf8) else { return nil }
+    return ("window.playAnim&&playAnim(\(text))", base)
+  }
+
+  private func dataURI(_ path: String) -> String? {
+    guard let bytes = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return nil }
+    let ext = (path as NSString).pathExtension.lowercased()
+    let mime = ext == "jpg" || ext == "jpeg" ? "image/jpeg" : "image/png"
+    return "data:\(mime);base64,\(bytes.base64EncodedString())"
+  }
+
   private func load(_ html: String, imageShell: String? = nil) {
+    _pendingAnimJS = nil
     _loadedHTML = html
     _loadedImageShell = nil
     let nav = webView.loadHTMLString(html, baseURL: nil)
@@ -210,9 +239,16 @@ class PresentationWindowController: NSWindowController, NSWindowDelegate, WKNavi
     if !skip {
       // 바탕이 같은 이미지 페이지끼리(PPT 애니메이션 단계·편집 페이지 단계)는 문서를 다시 읽지 않고 그림만 바꾼다.
       // 다시 읽으면 새 문서가 그림을 다 풀기 전에 한두 프레임 먼저 그려져(실측 5~23ms) 배경만 번쩍여 화면이 떨려 보였다.
+      let anim = page?.src == nil ? nil : animCall(data["anim"], final: page!.src!)
       if let page = page, let src = page.src, page.shell == _loadedImageShell {
         _loadedHTML = html
-        webView.evaluateJavaScript("window.swapImage&&swapImage('\(src)')", completionHandler: nil)
+        webView.evaluateJavaScript(anim?.js ?? "window.swapImage&&swapImage('\(src)')", completionHandler: nil)
+      } else if let page = page, let anim = anim {
+        // 문서를 새로 읽을 땐 바탕 그림으로 읽고 다 읽은 뒤 효과를 튼다(끝 그림이 먼저 번쩍이지 않게).
+        let baseHTML = buildImageHTML(bgColor: page.bgColor, bgImageCSS: page.bgImageCSS, src: anim.base)
+        load(baseHTML, imageShell: page.shell)
+        _loadedHTML = html
+        _pendingAnimJS = (_pendingImageShell?.nav, anim.js)
       } else {
         load(html, imageShell: page?.src == nil ? nil : page?.shell)
       }
@@ -396,6 +432,10 @@ class PresentationWindowController: NSWindowController, NSWindowDelegate, WKNavi
       _loadedImageShell = pending.shell
       _pendingImageShell = nil
     }
+    if webView === self.webView, let pending = _pendingAnimJS, pending.nav === navigation {
+      _pendingAnimJS = nil
+      webView.evaluateJavaScript(pending.js, completionHandler: nil)
+    }
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -472,6 +512,111 @@ class PresentationWindowController: NSWindowController, NSWindowDelegate, WKNavi
   """
   static let pointerHTML = "<div id=\"ptr\"></div>"
 
+  /// 편집 페이지 클릭 단계 효과 재생(기획 `planning/ppt-animation/plan.md`). Dart `SlidePageData.anim` 을 받아
+  /// 바탕 그림 위에 움직이는 요소 층(슬라이드 전체 크기 투명 PNG)을 Web Animations 로 재생하고, 끝나면 단계 그림(final)으로 바꿔 끼운다.
+  /// fx: fade / clip(wipe·barn·box·diamond·circle, 나머지는 fade 로) / move / scale / rot. 나타내기는 off → 제자리, 끝내기는 반대.
+  static let animScript = """
+    window.cancelAnim=function(){
+      clearTimeout(window.__animTimer); window.__animTok=(window.__animTok||0)+1;
+      var b=document.getElementById('animbox'); if(b) b.remove();
+    };
+    function __ease(e){
+      if(!e) return 'linear';
+      return e[0]&&e[1] ? 'ease-in-out' : e[0] ? 'ease-in' : e[1] ? 'ease-out' : 'linear';
+    }
+    function __pct(v){ return (v*100)+'%'; }
+    function __poly(pts, evenodd){
+      return 'polygon('+(evenodd?'evenodd,':'')+pts.map(function(q){return __pct(q[0])+' '+__pct(q[1]);}).join(',')+')';
+    }
+    function __rectPts(x0,y0,x1,y1){ return [[x0,y0],[x1,y0],[x1,y1],[x0,y1]]; }
+    // 진행 p(0 = 안 보임, 1 = 다 보임)에서 요소 상자 r=[x,y,w,h](0~1) 안 보이는 몫. 모르는 모양 = null(fade 로).
+    function __clip(shape, dir, r, p){
+      var x=r[0], y=r[1], w=r[2], h=r[3], X=x+w, Y=y+h, cx=x+w/2, cy=y+h/2;
+      var full=__rectPts(x,y,X,Y);
+      if(shape==='wipe'){
+        if(dir==='up') return __poly(__rectPts(x,Y-h*p,X,Y));
+        if(dir==='left') return __poly(__rectPts(X-w*p,y,X,Y));
+        if(dir==='right') return __poly(__rectPts(x,y,x+w*p,Y));
+        return __poly(__rectPts(x,y,X,y+h*p));
+      }
+      if(shape==='barn'){
+        var vert=(dir||'').indexOf('Vertical')>=0, inward=(dir||'').indexOf('in')===0;
+        if(inward){
+          var hole=vert?__rectPts(x+w*p/2,y-1,X-w*p/2,Y+1):__rectPts(x-1,y+h*p/2,X+1,Y-h*p/2);
+          return __poly(full.concat(full.slice(0,1),hole,hole.slice(0,1)),true);
+        }
+        return __poly(vert?__rectPts(cx-w*p/2,y,cx+w*p/2,Y):__rectPts(x,cy-h*p/2,X,cy+h*p/2));
+      }
+      var ring=function(inner){ return __poly(full.concat(full.slice(0,1),inner,inner.slice(0,1)),true); };
+      if(shape==='box'){
+        if(dir==='in'){ var q=1-p; return ring(__rectPts(cx-w*q/2,cy-h*q/2,cx+w*q/2,cy+h*q/2)); }
+        return __poly(__rectPts(cx-w*p/2,cy-h*p/2,cx+w*p/2,cy+h*p/2));
+      }
+      if(shape==='diamond'||shape==='circle'){
+        var n=shape==='diamond'?4:36, k=dir==='in'?1-p:p, rx=(shape==='diamond'?w:w*0.7072)*k, ry=(shape==='diamond'?h:h*0.7072)*k, pts=[];
+        for(var i=0;i<n;i++){ var a=Math.PI*2*i/n; pts.push([cx+rx*Math.sin(a),cy-ry*Math.cos(a)]); }
+        return dir==='in' ? ring(pts) : __poly(pts);
+      }
+      return null;
+    }
+    // 효과 바깥 상태(off)와 제자리 상태의 CSS.
+    function __states(fx, r){
+      var off={opacity:1}, on={opacity:1}, tOff=[], fade=false;
+      fx.forEach(function(f){
+        var o=f.off;
+        if(f.t==='fade') fade=true;
+        else if(f.t==='clip'){
+          var a=__clip(f.shape,f.dir,r,0), b=__clip(f.shape,f.dir,r,1);
+          if(a){ off.clipPath=a; on.clipPath=b; } else fade=true;
+        }
+        else if(f.t==='move'&&o) tOff.unshift('translate('+__pct(o[0])+','+__pct(o[1])+')');
+        else if(f.t==='rot'&&typeof o==='number') tOff.push('rotate('+o+'deg)');
+        else if(f.t==='scale'&&o) tOff.push('scale('+Math.max(o[0],0.0001)+','+Math.max(o[1],0.0001)+')');
+      });
+      if(fade) off.opacity=0;
+      if(tOff.length){ off.transform=tOff.join(' '); on.transform=tOff.map(function(t){
+        return t.indexOf('translate')===0?'translate(0,0)':t.indexOf('rotate')===0?'rotate(0deg)':'scale(1,1)'; }).join(' '); }
+      return {off:off, on:on};
+    }
+    window.playAnim=function(cfg){
+      cancelAnim();
+      var tok=window.__animTok;
+      window.__swapSrc=cfg.final;
+      var load=function(src){ var i=new Image(); i.src=src; return i; };
+      var base=load(cfg.base), fin=load(cfg.final), layers=cfg.layers.map(function(l){ return load(l.src); });
+      var all=[base,fin].concat(layers);
+      Promise.all(all.map(function(i){ return i.decode().catch(function(){}); })).then(function(){
+        if(window.__animTok!==tok||window.__swapSrc!==cfg.final) return;
+        var st=document.getElementById('stage'), im=document.querySelector('#stage img');
+        if(!st||!im) return;
+        im.replaceWith(base);
+        var rr=__rect(), box=document.createElement('div');
+        box.id='animbox';
+        box.style.cssText='position:absolute;pointer-events:none;left:'+__pct(rr.l)+';top:'+__pct(rr.t)+';width:'+__pct(rr.w)+';height:'+__pct(rr.h)+';';
+        var end=0;
+        cfg.layers.forEach(function(l,i){
+          var a=l['in']||l.out, out=!l['in'], el=layers[i], r=l.rect;
+          if(!a){ el.style.cssText='position:absolute;left:0;top:0;width:100%;height:100%;'; box.appendChild(el); return; }
+          var s=__states(a.fx||[], r), d=Math.max(a.dur||0,1), t0=a.start||0;
+          el.style.cssText='position:absolute;left:0;top:0;width:100%;height:100%;transform-origin:'+__pct(r[0]+r[2]/2)+' '+__pct(r[1]+r[3]/2)+';';
+          el.animate(out?[s.on,s.off]:[s.off,s.on], {duration:d, delay:t0, fill:'both', easing:__ease(a.ease)});
+          // 나타날 요소는 시작 전엔 안 보인다(PowerPoint 와 같게). 투명도 효과가 없을 때만 — 있으면 위 효과가 맡는다.
+          if(!out && s.off.opacity!==0) el.animate([{visibility:'hidden'},{visibility:'visible'}], {duration:1, delay:t0, fill:'both'});
+          if(out) el.animate([{visibility:'visible'},{visibility:'hidden'}], {duration:1, delay:t0+d, fill:'forwards'});
+          end=Math.max(end,t0+d);
+          box.appendChild(el);
+        });
+        st.appendChild(box);
+        var z=window.__z; setZoom(z.on,z.x,z.y,z.s);
+        window.__animTimer=setTimeout(function(){
+          if(window.__animTok!==tok) return;
+          var cur=document.querySelector('#stage img'); if(cur) cur.replaceWith(fin);
+          box.remove();
+        }, end+20);
+      });
+    };
+  """
+
   private func pointerScript() -> String {
     return """
     window.__z={on:false,x:0,y:0,s:1};
@@ -528,9 +673,11 @@ class PresentationWindowController: NSWindowController, NSWindowDelegate, WKNavi
     };
     setPtr('\(_ptrMode)',\(_ptrX),\(_ptrY),\(_ptrSize));
     \(zoomCall());
+    \(Self.animScript)
     // 같은 바탕의 다음 이미지 페이지: 새 그림을 다 푼 뒤에 바꿔 끼운다(그 사이엔 지금 그림 그대로).
     // 빠르게 넘기면 마지막 것만 끼운다.
     window.swapImage=function(src){
+      if(window.cancelAnim) cancelAnim();
       window.__swapSrc=src;
       var n=new Image(); n.src=src;
       var put=function(){
@@ -562,13 +709,7 @@ class PresentationWindowController: NSWindowController, NSWindowDelegate, WKNavi
     let style = (data["style"] as? [String: Any]) ?? [:]
     let bgColor = style["background_color"] as? String ?? "#1b1b1b"
     let bgImageCSS = backgroundImageCSS(path: style["background_image_path"] as? String)
-    var src: String?
-    if let bytes = try? Data(contentsOf: URL(fileURLWithPath: imagePath)) {
-      let ext = (imagePath as NSString).pathExtension.lowercased()
-      let mime = ext == "jpg" || ext == "jpeg" ? "image/jpeg" : "image/png"
-      src = "data:\(mime);base64,\(bytes.base64EncodedString())"
-    }
-    return (bgColor, bgImageCSS, src, bgColor + "|" + bgImageCSS)
+    return (bgColor, bgImageCSS, dataURI(imagePath), bgColor + "|" + bgImageCSS)
   }
 
   // bgImageCSS: 원본 이미지가 슬라이드를 꽉 채우지 못할 때 남는 여백에 깔리는 배경.
