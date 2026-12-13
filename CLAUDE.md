@@ -45,6 +45,7 @@ flutter test test/page_text_layout_test.dart # 캔버스 안 편집기(Quill)와
 flutter test test/page_template_test.dart # 페이지 틀: JSON 왕복·깨진 항목·기본 3개·그림 없으면 색만·틀 배경 입히기
 flutter test test/ppt_layout_import_test.dart # PPT 를 편집 페이지로: 계약 JSON → 페이지·배경·요소·그룹 이름, 결과 창(0 인 줄 숨김·담지 않기·애니메이션 줄)·진행 줄 문구·빠진 것 알림·steps/anim_lost
 flutter test test/page_anim_test.dart  # 편집 페이지 클릭 단계(appear·disappear): JSON 왕복·단계 나누기·다시 매기기·단계별 PNG·저장·나눈 조각은 일반 그림
+flutter test test/page_effect_test.dart # 편집 페이지 움직이는 효과(anim_in·anim_out): JSON 보존·지우기·넘어가는 순간 바탕/층 나누기·효과 이름·발표 JSON anim
 flutter test test/system_font_test.dart # 이 PC 글꼴: name 테이블(모든 언어·TTC)·TTC 한 글꼴 떼기·시스템 폴더에서 이름으로 올려 그리기(글꼴 없으면 skip)
 flutter test test/chord_lyrics_test.dart # 코드 가사 순수 함수: 문법·strip·이스케이프·페이지 짝·조 바꾸기·다시 맞추기·코드 위 가사 변환
 flutter test test/chord_repository_test.dart test/chord_conti_test.dart test/chord_leak_test.dart # 코드 저장 길(saveChords)·콘티 스냅샷·관객/PPTX 누출 없음
@@ -136,6 +137,7 @@ lib/
       praise_home_page.dart          -- 단일 화면(약 12,400줄). 검색·성경·디자인·콘티·발표 제어 전부 여기
       slide_page_data.dart           -- 발표 창에 보낼 한 페이지의 JSON 표현
       singer_view_data.dart          -- 싱어 화면에 보낼 현재+다음 페이지 JSON 표현
+      page_anim_preview.dart         -- 편집 창 효과 미리 보기 PageAnimPreview(발표 창과 같은 fx 규칙)
       page_canvas.dart               -- 슬라이드 편집 페이지 PageCanvas(편집 창·굽기 공용) + PageComposer(1920x1080 PNG 굽기·캐시)
       page_editor_dialog.dart        -- 슬라이드 편집 창 PageEditorDialog: 요소 놓기·손잡이·되돌리기·여러 개 고르기·캔버스 안 글 편집, 창 안에서 compose 콜백으로 굽는다
       page_editor_ribbon.dart        -- 편집 창 위 리본 두 줄(PageInsertRow 삽입·순서·되돌리기 / PageFormatRow 글자 서식) + 위치·크기 칸 PageRectFields
@@ -301,7 +303,7 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
 - `layout <pptx|ppt> <작업 폴더>` — 슬라이드마다 편집 페이지 요소(`page_elements` 형식) + 요소를 지우고 구운 배경 PNG(`python/pptx_layout.py`).
   계약은 `planning/ppt-style-editor/shapes-contract.md`. 그림·배경은 작업 폴더에 생기고 앱이 `page_images/` 로 복사한 뒤 지운다. `{"error": "libreoffice_missing"}`.
   stderr 에 진행 줄 `{"progress": "read", "n", "total"}`·`render`·`fonts`·`convert`. SIGTERM 을 받으면(`Cancelled`) 자식 프로세스 그룹(`_run_child`)을 죽이고 임시 폴더를 지운 뒤 130 으로 나간다
-  애니메이션은 클릭 순서만 살린다: 요소에 클릭 단계 `appear`(나타남)·`disappear`(사라짐, > appear)를 싣는다(0 이면 키 없음). 단계 s 에서 보임 = appear ≤ s < disappear.
+  애니메이션은 클릭 순서 + 나타내기·끝내기 효과(`anim_in`·`anim_out`, 아래 편집 페이지 '움직이는 효과')를 살린다: 요소에 클릭 단계 `appear`(나타남)·`disappear`(사라짐, > appear)를 싣는다(0 이면 키 없음). 단계 s 에서 보임 = appear ≤ s < disappear.
   두 값을 합쳐 슬라이드 안 1..n 으로 다시 매기고 슬라이드 `steps` = n + 1(1 = 없음). `anim_lost`(paragraph·exit·group_child·overlap·too_many, 0 아닌 것만) —
   사라졌다 다시 나타나는 것은 `exit`, 문단 단위 사라짐은 `paragraph` 로 센다. 첫 묶음이 `withEffect`·`afterEffect` 면 처음부터 보임.
   쉬는 장에서 한 번도 안 보이는 도형(자동 시작 첫 묶음에서 사라짐, 같은 클릭에 나타났다 사라짐)은 요소에서 빼고 배경에서도 지운다.
@@ -745,6 +747,10 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
     앱 쪽 `_composeFreePage` 가 모든 단계를 굽고 `_setFreePageImages` 가 장 수가 바뀌면 `remapReloadedPages`(범위 밖 메모만 버림)·`_findSlideAfterReload` 로 맞춘다. `_restoreFreePages` 는 PNG 하나라도 없거나 장 수 ≠ 단계 수면 다시 굽는다.
     **여러 장 편집 페이지를 일부만 떼면**(옮기기·나누기·붙여 넣기 복사·음성 넣기 — `_rebuildItem`·`_slidesToPieces` 의 `pieceBackground`) 요소 목록이 그 장들과 안 맞으므로 조각은 요소를 뺀 일반 그림 페이지가 되고 안내가 뜬다(통째면 그대로).
     옛 앱에서 다시 편집하면 appear·disappear 가 사라져 모든 요소가 보이는 한 장이 된다
+  - **움직이는 효과(기획 `planning/ppt-animation/plan.md`)**: 요소 선택 키 `anim_in`·`anim_out`(`PageAnim`, `{start, dur, fx:[{t: fade|clip|move|scale|rot, off…}], ease?, src?}`, 읽은 JSON 그대로 보존 — 모르는 fx 도 남는다, 빈 효과 = 키 없음).
+    단계 PNG 는 그대로이고 **`_nextSlide`(한 칸 앞으로)일 때만** `_pageAnimFor` 가 바탕(안 움직이는 요소)·층(움직이는 요소마다 슬라이드 크기 투명 PNG)을 구워(`pageAnimTransition`, 다음 단계는 미리) `SlidePageData.anim` 에 싣는다 — 같은 항목의 앞 단계에서 올 때, 0단계(자동 시작 효과)는 다른 항목에서 들어올 때만, 0.4초 안에 못 구우면 효과 없이.
+    발표 창이 재생한 뒤 단계 그림으로 바꿔 끼운다(macOS `animScript` `playAnim` = Web Animations + clip-path, Windows `PaintAnim` = GDI+ 15ms 타이머). 뒤로·점프·싱어·휴대폰·OBS·PPTX 는 효과 없음. 층은 겹침 순서대로다 — 움직이는 요소 위에 있던 안 움직이는 요소는 묶어서 고정 층(`in`·`out` 없음)으로 보내 재생 중에도 가리지 않는다.
+    PPT 가져오기는 동작(`animEffect` filter·`anim` ppt_x/y/w/h 수식·`animScale`·`animRot`)을 해석하고(`_effect_spec`), 중간 '이전 다음에' 묶음은 앞 클릭에 합친다. 강조·이동 경로·트리거는 `anim_lost` 에 센다. 편집 창 '나타날 때 효과'·'사라질 때 효과'·'길이'(`pageEffectPresets`)·'시작'(클릭과 함께 / N초 뒤 / 이전 효과 다음에 = `pageEffectsEnd` — PowerPoint 의 이전과 함께·이전 다음에는 같은 순서 번호 + 이 칸)·미리 보기(`PageAnimPreview`, 편집 창 안에서 그 클릭을 재생). fx 해석은 세 곳(macOS `__clip`·Windows `AnimClip`·Dart `pageAnimClip`)이 같아야 한다
   - 굽기 `PageComposer.compose`(`presentation/page_canvas.dart`): 편집 창과 같은 `PageCanvas`(1920x1080 논리 크기 + FittedBox, 배경 색 → 배경 그림 cover → 요소,
     주변 테마·글자 배율 안 탐)를 `renderWidgetToImage` 로. **그림은 미리 디코딩한 `ui.Image`(`PageComposer.loadImages`, 긴 변 2560)** — `Image.file` 은 화면 밖에서 빈칸으로 찍힌다.
     파일 `page_images/render_<FNV>.png`(키 = 요소 JSON + 배경 색·그림 + 쓰인 파일 수정 시각·크기 + `_renderVersion`), 같으면 다시 안 굽고 옛 파일은 안 지운다. 글꼴(FontLibrary)을 올린 뒤에 굽는다

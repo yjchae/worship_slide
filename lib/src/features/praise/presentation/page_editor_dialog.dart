@@ -16,9 +16,11 @@ import '../data/background_image_library.dart';
 import '../data/page_template_store.dart';
 import '../domain/export_style.dart';
 import '../domain/page_element.dart';
+import '../domain/page_anim.dart';
 import '../domain/shape_geometry.dart' show ShapeFillMode, solveHandle;
 import '../domain/slide_background.dart';
 import 'background_image_gallery.dart';
+import 'page_anim_preview.dart';
 import 'page_canvas.dart';
 import 'page_editor_ribbon.dart';
 import 'page_rich_text.dart';
@@ -2867,10 +2869,235 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       _stepField(picked, gone: false),
+      const SizedBox(height: 8),
+      _effectField(picked, out: false),
       const SizedBox(height: 12),
       _stepField(picked, gone: true),
+      const SizedBox(height: 8),
+      _effectField(picked, out: true),
     ],
   );
+
+  /// 나타날 때·사라질 때 효과(발표 창에서만 움직인다, `pageEffectPresets`) + 길이. 사라짐이 없으면 사라질 때 칸은 잠근다.
+  /// 목록에 없는 효과(PPT 에서 가져온 것)는 '가져온 효과'로 보이고 그대로 둔다. 여럿이면 한꺼번에, 섞이면 빈칸.
+  Widget _effectField(List<PageElement> picked, {required bool out}) {
+    PageAnim? of(PageElement e) => out ? e.animOut : e.animIn;
+    String keyOf(PageAnim? a) =>
+        a == null || a.fx.isEmpty ? '' : pageEffectName(a) ?? '?';
+    final keys = picked.map((e) => keyOf(of(e))).toSet();
+    final key = keys.length == 1 ? keys.single : null;
+    final durs = picked.map((e) => of(e)?.dur).whereType<int>().toSet();
+    final dur = durs.length == 1 ? durs.single : null;
+    final enabled = !out || picked.every((e) => e.disappear > 0);
+    void apply(PageAnim? Function(PageElement e, PageAnim? a) change) {
+      final ids = {for (final e in picked) e.id};
+      final next = [
+        for (final e in _elements)
+          if (!ids.contains(e.id))
+            e
+          else if (out)
+            e.copyWith(animOut: change(e, e.animOut) ?? PageAnim.none)
+          else
+            e.copyWith(animIn: change(e, e.animIn) ?? PageAnim.none),
+      ];
+      if (!listEquals(next, _elements)) _commit(next);
+    }
+
+    const durations = [250, 500, 750, 1000, 1500, 2000, 3000];
+    final effectRow = Row(
+      children: [
+        Expanded(
+          flex: 3,
+          child: DropdownButtonFormField<String>(
+            key: ValueKey((out, picked.map((e) => e.id).join(','), key)),
+            initialValue: key,
+            isDense: true,
+            isExpanded: true,
+            decoration: InputDecoration(
+              labelText: out ? '사라질 때 효과' : '나타날 때 효과',
+              border: const OutlineInputBorder(),
+              isDense: true,
+            ),
+            items: [
+              const DropdownMenuItem(value: '', child: Text('없음 (바로)')),
+              for (final name in pageEffectPresets.keys)
+                DropdownMenuItem(value: name, child: Text(name)),
+              if (keys.contains('?'))
+                const DropdownMenuItem(value: '?', child: Text('가져온 효과')),
+            ],
+            onChanged: !enabled
+                ? null
+                : (name) {
+                    if (name == null || name == '?') return;
+                    apply(
+                      (e, a) => name.isEmpty
+                          ? (a == null || a.start == 0
+                                ? null
+                                : PageAnim({...a.json, 'dur': 0, 'fx': []}))
+                          : PageAnim({
+                              'start': a?.start ?? 0,
+                              'dur': a == null || a.dur == 0 ? 500 : a.dur,
+                              'fx': pageEffectPresets[name]!,
+                            }),
+                    );
+                  },
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          flex: 2,
+          child: DropdownButtonFormField<int>(
+            key: ValueKey((out, 'dur', picked.map((e) => e.id).join(','), dur)),
+            initialValue: dur,
+            isDense: true,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: '길이',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            items: [
+              for (final ms in {...durations, ?dur}.toList()..sort())
+                DropdownMenuItem(value: ms, child: Text('${ms / 1000}초')),
+            ],
+            onChanged: !enabled || key == null || key.isEmpty
+                ? null
+                : (ms) {
+                    if (ms == null) return;
+                    apply(
+                      (e, a) =>
+                          a == null ? null : PageAnim({...a.json, 'dur': ms}),
+                    );
+                  },
+          ),
+        ),
+      ],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        effectRow,
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: _startField(picked, out: out, enabled: enabled),
+            ),
+            const SizedBox(width: 4),
+            IconButton(
+              tooltip: '이 클릭 효과 미리 보기',
+              icon: const Icon(Icons.play_circle_outline_rounded),
+              onPressed:
+                  picked.length == 1 && enabled && of(picked.single) != null
+                  ? () => _previewEffect(picked.single, out: out)
+                  : null,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// '시작': 클릭과 함께(0) / N초 뒤 / 이전 효과 다음에(같은 클릭의 다른 효과가 끝난 뒤). PowerPoint 의
+  /// '클릭할 때·이전과 함께·이전 다음에'는 '나타나는 순서' 번호 + 이 칸으로 같게 만든다.
+  Widget _startField(
+    List<PageElement> picked, {
+    required bool out,
+    required bool enabled,
+  }) {
+    PageAnim? of(PageElement e) => out ? e.animOut : e.animIn;
+    final starts = picked.map((e) => of(e)?.start ?? 0).toSet();
+    final start = starts.length == 1 ? starts.single : null;
+    const delays = [0, 250, 500, 1000, 1500, 2000, 3000];
+    return DropdownButtonFormField<int>(
+      key: ValueKey((out, 'start', picked.map((e) => e.id).join(','), start)),
+      initialValue: start,
+      isDense: true,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: out ? '사라짐 시작' : '나타남 시작',
+        border: const OutlineInputBorder(),
+        isDense: true,
+      ),
+      items: [
+        for (final ms in {...delays, ?start}.toList()..sort())
+          DropdownMenuItem(
+            value: ms,
+            child: Text(ms == 0 ? '클릭과 함께' : '클릭 ${ms / 1000}초 뒤'),
+          ),
+        const DropdownMenuItem(value: -1, child: Text('이전 효과 다음에')),
+      ],
+      onChanged: !enabled
+          ? null
+          : (ms) {
+              if (ms == null) return;
+              final ids = {for (final e in picked) e.id};
+              PageElement change(PageElement e) {
+                final at = ms >= 0
+                    ? ms
+                    : pageEffectsEnd(
+                        _elements.where((o) => !ids.contains(o.id)),
+                        out ? e.disappear : e.appear,
+                      );
+                final a = of(e);
+                final anim = PageAnim({
+                  ...?a?.json,
+                  'start': at,
+                  'dur': a?.dur ?? 0,
+                  'fx': a?.fx ?? const [],
+                });
+                final value = anim.isEmpty ? PageAnim.none : anim;
+                return out
+                    ? e.copyWith(animOut: value)
+                    : e.copyWith(animIn: value);
+              }
+
+              final next = [
+                for (final e in _elements) ids.contains(e.id) ? change(e) : e,
+              ];
+              if (!listEquals(next, _elements)) _commit(next);
+            },
+    );
+  }
+
+  /// 고른 요소의 효과가 든 클릭(나타남 또는 사라짐 단계)을 창 안에서 재생한다.
+  Future<void> _previewEffect(PageElement e, {required bool out}) async {
+    final t = pageAnimTransition(_elements, out ? e.disappear : e.appear);
+    if (t == null) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => Dialog(
+        insetPadding: const EdgeInsets.all(40),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 960),
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: PageAnimPreview(
+                    base: t.base,
+                    layers: t.layers,
+                    backgroundColor: _background.color,
+                    backgroundImage: _backgroundImage,
+                    images: _images,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('닫기'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _stepField(List<PageElement> picked, {required bool gone}) {
     int of(PageElement e) => gone ? e.disappear : e.appear;

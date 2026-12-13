@@ -9,7 +9,9 @@ import 'package:worship_slides/src/features/praise/data/background_image_library
 import 'package:worship_slides/src/features/praise/domain/offering_design.dart';
 import 'package:worship_slides/src/features/praise/presentation/offering_dialog.dart';
 import 'package:worship_slides/src/features/praise/domain/export_style.dart';
+import 'package:worship_slides/src/features/praise/domain/page_anim.dart';
 import 'package:worship_slides/src/features/praise/domain/page_element.dart';
+import 'package:worship_slides/src/features/praise/presentation/page_anim_preview.dart';
 import 'package:worship_slides/src/features/praise/domain/slide_background.dart';
 import 'package:worship_slides/src/features/praise/presentation/page_canvas.dart';
 import 'package:worship_slides/src/features/praise/presentation/page_editor_dialog.dart';
@@ -689,6 +691,61 @@ void main() {
     await tester.pumpAndSettle();
     expect(h.result!.imagePaths, hasLength(1));
     expect(h.result!.elements, [a, b]);
+  });
+
+  testWidgets('효과: 나타날 때 효과·길이·시작(이전 효과 다음에)·미리 보기', (tester) async {
+    const a = PageTextElement(
+      id: 'a',
+      rect: Rect.fromLTWH(0.1, 0.1, 0.4, 0.2),
+      text: '처음',
+      appear: 1,
+      animIn: PageAnim({
+        'start': 0,
+        'dur': 700,
+        'fx': [
+          {'t': 'fade'},
+        ],
+      }),
+    );
+    const b = PageTextElement(
+      id: 'b',
+      rect: Rect.fromLTWH(0.1, 0.6, 0.4, 0.2),
+      text: '나중',
+      appear: 1,
+    );
+    Future<void> pick(String field, String label) async {
+      await tester.tap(
+        find
+            .ancestor(
+              of: find.text(field),
+              matching: find.byWidgetPredicate(
+                (w) => w is DropdownButtonFormField,
+              ),
+            )
+            .last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+    }
+
+    final h = await _open(tester, elements: [a, b]);
+    await tester.tapAt(_at(tester, b.rect));
+    await tester.pump(const Duration(milliseconds: 500));
+    await pick('나타날 때 효과', '닦아내기 (위에서)');
+    await pick('나타남 시작', '이전 효과 다음에');
+    await tester.tap(find.byTooltip('이 클릭 효과 미리 보기').first);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(PageAnimPreview), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.tap(find.text('닫기'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('확인'));
+    await tester.pumpAndSettle();
+    final got = h.result!.elements.last.animIn!;
+    expect(pageEffectName(got), '닦아내기 (위에서)');
+    expect(got.start, 700); // a 의 효과(0~700ms)가 끝난 뒤
+    expect(got.dur, 500);
   });
 
   testWidgets('사라지는 순서: 고르면 단계에 사라짐·배지 1→2, 나타남을 뒤로 밀면 사라짐도 밀림, 되돌리기 한 묶음', (

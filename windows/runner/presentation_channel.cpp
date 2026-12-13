@@ -456,6 +456,10 @@ void PresentationChannel::Apply(const flutter::EncodableMap& data) {
   // style이 없을 때도 유지되도록 아래 early return보다 먼저 읽는다.
   const std::string* img = Get<std::string>(data, "image_path");
   slide_.imagePath = img ? W(*img) : std::wstring{};
+  StopAnim();
+  if (const auto* anim = Get<flutter::EncodableMap>(data, "anim")) {
+    if (!slide_.imagePath.empty()) StartAnim(*anim);
+  }
 
   last_media_ = MediaLayer::Media{};
   if (const auto* m = Get<flutter::EncodableMap>(data, "media")) {
@@ -564,7 +568,11 @@ void PresentationChannel::Paint(HDC hdc, RECT cli) const {
   // 이미지 슬라이드는 디자인 설정을 타지 않고 원본 그대로 보여준다.
   // (비율 때문에 남는 여백에는 위에서 깐 배경이 그대로 보인다)
   if (!slide_.imagePath.empty()) {
-    PaintImage(hdc, W, H);
+    if (anim_base_) {
+      PaintAnim(hdc, W, H);
+    } else {
+      PaintImage(hdc, W, H);
+    }
     PaintPointer(hdc, W, H);
     return;
   }
@@ -882,6 +890,193 @@ void PresentationChannel::PaintImage(HDC hdc, int w, int h) const {
   graphics.DrawImage(&image, (w - dw) / 2, (h - dh) / 2, dw, dh);
 }
 
+void PresentationChannel::StopAnim() {
+  if (hwnd_) KillTimer(hwnd_, kAnimTimerId);
+  anim_base_.reset();
+  anim_layers_.clear();
+}
+
+void PresentationChannel::StartAnim(const flutter::EncodableMap& anim) {
+  const std::string* base = Get<std::string>(anim, "base");
+  const auto* layers = Get<flutter::EncodableList>(anim, "layers");
+  if (!base || !layers || !hwnd_) return;
+  auto num = [](const flutter::EncodableValue& v) {
+    if (const auto* d = std::get_if<double>(&v)) return *d;
+    if (const auto* i = std::get_if<int32_t>(&v)) return static_cast<double>(*i);
+    if (const auto* l = std::get_if<int64_t>(&v)) return static_cast<double>(*l);
+    return 0.0;
+  };
+  std::vector<AnimLayer> out;
+  double end = 0.0;
+  for (const auto& lv : *layers) {
+    const auto* l = std::get_if<flutter::EncodableMap>(&lv);
+    if (!l) return;
+    AnimLayer layer;
+    layer.image = std::make_unique<Gdiplus::Image>(W(GetStr(*l, "path")).c_str());
+    if (layer.image->GetLastStatus() != Gdiplus::Ok) return;  // 못 읽으면 효과 없이
+    if (const auto* r = Get<flutter::EncodableList>(*l, "rect")) {
+      for (size_t i = 0; i < 4 && i < r->size(); i++) layer.rect[i] = num((*r)[i]);
+    }
+    const auto* a = Get<flutter::EncodableMap>(*l, "in");
+    if (!a) { a = Get<flutter::EncodableMap>(*l, "out"); layer.out = a != nullptr; }
+    if (!a) {  // 안 움직이는 층 — 겹침 순서 자리에 그대로 그린다
+      out.push_back(std::move(layer));
+      continue;
+    }
+    layer.start = GetDbl(*a, "start");
+    layer.dur = (std::max)(GetDbl(*a, "dur"), 1.0);
+    if (const auto* e = Get<flutter::EncodableList>(*a, "ease")) {
+      if (e->size() == 2) layer.ease = (num((*e)[0]) > 0 ? 1 : 0) | (num((*e)[1]) > 0 ? 2 : 0);
+    }
+    if (const auto* fx = Get<flutter::EncodableList>(*a, "fx")) {
+      for (const auto& fv : *fx) {
+        const auto* f = std::get_if<flutter::EncodableMap>(&fv);
+        if (!f) continue;
+        AnimFx one;
+        one.t = GetStr(*f, "t");
+        one.shape = GetStr(*f, "shape");
+        one.dir = GetStr(*f, "dir");
+        auto it = f->find(flutter::EncodableValue("off"));
+        if (it != f->end()) {
+          if (const auto* list = std::get_if<flutter::EncodableList>(&it->second)) {
+            for (size_t i = 0; i < 2 && i < list->size(); i++) one.off[i] = num((*list)[i]);
+          } else {
+            one.off[0] = num(it->second);
+          }
+        }
+        layer.fx.push_back(one);
+      }
+    }
+    end = (std::max)(end, layer.start + layer.dur);
+    out.push_back(std::move(layer));
+  }
+  auto img = std::make_unique<Gdiplus::Image>(W(*base).c_str());
+  if (img->GetLastStatus() != Gdiplus::Ok || out.empty()) return;
+  anim_base_ = std::move(img);
+  anim_layers_ = std::move(out);
+  anim_end_ = end + 20.0;
+  anim_t0_ = GetTickCount64();
+  SetTimer(hwnd_, kAnimTimerId, 15, nullptr);
+}
+
+namespace {
+  // 진행 q(0 = 안 보임, 1 = 다 보임)에서 보이는 몫. 모르는 모양이면 false(fade 로).
+  bool AnimClip(Gdiplus::GraphicsPath* path, const std::string& shape,
+                const std::string& dir, Gdiplus::RectF r, float q) {
+    const float x = r.X, y = r.Y, w = r.Width, h = r.Height;
+    const float cx = x + w / 2, cy = y + h / 2;
+    auto hole = [&](const Gdiplus::RectF& inner) {
+      path->AddRectangle(r);
+      path->AddRectangle(inner);
+    };
+    if (shape == "wipe") {
+      if (dir == "up") path->AddRectangle(Gdiplus::RectF(x, y + h * (1 - q), w, h * q));
+      else if (dir == "left") path->AddRectangle(Gdiplus::RectF(x + w * (1 - q), y, w * q, h));
+      else if (dir == "right") path->AddRectangle(Gdiplus::RectF(x, y, w * q, h));
+      else path->AddRectangle(Gdiplus::RectF(x, y, w, h * q));
+      return true;
+    }
+    if (shape == "barn") {
+      const bool vert = dir.find("Vertical") != std::string::npos;
+      if (dir.rfind("in", 0) == 0) {
+        hole(vert ? Gdiplus::RectF(x + w * q / 2, y - 1, w * (1 - q), h + 2)
+                  : Gdiplus::RectF(x - 1, y + h * q / 2, w + 2, h * (1 - q)));
+      } else {
+        path->AddRectangle(vert ? Gdiplus::RectF(cx - w * q / 2, y, w * q, h)
+                                : Gdiplus::RectF(x, cy - h * q / 2, w, h * q));
+      }
+      return true;
+    }
+    if (shape == "box") {
+      const float k = dir == "in" ? 1 - q : q;
+      const Gdiplus::RectF inner(cx - w * k / 2, cy - h * k / 2, w * k, h * k);
+      if (dir == "in") hole(inner); else path->AddRectangle(inner);
+      return true;
+    }
+    if (shape == "diamond" || shape == "circle") {
+      const float k = dir == "in" ? 1 - q : q;
+      if (dir == "in") path->AddRectangle(r);
+      if (shape == "circle") {
+        const float rx = w * 0.7072f * k, ry = h * 0.7072f * k;
+        path->AddEllipse(cx - rx, cy - ry, rx * 2, ry * 2);
+      } else {
+        const Gdiplus::PointF pts[4] = {{cx, cy - h * k}, {cx + w * k, cy}, {cx, cy + h * k}, {cx - w * k, cy}};
+        path->AddPolygon(pts, 4);
+      }
+      return true;
+    }
+    return false;
+  }
+}
+
+void PresentationChannel::PaintAnim(HDC hdc, int w, int h) const {
+  Gdiplus::Image& base = *anim_base_;
+  const UINT iw = base.GetWidth(), ih = base.GetHeight();
+  if (w <= 0 || h <= 0 || iw == 0 || ih == 0) return;
+  const double scale = (std::min)(static_cast<double>(w) / iw, static_cast<double>(h) / ih);
+  const float dw = static_cast<float>(iw * scale), dh = static_cast<float>(ih * scale);
+  const float dx = (static_cast<float>(w) - dw) / 2, dy = (static_cast<float>(h) - dh) / 2;
+  Gdiplus::Graphics g(hdc);
+  g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+  g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+  float zs = 1.0f, ztx = 0.0f, zty = 0.0f;
+  Gdiplus::Matrix zoom;
+  if (ZoomTransform(w, h, &zs, &ztx, &zty)) zoom.SetElements(zs, 0.0f, 0.0f, zs, ztx, zty);
+  g.SetTransform(&zoom);
+  g.DrawImage(&base, dx, dy, dw, dh);
+
+  const double t = static_cast<double>(GetTickCount64() - anim_t0_);
+  for (const auto& l : anim_layers_) {
+    if (!l.out && t < l.start) continue;           // 아직 안 나타남
+    if (l.out && t >= l.start + l.dur) continue;   // 이미 사라짐
+    double p = (std::min)((std::max)((t - l.start) / l.dur, 0.0), 1.0);
+    if (l.ease == 1) p = p * p;
+    else if (l.ease == 2) p = 1 - (1 - p) * (1 - p);
+    else if (l.ease == 3) p = p * p * (3 - 2 * p);
+    const float q = static_cast<float>(l.out ? 1 - p : p);  // 1 = 제자리
+    const Gdiplus::RectF er(dx + static_cast<float>(l.rect[0]) * dw, dy + static_cast<float>(l.rect[1]) * dh,
+                            static_cast<float>(l.rect[2]) * dw, static_cast<float>(l.rect[3]) * dh);
+    const float ecx = er.X + er.Width / 2, ecy = er.Y + er.Height / 2;
+    Gdiplus::Matrix m;
+    float el[6];
+    zoom.GetElements(el);
+    m.SetElements(el[0], el[1], el[2], el[3], el[4], el[5]);
+    float alpha = 1.0f;
+    Gdiplus::GraphicsPath clip(Gdiplus::FillModeAlternate);
+    bool clipped = false;
+    for (const auto& f : l.fx) {
+      const float k = 1 - q;  // 바깥 상태 몫
+      if (f.t == "fade") alpha = q;
+      else if (f.t == "move") m.Translate(static_cast<float>(f.off[0]) * dw * k, static_cast<float>(f.off[1]) * dh * k);
+    }
+    for (const auto& f : l.fx) {
+      const float k = 1 - q;
+      if (f.t == "rot") m.RotateAt(static_cast<float>(f.off[0]) * k, Gdiplus::PointF(ecx, ecy));
+      else if (f.t == "scale") {
+        const float sx = 1 + (static_cast<float>(f.off[0]) - 1) * k, sy = 1 + (static_cast<float>(f.off[1]) - 1) * k;
+        if (sx <= 0.0001f || sy <= 0.0001f) { alpha = 0; continue; }
+        m.Translate(ecx, ecy);
+        m.Scale(sx, sy);
+        m.Translate(-ecx, -ecy);
+      } else if (f.t == "clip") {
+        if (!clipped && AnimClip(&clip, f.shape, f.dir, er, q)) clipped = true;
+        else if (!clipped) alpha = q;
+      }
+    }
+    if (alpha <= 0.0f) continue;
+    g.SetTransform(&m);
+    if (clipped) g.SetClip(&clip); else g.ResetClip();
+    Gdiplus::ColorMatrix cm = {{{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 1, 0, 0}, {0, 0, 0, alpha, 0}, {0, 0, 0, 0, 1}}};
+    Gdiplus::ImageAttributes attrs;
+    attrs.SetColorMatrix(&cm);
+    g.DrawImage(l.image.get(), Gdiplus::RectF(dx, dy, dw, dh), 0, 0,
+                static_cast<Gdiplus::REAL>(l.image->GetWidth()), static_cast<Gdiplus::REAL>(l.image->GetHeight()),
+                Gdiplus::UnitPixel, &attrs);
+    g.ResetClip();
+  }
+  g.SetTransform(&zoom);
+}
+
 bool PresentationChannel::ZoomTransform(int w, int h, float* scale, float* tx,
                                        float* ty) const {
   if (!zoom_on_ || w <= 0 || h <= 0) return false;
@@ -1032,6 +1227,11 @@ LRESULT CALLBACK PresentationChannel::WndProc(
       break;
 
     case WM_TIMER:
+      if (wp == kAnimTimerId && s_) {
+        if (static_cast<double>(GetTickCount64() - s_->anim_t0_) > s_->anim_end_) s_->StopAnim();
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+      }
       if (wp == MediaLayer::kTimerId && s_ && s_->media_) {
         s_->media_->OnTimer();
         return 0;

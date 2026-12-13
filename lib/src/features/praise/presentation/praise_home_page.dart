@@ -53,6 +53,7 @@ import '../domain/export_style.dart';
 import '../domain/obs_caption.dart';
 import '../domain/offering_design.dart';
 import '../domain/page_element.dart';
+import '../domain/page_anim.dart';
 import '../domain/page_format.dart';
 import '../domain/ppt_layout.dart';
 import '../domain/praise_song.dart';
@@ -2570,11 +2571,64 @@ class _PraiseHomePageState extends State<PraiseHomePage>
 
   int _pageSendSeq = 0;
 
+  /// 다음 [_sendCurrentSlide] 가 '한 칸 앞으로'([_nextSlide])인지 — 그때만 편집 페이지 효과를 싣는다.
+  bool _forwardSend = false;
+
+  /// 편집 페이지 단계 [index] 로 한 칸 앞으로 넘어갈 때의 효과(`SlidePageData.anim`). 바로 앞 슬라이드가 같은 항목의
+  /// 앞 단계일 때만, 첫 단계(자동 시작 효과)는 다른 항목에서 들어올 때만. 효과가 없거나 모르면 null.
+  /// 바탕·층 PNG 는 굽기 캐시(`PageComposer`)라 두 번째부터는 바로 나온다.
+  Future<Map<String, dynamic>?> _pageAnimFor(
+    int index,
+    List<_SlideInfo> slides,
+  ) async {
+    if (index <= 0 || index >= slides.length) return null;
+    final info = slides[index], prev = slides[index - 1];
+    final bg = _itemBackgrounds[info.stagingUid];
+    final elements = bg?.pageElements;
+    final image = info.imagePath;
+    if (bg == null || elements == null || image == null || info.isAutoSpacer) {
+      return null;
+    }
+    if (!elements.any((e) => e.animIn != null || e.animOut != null)) {
+      return null;
+    }
+    final item = _stagingItems
+        .where((s) => s.uid == info.stagingUid)
+        .firstOrNull
+        ?.item;
+    final levels = pageStepLevels(elements);
+    if (item is! ImageStagingItem || item.imagePaths.length != levels.length) {
+      return null;
+    }
+    final step = item.imagePaths.indexOf(image);
+    if (step < 0) return null;
+    final sameItem = prev.stagingUid == info.stagingUid && !prev.isAutoSpacer;
+    if (step == 0
+        ? sameItem
+        : !sameItem || prev.imagePath != item.imagePaths[step - 1]) {
+      return null;
+    }
+    final t = pageAnimTransition(elements, levels[step]);
+    if (t == null) return null;
+    final base = await _composeFreeStep(bg, t.base);
+    final layers = [
+      for (final l in t.layers)
+        await const PageComposer().compose(
+          elements: l.elements,
+          style: _style,
+          transparent: true,
+        ),
+    ];
+    return pageAnimJson(base, t.layers, layers);
+  }
+
   Future<void> _sendCurrentSlide() async {
     // 페이지가 바뀌는 모든 곳(넘기기·점프·편집·디자인 변경)이 이 함수를 거치므로
     // 싱어 화면도 여기서 함께 갱신한다. 관객 화면을 먼저 보내 싱어 갱신을 기다리지 않게 한다.
     final slides = _allSlides;
     final seq = ++_pageSendSeq;
+    final forward = _forwardSend;
+    _forwardSend = false;
     // OBS 자막은 관객 창 응답·가사 PNG 굽기를 기다리지 않고 먼저(글자뿐이라 바로).
     _syncObs(slides);
     if (_isPresentationOpen) {
@@ -2588,11 +2642,22 @@ class _PraiseHomePageState extends State<PraiseHomePage>
         if (pageData == null || seq != _pageSendSeq || !_isPresentationOpen) {
           return;
         }
-        _noteSentMedia(pageData);
-        await _presentationChannel.invokeMethod(
-          'updatePage',
-          pageData.toJson(),
+        var sent = pageData;
+        if (forward && pageData.media == null && pageData.backdrop == null) {
+          // 처음 넘길 때 층을 굽느라 늦으면 효과 없이 바로 보인다(다음 단계는 미리 굽는다).
+          final anim = await _pageAnimFor(_currentSlideIndex, slides)
+              .timeout(const Duration(milliseconds: 400), onTimeout: () => null)
+              .catchError((Object _) => null);
+          if (seq != _pageSendSeq || !_isPresentationOpen) return;
+          if (anim != null) sent = pageData.withAnim(anim);
+        }
+        unawaited(
+          _pageAnimFor(_currentSlideIndex + 1, slides).catchError((Object _) {
+            return null;
+          }),
         );
+        _noteSentMedia(sent);
+        await _presentationChannel.invokeMethod('updatePage', sent.toJson());
       } catch (_) {
         await _closeSingerWindow();
         await _singerWeb.stop();
@@ -2645,6 +2710,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       _currentSlideIndex++;
       _previewStagingUid = slides[_currentSlideIndex].stagingUid;
     });
+    _forwardSend = true;
     await _sendCurrentSlide();
   }
 

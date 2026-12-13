@@ -75,7 +75,10 @@ ppt_tool layout <pptx|ppt 경로> <작업 폴더>
 
 ### 애니메이션 (`appear`·`disappear`·`steps`·`anim_lost`)
 
-- 메인 시퀀스(`p:timing`)의 **클릭 순서만** 살린다. 효과 종류·속도·지연·강조·트리거는 버린다(늘 '나타내기'·'사라지기' 한 번).
+- 메인 시퀀스(`p:timing`)의 클릭 순서 + 나타내기·끝내기 **효과**(`anim_in`·`anim_out`, 아래)를 살린다. 강조·이동 경로·트리거는 버리고 센다.
+- 요소 `"anim_in"`/`"anim_out"` = `{start(클릭부터 ms), dur(ms), fx:[…], ease?:[가속, 감속], src:{preset, sub}}` — 형식은 `planning/ppt-animation/plan.md` 6절.
+  바로 나타나기(보이기만, 지연 없음)는 키 없음. `anim_in` 은 `appear` 0 이어도 있을 수 있다(첫 묶음 자동 시작 = 페이지가 처음 보일 때 재생).
+- 중간 클릭 묶음이 클릭 없이 시작(`afterEffect`·`withEffect`)하면 **앞 클릭에 합친다**(같은 단계, 앞 묶음 끝 또는 같은 시각부터 start).
 - 요소 `"appear": k`(k ≥ 1) = k 번째 클릭에 나타난다. 처음부터 보이면 키 없음.
 - 요소 `"disappear": k`(k > appear) = k 번째 클릭에 사라진다(사라짐 효과 `presetClass="exit"`). 끝까지 보이면 키 없음.
   **단계 s 에서 보임 = `appear ≤ s` 이고 (`disappear` 없음 또는 `s < disappear`)**. 처음부터 보이던 요소의 사라짐은 `disappear` 만 있다.
@@ -94,6 +97,8 @@ ppt_tool layout <pptx|ppt 경로> <작업 폴더>
 | `exit` | 사라진 뒤 다시 나타남 — 다시 나타남은 무시(첫 사라짐부터 끝까지 안 보임) |
 | `group_child` | 그룹 안 도형만 노린 효과 — 처음부터 보임 |
 | `overlap` | 배경 도형끼리 겹치는데 (나타남, 사라짐) 단계가 다름 — 잘라 내면 서로 비치므로 처음부터 끝까지 배경에 남김 |
+| `emph` / `path` | 강조 / 이동 경로 효과 — 그 움직임만 빠짐(단계는 그대로) |
+| `trigger` | 도형을 눌러 시작하는 효과(`interactiveSeq`) — 빠짐 |
 | `too_many` | 단계(나타남·사라짐 합쳐)가 30(`ANIM_MAX_STEPS_PER_SLIDE`) 넘음 — 그 슬라이드 애니메이션 모두 버림(값 = 걸린 맨 위 도형 수) |
 
 - 앱 항목: `ImageStagingItem(imagePaths: [단계마다 구운 PNG — steps 장], sourceName: title ?? '파일 이름 index', sourcePath: null)` +

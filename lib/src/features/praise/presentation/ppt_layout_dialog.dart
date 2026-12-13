@@ -34,6 +34,13 @@ class PptLayoutResultDialog extends StatelessWidget {
     'too_many': '30단계 넘음',
   };
 
+  /// 가져오지 못한 효과(`anim_lost` 키) — 요소는 클릭 단계대로 나타나고 그 움직임만 빠진다.
+  static const _skippedLabels = {
+    'emph': '강조',
+    'path': '이동 경로',
+    'trigger': '트리거(도형을 눌러 시작)',
+  };
+
   static String _numbers(Iterable<PptLayoutSlide> slides) =>
       slides.map((s) => s.index).join(', ');
 
@@ -53,6 +60,21 @@ class PptLayoutResultDialog extends StatelessWidget {
       s.animLost.forEach((k, v) => animLost[k] = (animLost[k] ?? 0) + v);
     }
     final reappear = animLost.remove('exit') ?? 0;
+    // 강조·이동 경로·트리거는 단계는 그대로 두고 그 효과만 빠진다.
+    final skipped = {
+      for (final k in _skippedLabels.keys)
+        if (animLost.remove(k) case final int n) k: n,
+    };
+    final skippedCount = skipped.values.fold(0, (a, b) => a + b);
+    final moving = editable.fold(
+      0,
+      (a, s) =>
+          a +
+          s.elements
+              .whereType<Map>()
+              .where((e) => e['anim_in'] != null || e['anim_out'] != null)
+              .length,
+    );
     final animLostCount = animLost.values.fold(0, (a, b) => a + b);
     final muted = TextStyle(fontSize: 13, color: cs.onSurfaceVariant);
 
@@ -132,7 +154,8 @@ class PptLayoutResultDialog extends StatelessWidget {
                   Icons.animation_rounded,
                   '애니메이션',
                   '${animated.length}장 → 클릭 단계 $animSteps장으로 나눔. '
-                      '발표에서 넘길 때마다 원본 순서대로 나타나고 사라집니다(움직이는 효과는 빠집니다).\n'
+                      '발표에서 넘길 때마다 원본 순서대로 나타나고 사라집니다'
+                      '${moving > 0 ? ' — 효과 $moving곳(밝기 변화·닦아내기·나누기 등)은 발표 창에서 원본처럼 움직입니다' : ''}.\n'
                       '${_numbers(animated)}번째 장',
                   '$animSteps장',
                 ),
@@ -143,6 +166,14 @@ class PptLayoutResultDialog extends StatelessWidget {
                   '처음부터 보이게 둔 애니메이션',
                   '${[for (final MapEntry(:key) in animLost.entries) _animLostLabels[key] ?? key].join('·')} — 클릭 단계로 옮기지 못해 처음부터 보입니다.',
                   '$animLostCount곳',
+                ),
+              if (skippedCount > 0)
+                _row(
+                  context,
+                  Icons.info_outline_rounded,
+                  '가져오지 못한 효과',
+                  '${[for (final k in skipped.keys) _skippedLabels[k]].join('·')} — 요소는 순서대로 나타나고 그 움직임만 빠집니다.',
+                  '$skippedCount곳',
                 ),
               if (reappear > 0)
                 _row(

@@ -344,6 +344,8 @@ sealed class PageElement {
     this.appear = 0,
     this.disappear = 0,
     this.rot = 0,
+    this.animIn,
+    this.animOut,
   }) : assert(disappear == 0 || disappear > appear);
 
   final String id;
@@ -386,6 +388,13 @@ sealed class PageElement {
   final int disappear;
 
   static const int maxAppear = 30;
+
+  /// 나타날 때 움직임([appear] 단계로 넘어가는 순간, [appear] 0 이면 페이지가 처음 보일 때). null = 바로 나타남.
+  /// JSON `anim_in`. 굽기(PNG)는 효과를 모른다 — 발표 창만 재생한다(`page_anim.dart`).
+  final PageAnim? animIn;
+
+  /// 사라질 때 움직임([disappear] 단계로 넘어가는 순간). JSON `anim_out`.
+  final PageAnim? animOut;
 
   /// 단계 [s] 에서 보이는지.
   bool visibleAt(int s) => appear <= s && (disappear == 0 || s < disappear);
@@ -450,6 +459,8 @@ sealed class PageElement {
     int? appear,
     int? disappear,
     double? rot,
+    PageAnim? animIn,
+    PageAnim? animOut,
   });
 
   Map<String, dynamic> toJson();
@@ -460,7 +471,13 @@ sealed class PageElement {
     if (rot != 0) 'rot': rot,
     if (appear > 0) 'appear': appear,
     if (disappear > 0) 'disappear': disappear,
+    if (animIn != null) 'anim_in': animIn!.json,
+    if (animOut != null) 'anim_out': animOut!.json,
   };
+
+  /// copyWith 의 효과 칸: null = 그대로, 빈 효과([PageAnim.none]) = 지움.
+  static PageAnim? _anim(PageAnim? given, PageAnim? current) =>
+      given == null ? current : (given.isEmpty ? null : given);
 
   /// 모양이 틀린 요소(종류·자리·경로가 없거나 숫자가 아님)는 null. 틀린 숫자는 범위 안으로, 모르는 `shape` 는 사각형.
   /// 이 판이 모르는 종류(`type` 이 글자)는 [PageUnknownElement] 로 그대로 보존한다.
@@ -508,6 +525,8 @@ sealed class PageElement {
     final gone = step(raw['disappear']);
     final disappear = gone > appear ? gone : 0;
     final rot = kind?.isLine ?? false ? 0.0 : normalizeRot(raw['rot']);
+    final animIn = PageAnim.fromJson(raw['anim_in']);
+    final animOut = PageAnim.fromJson(raw['anim_out']);
     if (type == 'image') {
       final path = raw['path'];
       if (path is! String || path.isEmpty) return null;
@@ -518,6 +537,8 @@ sealed class PageElement {
         appear: appear,
         disappear: disappear,
         rot: rot,
+        animIn: animIn,
+        animOut: animOut,
       );
     }
     if (type != 'text' && kind == null) return null;
@@ -531,6 +552,8 @@ sealed class PageElement {
       appear: appear,
       disappear: disappear,
       rot: rot,
+      animIn: animIn,
+      animOut: animOut,
       text: raw['text'] is String ? raw['text'] as String : '',
       fontSize: size is num && size.isFinite && size > 0
           ? size.toDouble().clamp(
@@ -625,6 +648,8 @@ final class PageImageElement extends PageElement {
     super.appear,
     super.disappear,
     super.rot,
+    super.animIn,
+    super.animOut,
   });
 
   final String path;
@@ -637,6 +662,8 @@ final class PageImageElement extends PageElement {
     int? appear,
     int? disappear,
     double? rot,
+    PageAnim? animIn,
+    PageAnim? animOut,
   }) => PageImageElement(
     id: id ?? this.id,
     rect: rect ?? this.rect,
@@ -644,6 +671,8 @@ final class PageImageElement extends PageElement {
     appear: appear ?? this.appear,
     disappear: disappear ?? this.disappear,
     rot: rot ?? this.rot,
+    animIn: PageElement._anim(animIn, this.animIn),
+    animOut: PageElement._anim(animOut, this.animOut),
   );
 
   @override
@@ -663,10 +692,13 @@ final class PageImageElement extends PageElement {
       other.path == path &&
       other.appear == appear &&
       other.disappear == disappear &&
-      other.rot == rot;
+      other.rot == rot &&
+      other.animIn == animIn &&
+      other.animOut == animOut;
 
   @override
-  int get hashCode => Object.hash(id, rect, path, appear, disappear, rot);
+  int get hashCode =>
+      Object.hash(id, rect, path, appear, disappear, rot, animIn, animOut);
 }
 
 /// 글 상자. 글은 상자 너비에서 줄을 바꾸고 [valign] 대로 놓인다(넘치면 위아래로 삐져나온다).
@@ -686,6 +718,8 @@ base class PageTextElement extends PageElement {
     super.appear,
     super.disappear,
     super.rot,
+    super.animIn,
+    super.animOut,
   });
 
   /// 글 전체(서식 뺀 평문). 비었는지·넘침·페이지 이름은 이걸로 본다.
@@ -730,12 +764,16 @@ base class PageTextElement extends PageElement {
     int? appear,
     int? disappear,
     double? rot,
+    PageAnim? animIn,
+    PageAnim? animOut,
   }) => PageTextElement(
     id: id ?? this.id,
     rect: rect ?? this.rect,
     appear: appear ?? this.appear,
     disappear: disappear ?? this.disappear,
     rot: rot ?? this.rot,
+    animIn: PageElement._anim(animIn, this.animIn),
+    animOut: PageElement._anim(animOut, this.animOut),
     text: text ?? this.text,
     fontSize: fontSize ?? this.fontSize,
     color: color ?? this.color,
@@ -789,7 +827,9 @@ base class PageTextElement extends PageElement {
       other.valign == valign &&
       other.appear == appear &&
       other.disappear == disappear &&
-      other.rot == rot;
+      other.rot == rot &&
+      other.animIn == animIn &&
+      other.animOut == animOut;
 
   @override
   int get hashCode => Object.hash(
@@ -806,6 +846,8 @@ base class PageTextElement extends PageElement {
     appear,
     disappear,
     rot,
+    animIn,
+    animOut,
   );
 }
 
@@ -841,6 +883,8 @@ final class PageShapeElement extends PageTextElement {
     super.appear,
     super.disappear,
     super.rot,
+    super.animIn,
+    super.animOut,
   });
 
   /// [t] 의 id·자리·글 칸 그대로.
@@ -874,6 +918,8 @@ final class PageShapeElement extends PageTextElement {
          valign: t.valign,
          appear: t.appear,
          disappear: t.disappear,
+         animIn: t.animIn,
+         animOut: t.animOut,
        );
 
   final PageShapeKind kind;
@@ -988,6 +1034,8 @@ final class PageShapeElement extends PageTextElement {
     PageLineEnd? headEnd,
     PageLineEnd? tailEnd,
     double? rot,
+    PageAnim? animIn,
+    PageAnim? animOut,
   }) => PageShapeElement.withText(
     super.copyWith(
       id: id,
@@ -1003,6 +1051,8 @@ final class PageShapeElement extends PageTextElement {
       valign: valign,
       appear: appear,
       disappear: disappear,
+      animIn: animIn,
+      animOut: animOut,
     ),
     kind: kind ?? this.kind,
     fill: identical(fill, PageTextElement._keep) ? this.fill : fill as Color?,
@@ -1108,6 +1158,8 @@ final class PageUnknownElement extends PageElement {
     int? appear,
     int? disappear,
     double? rot,
+    PageAnim? animIn,
+    PageAnim? animOut,
   }) => PageUnknownElement(
     id: id ?? this.id,
     rect: rect ?? this.rect,
@@ -1134,6 +1186,9 @@ List<List<PageElement>> pageSteps(List<PageElement> elements) => [
   for (final k in _stepLevels(elements)) elementsAtStep(elements, k),
 ];
 
+/// [pageSteps] 각 장의 단계 값(PNG 번호 i ↔ 값 i 번째). [normalizeAppear] 뒤면 0..n.
+List<int> pageStepLevels(List<PageElement> elements) => _stepLevels(elements);
+
 /// 구울 PNG 장 수([pageSteps] 길이).
 int pageStepCount(List<PageElement> elements) => _stepLevels(elements).length;
 
@@ -1159,4 +1214,57 @@ List<PageElement> normalizeAppear(List<PageElement> elements) {
           ? e
           : e.copyWith(appear: rank[e.appear], disappear: rank[e.disappear]),
   ];
+}
+
+/// 클릭 단계에 붙는 움직임 효과 하나(PowerPoint 나타내기·끝내기). 계약 `planning/ppt-animation/plan.md` 6절.
+/// `{start, dur, fx: [{t: fade|clip|move|scale|rot, ...}], ease?, src?}` — 읽은 JSON 을 그대로 들고 다녀 모르는 fx·키도 보존한다.
+@immutable
+class PageAnim {
+  const PageAnim(this.json);
+
+  /// copyWith 에 주면 효과를 지운다.
+  static const PageAnim none = PageAnim({});
+
+  final Map<String, dynamic> json;
+
+  /// 클릭(또는 페이지가 처음 보인 때)부터 시작까지 ms.
+  int get start => _ms(json['start']);
+
+  /// 길이 ms.
+  int get dur => _ms(json['dur']);
+
+  List<Map<String, dynamic>> get fx => [
+    for (final f in json['fx'] is List ? json['fx'] as List : const [])
+      if (f is Map) f.cast<String, dynamic>(),
+  ];
+
+  /// 끝나는 시각 ms.
+  int get end => start + dur;
+
+  bool get isEmpty => fx.isEmpty && start == 0;
+
+  static int _ms(Object? v) =>
+      v is num && v.isFinite ? v.toInt().clamp(0, 60000) : 0;
+
+  /// 틀린 모양·빈 효과는 null. start·dur 은 0~60000 으로, fx 는 맵만 남긴다.
+  static PageAnim? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final anim = PageAnim({
+      ...raw.cast<String, dynamic>(),
+      'start': _ms(raw['start']),
+      'dur': _ms(raw['dur']),
+      'fx': [
+        for (final f in raw['fx'] is List ? raw['fx'] as List : const [])
+          if (f is Map) f.cast<String, dynamic>(),
+      ],
+    });
+    return anim.isEmpty ? null : anim;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is PageAnim && jsonEncode(other.json) == jsonEncode(json);
+
+  @override
+  int get hashCode => jsonEncode(json).hashCode;
 }

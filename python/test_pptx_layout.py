@@ -645,6 +645,62 @@ def check_sigterm_kills_tree(tmp):
     raise AssertionError("손자 프로세스가 남았다")
 
 
+def fx_effect(spid, behaviors, node_type="clickEffect", preset="entr", preset_id=10, sub=0, delay=0):
+    """PowerPoint 가 쓰는 꼴 그대로: 사슬 p:par(지연) > 효과 p:par > 동작들. behaviors = [(태그, 속성 글, 안쪽 글, 길이)]."""
+    def bhvr(tag, attrs, inner, dur, attr=None):
+        names = f'<p:attrNameLst><p:attrName>{attr}</p:attrName></p:attrNameLst>' if attr else ""
+        return (f'<p:{tag} {attrs}><p:cBhvr><p:cTn id="{_next_id()}" dur="{dur}" fill="hold"/>'
+                f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl>{names}</p:cBhvr>{inner}</p:{tag}>')
+    body = bhvr("set", "", '<p:to><p:strVal val="visible"/></p:to>', 1, "style.visibility")
+    body += "".join(bhvr(*b) for b in behaviors)
+    return (f'<p:par><p:cTn id="{_next_id()}" fill="hold"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst>'
+            f'<p:par><p:cTn id="{_next_id()}" presetID="{preset_id}" presetClass="{preset}" presetSubtype="{sub}" fill="hold" '
+            f'nodeType="{node_type}"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>{body}</p:childTnLst>'
+            f'</p:cTn></p:par></p:childTnLst></p:cTn></p:par>')
+
+
+_ids = iter(range(2000, 9000))
+
+
+def _next_id():
+    return next(_ids)
+
+
+def check_effects(tmp):
+    """효과 속성: 동작(나누기·밝기·떠오르기·닦아내기) → anim_in/out, 같은 클릭 안 지연·이어서, 중간 자동 묶음 합치기, 강조는 셈."""
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    a, b, c, d = (textbox(slide, 1, y, 4, 1, t).shape_id for y, t in ((1, "가"), (2, "나"), (3, "다"), (4, "라")))
+    float_y = ('anim', 'calcmode="lin" valueType="num"',
+               '<p:tavLst><p:tav tm="0"><p:val><p:strVal val="#ppt_y+.1"/></p:val></p:tav>'
+               '<p:tav tm="100000"><p:val><p:strVal val="#ppt_y"/></p:val></p:tav></p:tavLst>', 1000, "ppt_y")
+    emph = (f'<p:par><p:cTn id="{_next_id()}" presetID="6" presetClass="emph" fill="hold" nodeType="withEffect">'
+            f'<p:childTnLst><p:animScale><p:cBhvr><p:cTn id="{_next_id()}" dur="500"/><p:tgtEl><p:spTgt spid="{a}"/>'
+            f'</p:tgtEl></p:cBhvr><p:by x="150000" y="150000"/></p:animScale></p:childTnLst></p:cTn></p:par>')
+    animate(slide, [
+        fx_effect(a, [("animEffect", 'transition="in" filter="barn(inVertical)"', "", 500)], preset_id=16, sub=21)
+        + fx_effect(b, [("animEffect", 'transition="in" filter="fade"', "", 1000)], "withEffect", delay=250),
+        fx_effect(c, [("animEffect", 'transition="in" filter="fade"', "", 1000), float_y], "afterEffect", preset_id=42),
+        fx_effect(d, [("animEffect", 'transition="out" filter="wipe(down)"', "", 500)], preset="exit", preset_id=22, sub=4)
+        + emph,
+    ])
+    path = tmp / "effects.pptx"
+    prs.save(str(path))
+    s = pptx_layout.layout_presentation(path, tmp / "out_effects")["slides"][0]
+    ea, eb, ec, ed = s["elements"]
+    assert s["steps"] == 3 and [e.get("appear") for e in (ea, eb, ec)] == [1, 1, 1] and ed["disappear"] == 2, s
+    assert ea["anim_in"] == {"start": 0, "dur": 500, "fx": [{"t": "clip", "shape": "barn", "dir": "inVertical"}],
+                             "src": {"preset": 16, "sub": 21}}, ea
+    assert eb["anim_in"]["start"] == 250 and eb["anim_in"]["fx"] == [{"t": "fade"}], eb
+    # 이어서(afterEffect) 묶음 = 1번째 클릭에 합침, 앞 효과가 끝난 뒤(250 + 1000) 시작. 떠오르기 = 슬라이드 높이 0.1 아래에서.
+    assert ec["anim_in"]["start"] == 1250 and ec["anim_in"]["dur"] == 1000, ec
+    assert ec["anim_in"]["fx"] == [{"t": "fade"}, {"t": "move", "off": [0.0, 0.1]}], ec
+    assert ed["anim_out"]["fx"] == [{"t": "clip", "shape": "wipe", "dir": "down"}] and "anim_in" not in ed, ed
+    assert s["anim_lost"] == {"emph": 1}, s
+    assert pptx_layout._fmla("0-#ppt_w/2", {"ppt_w": 0.4}) == -0.2 and pptx_layout._fmla("__import__('os')", {}) is None
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -670,6 +726,7 @@ def main():
         check_custom_handles()
         check_progress(sample, tmp)
         check_sigterm_kills_tree(tmp)
+        check_effects(tmp)
         anim = tmp / "anim.pptx"
         make_anim(anim)
         s6, s8 = check_anim(pptx_layout.layout_presentation(anim, tmp / "out_anim_plain"))
