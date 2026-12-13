@@ -38,7 +38,7 @@ flutter test test/thumb_click_test.dart # 썸네일 원클릭=고르기·더블�
 flutter test test/page_image_test.dart # 슬라이드 편집 페이지: 요소 JSON·clamp·배경 page_elements·.wsconti 경로·화면 밖 PNG 굽기
 flutter test test/page_rich_text_test.dart # 글 상자 글 줄 모델(Delta → 줄): 색 8자리·bold·글머리·번호·깨진 rich·저장 정규화·상자째 서식·모르는 요소 왕복
 flutter test test/page_editor_test.dart # 슬라이드 편집 창: 손잡이·되돌리기·자동 이름·틀·캔버스 안 편집(더블클릭·Enter/F2·글자 키·Esc)·리본 서식·여러 개 고르기·순서
-flutter test test/shape_geometry_test.dart test/page_geom_test.dart # PPT 특수 모양(말풍선·구름·별·custGeom): 정의 수식 엔진(직접 그린 11종·꼬리·글 영역·호 각도·뒤집기) + geom 요소 JSON 왕복·모르는 프리셋 보존·굽기 픽셀(상자 밖 꼬리)·글 영역·편집 창 글 고치기
+flutter test test/shape_geometry_test.dart test/page_geom_test.dart # PPT 특수 모양(말풍선·구름·별·custGeom): 정의 수식 엔진(직접 그린 11종·꼬리·글 영역·호 각도·뒤집기·노란 손잡이 풀기 solveHandle) + geom 요소 JSON 왕복·모르는 프리셋 보존·굽기 픽셀(상자 밖 꼬리)·글 영역·편집 창 글 고치기·손잡이 끌기(되돌리기·Esc·슬라이드 가장자리)·꼬리 누르기
 flutter test test/page_shape_test.dart # 편집 페이지 도형: shape JSON 왕복·틀린 값·선 높이 0·끝점 flip·valign 없는 옛 JSON·굽기 픽셀·도형 넣기/서식/안 글·선 끝점 손잡이·범위 고르기·맞춤
 flutter test test/page_text_layout_test.dart # 캔버스 안 편집기(Quill)와 굽기(PageTextBlock) 줄 배치 일치: 24·40·96pt × Pretendard·나눔명조 × 정렬 × 목록
 flutter test test/page_template_test.dart # 페이지 틀: JSON 왕복·깨진 항목·기본 3개·그림 없으면 색만·틀 배경 입히기
@@ -718,7 +718,11 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
     모양 계산은 `domain/shape_geometry.dart` `evaluateShape`(ECMA-376 DrawingML 수식 17종, 결과 캐시) → 외곽선 경로 + 글 영역. **`arcTo` 각도는 '보이는 각도'라 경로 자기 좌표의 반지름으로 타원 매개변수 각으로 바꾼 뒤 늘인다**(안 그러면 타원 말풍선·구름이 어긋난다).
     프리셋 정의는 `assets/shapes/preset_shapes.json`(`scripts/make_basic_shapes.py` 가 **직접 쓴 수식**으로 만든다 — 말풍선 4종(사각형·둥근 사각형·타원·구름)·구름·별 4·5·6·8·10·12. ECMA `presetShapeDefinitions.xml` 은 라이선스를 확인 못 해 쓰지 않는다. 조절값 이름·기본값·뜻만 PowerPoint 와 같고 곡선은 조금 다르다(구름이 가장 다름). 다른 프리셋은 예전처럼 배경으로. Python 공용 `python/drawing_geometry.py`) — `main.dart`·굽기 전(`PageComposer.compose`)에 `PresetShapes.ensureLoaded()`. 못 읽으면 그 도형만 안 보인다.
     그리기 = `PageShapePainter._paintGeometry`(채우기 → 선, 선은 PowerPoint 처럼 **경로 가운데**, 경로 fill 모드 lighten/darken 은 흰·검정 섞기 어림) + 글은 정의의 글 영역(`textRect`) 안 + 기존 안쪽 여백. 꼬리처럼 **상자 밖으로 나간 부분도 자르지 않는다**(`Clip.none`, 슬라이드 경계에서만 잘림).
-    flip 은 경로·글 영역 자리만 뒤집고 글자는 안 뒤집는다. 넘침 경고도 글 영역 기준. 고르기·누름·범위·맞춤은 **상자 기준**(꼬리는 안 잡힌다). 새로 그리기·노란 조절 손잡이는 2차
+    flip 은 경로·글 영역 자리만 뒤집고 글자는 안 뒤집는다. 넘침 경고도 글 영역 기준. 범위 고르기·맞춤은 **상자 기준**이고, 누르기는 상자 안 **또는 그린 모양 안**(상자 밖 꼬리를 눌러도 그 말풍선, `_GeomHitPainter` — 덮개를 상자∪경로 범위로 넓히고 꾸밈은 상자 자리에)
+    **2차(기획 `planning/ppt-element-import/plan-phase2.md`)**: 리본 '도형 ▾' 메뉴가 기본 도형·말풍선 4종·구름·별(격자, `ShapeThumb` 썸네일) 세 묶음(`pageCalloutPresets`·`pageCloudStarPresets`, 정의에 없는 이름은 숨김) → `newGeomShape`(말풍선 = 30%×25%, 구름·별 = 화면 정사각형, 서식은 `newShape` 처럼 이어받기). 말풍선·구름은 넣자마자 글 편집, 별은 아님.
+    **노란 조절 손잡이**: 정의 JSON 의 `ah`(`[{x, y, adj_x, min_x, max_x, adj_y, min_y, max_y}]`, 우리 형식 — `make_basic_shapes.py` `Shape.handle`)를 `ShapeHandleDef` 로 읽어 `ShapeOutline.handlePoints`(flip 반영)에 그린다(말풍선 꼬리 끝, 둥근 말풍선 둥글기, 별 뾰족함). 하나만 골랐고 글 편집 중이 아닐 때만, 크기 손잡이와 12px 안이면 그리는 자리만 비킨다.
+    끌면 끈 자리(슬라이드 안으로 묶음)에 손잡이가 오도록 `solveHandle` 이 축마다 할선+이분법으로 조절값을 거꾸로 풀어 정수로 `geom.adj` 에 쓴다(`PageGeometry.withAdj`). `DragStartBehavior.down`(끌기 문턱만큼 뒤처지지 않게), 끌기 하나 = 되돌리기 한 묶음, 끄는 중 Esc = 끌기 전 모양 + 기록 버림(`PageEditHistory.dropLast`). 꼬리 조절값 범위는 ±1000000(슬라이드 밖은 끌기에서 막는다).
+    구름 말풍선 생각 거품은 반지름으로 간격을 잡아 꼬리 끝에서 차례로 놓는다(짧은 꼬리면 같이 작아진다). 회전·끌어서 그리기는 없다
     가져오기(`pptx_layout.py` `_geometry_spec`·`_as_geom`): 채우기·선이 지금 규칙(단색·실선)이고 회전 없고 앱 에셋에 있는 프리셋(`_PRESETS`)이거나 custGeom 이면 `geom`, 아니면 예전처럼 `dropped`(rotated·fill·line·geometry). PyInstaller 는 JSON 을 `shapes/` 로 싣는다(build.sh·ps1)
   - 항목은 `ImageStagingItem(imagePaths: [구운 PNG…], sourceName: 페이지 이름, sourcePath: null)` — 복사·옮기기·저장·PPTX(그림 한 장씩)는 손댈 게 없고 옛 앱에서도 보인다
   - **클릭 단계(애니메이션, 기획 `.claude-office/work/20261125-0002-ppt-anim-import/`, 사라짐 `…/20261125-0059-ppt-anim-exit/`)**: 요소마다 `appear`(0 = 처음부터, 1..30 = 몇 번째 클릭)와

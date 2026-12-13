@@ -24,7 +24,8 @@ class PageGeometry {
   final Map<String, double> adj;
   final ShapeGeometryDef? _custom;
 
-  String? get preset => raw['preset'] is String ? raw['preset'] as String : null;
+  String? get preset =>
+      raw['preset'] is String ? raw['preset'] as String : null;
 
   /// 계산할 정의(프리셋이 아직 안 읽혔거나 모르는 이름이면 null — 그때는 모양을 안 그린다).
   ShapeGeometryDef? get def =>
@@ -40,15 +41,15 @@ class PageGeometry {
     'wedgeEllipseCallout': '타원 말풍선',
     'cloudCallout': '구름 말풍선',
     'cloud': '구름',
-    'star4': '별',
-    'star5': '별',
-    'star6': '별',
-    'star8': '별',
-    'star10': '별',
-    'star12': '별',
-    'star16': '별',
-    'star24': '별',
-    'star32': '별',
+    'star4': '별 4각',
+    'star5': '별 5각',
+    'star6': '별 6각',
+    'star8': '별 8각',
+    'star10': '별 10각',
+    'star12': '별 12각',
+    'star16': '별 16각',
+    'star24': '별 24각',
+    'star32': '별 32각',
     'triangle': '삼각형',
     'rtTriangle': '직각 삼각형',
     'diamond': '마름모',
@@ -72,6 +73,28 @@ class PageGeometry {
     'sun': '해',
     'moon': '달',
   };
+
+  /// 노란 조절 손잡이(프리셋 정의의 것, 자유 경로·모르는 프리셋은 없음).
+  List<ShapeHandleDef> get handles =>
+      _custom != null ? const [] : (def?.handles ?? const []);
+
+  /// [changed] 조절값을 합친 새 모양(나머지 키·모르는 키는 그대로). 정수면 정수로 쓴다.
+  PageGeometry withAdj(Map<String, double> changed) {
+    if (changed.isEmpty) return this;
+    final nextAdj = {...adj, ...changed};
+    final rawAdj = raw['adj'] is Map
+        ? (raw['adj'] as Map).cast<String, dynamic>()
+        : <String, dynamic>{};
+    final next = {
+      ...raw,
+      'adj': {
+        ...rawAdj,
+        for (final MapEntry(:key, :value) in changed.entries)
+          key: value == value.roundToDouble() ? value.round() : value,
+      },
+    };
+    return PageGeometry._(next, nextAdj, _custom);
+  }
 
   /// `geom` JSON → 모양. 프리셋 이름도 자유 경로도 없거나 자유 경로가 틀리면 null.
   static PageGeometry? fromJson(Object? json) {

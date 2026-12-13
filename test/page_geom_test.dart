@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_quill/flutter_quill.dart';
@@ -262,5 +263,200 @@ void main() {
     expect(shape.text, '고친 글');
     expect(shape.geometry?.preset, 'wedgeEllipseCallout');
     expect(shape.toJson()['type'], 'geom');
+  });
+
+  group('노란 조절 손잡이 (2차)', () {
+    PageShapeElement rectShape() => PageElement.fromJson({
+      'type': 'shape',
+      'id': 'r1',
+      'rect': [0.0, 0.4, 0.5, 0.5],
+      'shape': 'rect',
+      'fill': '#0000FF',
+    })! as PageShapeElement;
+
+    /// 편집 창을 열고 (창 State 대신) '확인' 으로 결과를 받는 함수를 돌려준다.
+    Future<Future<PageEditorResult?> Function()> openEditor(
+      WidgetTester tester,
+      List<PageElement> elements,
+    ) async {
+      tester.view.physicalSize = const Size(1600, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      PageEditorResult? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                result = await showDialog<PageEditorResult>(
+                  context: context,
+                  builder: (_) => PageEditorDialog(
+                    elements: elements,
+                    background: const SlideBackground(color: Colors.black),
+                    style: _style,
+                    compose: (e, _) async => '/tmp/render.png',
+                    readClipboardImage: () async => null,
+                  ),
+                );
+              },
+              child: const Text('열기'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('열기'));
+      await tester.pumpAndSettle();
+      return () async {
+        await tester.tap(find.text('확인'));
+        await tester.pumpAndSettle();
+        return result;
+      };
+    }
+
+    Rect canvasRect(WidgetTester tester) =>
+        tester.getRect(find.byType(PageCanvas));
+
+    Offset at(WidgetTester tester, Offset ratio) {
+      final c = canvasRect(tester);
+      return c.topLeft + Offset(ratio.dx * c.width, ratio.dy * c.height);
+    }
+
+    Future<void> tapAt(WidgetTester tester, Offset p) async {
+      await tester.tapAt(p);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+    }
+
+    /// 지금 꼬리 끝(캔버스 화면 좌표).
+    Offset tipOf(Rect c, PageShapeElement e) {
+      final box = Rect.fromLTWH(
+        c.left + e.rect.left * c.width,
+        c.top + e.rect.top * c.height,
+        e.rect.width * c.width,
+        e.rect.height * c.height,
+      );
+      final o = e.geometry!.outline(box.size, flipH: e.flipH, flipV: e.flipV)!;
+      return box.topLeft + o.handlePoints.first;
+    }
+
+    testWidgets('하나 고르면 보이고, 여럿 고르거나 글 편집 중이면 숨는다', (tester) async {
+      await openEditor(tester, [rectShape(), _callout()]);
+      expect(find.byKey(const ValueKey('page-adjust-0')), findsNothing);
+      await tapAt(tester, at(tester, _callout().rect.center));
+      expect(find.byKey(const ValueKey('page-adjust-0')), findsOneWidget);
+      expect(find.bySemanticsLabel('조절 손잡이 1'), findsOneWidget);
+      // Shift+클릭으로 사각형을 더하면 숨는다.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tapAt(tester, at(tester, const Offset(0.1, 0.8)));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      expect(find.byKey(const ValueKey('page-adjust-0')), findsNothing);
+      // 말풍선 하나만 다시 골라 글 편집에 들어가면 숨는다.
+      await tapAt(tester, at(tester, _callout().rect.center));
+      expect(find.byKey(const ValueKey('page-adjust-0')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(find.byType(QuillEditor), findsOneWidget);
+      expect(find.byKey(const ValueKey('page-adjust-0')), findsNothing);
+    });
+
+    testWidgets('꼬리 끝을 끌면 놓은 자리로 가고 adj 에 남는다, Ctrl+Z 로 되돌린다', (
+      tester,
+    ) async {
+      final done = await openEditor(tester, [_callout()]);
+      await tapAt(tester, at(tester, _callout().rect.center));
+      final handle = find.byKey(const ValueKey('page-adjust-0'));
+      final from = tester.getCenter(handle);
+      final drop = at(tester, const Offset(0.7, 0.6));
+      final g = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
+      for (var i = 1; i <= 10; i++) {
+        await g.moveTo(Offset.lerp(from, drop, i / 10)!);
+        await tester.pump();
+      }
+      await g.up();
+      await tester.pumpAndSettle();
+      // 끈 뒤 손잡이(= 꼬리 끝)가 놓은 자리에 있다(마우스 끌기 시작 문턱 몇 px 차이).
+      final moved = tester.getCenter(handle);
+      expect((moved - drop).distance, lessThan(4));
+
+      // Ctrl+Z → 원래 꼬리.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect((tester.getCenter(handle) - from).distance, lessThan(1));
+      // 다시 하기 대신 한 번 더 끌어서 결과 JSON 을 본다.
+      final g2 = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
+      for (var i = 1; i <= 10; i++) {
+        await g2.moveTo(Offset.lerp(from, drop, i / 10)!);
+        await tester.pump();
+      }
+      await g2.up();
+      await tester.pumpAndSettle();
+      final c = canvasRect(tester);
+      final shape = (await done())!.elements.single as PageShapeElement;
+      final adj = (shape.toJson()['geom'] as Map)['adj'] as Map;
+      expect(adj['adj1'], isA<int>());
+      expect(adj['adj1'], greaterThan(0)); // 꼬리가 오른쪽으로
+      expect((tipOf(c, shape) - drop).distance, lessThan(4));
+    });
+
+    testWidgets('끄는 중 Esc = 끌기 전 모양, 되돌리기 기록도 안 남는다', (tester) async {
+      final done = await openEditor(tester, [_callout()]);
+      await tapAt(tester, at(tester, _callout().rect.center));
+      final handle = find.byKey(const ValueKey('page-adjust-0'));
+      final from = tester.getCenter(handle);
+      final g = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
+      for (var i = 1; i <= 5; i++) {
+        await g.moveTo(from + Offset(30.0 * i, 0));
+        await tester.pump();
+      }
+      expect((tester.getCenter(handle) - from).distance, greaterThan(50));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await g.up();
+      await tester.pumpAndSettle();
+      final shape = (await done())!.elements.single as PageShapeElement;
+      expect(shape.geometry!.adj, _callout().geometry!.adj);
+    });
+
+    testWidgets('슬라이드 밖으로 끌면 꼬리 끝은 가장자리에 멈춘다', (tester) async {
+      final done = await openEditor(tester, [_callout()]);
+      await tapAt(tester, at(tester, _callout().rect.center));
+      final handle = find.byKey(const ValueKey('page-adjust-0'));
+      final from = tester.getCenter(handle);
+      final c = canvasRect(tester);
+      final outside = Offset(c.left - 60, from.dy);
+      final g = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
+      for (var i = 1; i <= 10; i++) {
+        await g.moveTo(Offset.lerp(from, outside, i / 10)!);
+        await tester.pump();
+      }
+      await g.up();
+      await tester.pumpAndSettle();
+      final shape = (await done())!.elements.single as PageShapeElement;
+      expect((tipOf(c, shape).dx - c.left).abs(), lessThan(4));
+    });
+
+    testWidgets('상자 밖 꼬리를 누르면 그 말풍선, 꼬리 옆 빈 곳은 아래 도형', (tester) async {
+      // 꼬리는 상자 왼쪽 아래로 나가 사각형 위에 걸친다(말풍선이 뒤 = 위).
+      final e = _callout();
+      Offset rel(double x, double y) => Offset(
+        e.rect.left + e.rect.width * x,
+        e.rect.top + e.rect.height * y,
+      );
+      final done = await openEditor(tester, [rectShape(), e]);
+      // 꼬리 몸통 위(상자 밖).
+      final tail = Offset.lerp(
+        at(tester, e.rect.center),
+        tipOf(canvasRect(tester), e),
+        0.8,
+      )!;
+      await tapAt(tester, tail);
+      expect(find.byKey(const ValueKey('page-adjust-0')), findsOneWidget);
+      // 꼬리 옆, 상자 밖 사각형 위 → 사각형.
+      await tapAt(tester, at(tester, rel(0.95, 1.3)));
+      expect(find.byKey(const ValueKey('page-adjust-0')), findsNothing);
+      await done();
+    });
   });
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../domain/page_element.dart';
+import '../domain/shape_geometry.dart';
 import 'page_canvas.dart';
 import 'page_rich_text.dart';
 import 'style_fields.dart';
@@ -35,6 +36,228 @@ enum PageAlign {
 
   final String label;
   final IconData icon;
+}
+
+/// '도형 ▾' 의 말풍선 구역(정의 이름, 메뉴 순서).
+const pageCalloutPresets = [
+  'wedgeRectCallout',
+  'wedgeRoundRectCallout',
+  'wedgeEllipseCallout',
+  'cloudCallout',
+];
+
+/// '도형 ▾' 의 구름·별 구역(작은 그림 격자).
+const pageCloudStarPresets = [
+  'cloud',
+  'star4',
+  'star5',
+  'star6',
+  'star8',
+  'star10',
+  'star12',
+];
+
+/// 정의를 다 읽었는데 그 이름이 없으면 메뉴에서 뺀다(못 그리는 모양을 넣지 않게).
+bool _presetAvailable(String name) =>
+    !PresetShapes.isLoaded || PresetShapes.contains(name);
+
+/// 특수 모양 작은 그림(메뉴용). 실제 정의로 외곽선만 그린다 — 정의가 없으면 빈칸.
+class ShapeThumb extends StatelessWidget {
+  const ShapeThumb(this.preset, {super.key, this.size = 20, this.color});
+
+  final String preset;
+  final double size;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: size,
+    child: CustomPaint(
+      painter: _ShapeThumbPainter(
+        preset,
+        color ?? Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
+    ),
+  );
+}
+
+class _ShapeThumbPainter extends CustomPainter {
+  const _ShapeThumbPainter(this.preset, this.color);
+
+  final String preset;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final def = PresetShapes.preset(preset);
+    if (def == null) return;
+    // 말풍선은 꼬리가 칸 안에 들게 몸통을 작게(위쪽 왼쪽에 붙여) 잡는다.
+    final callout = preset.endsWith('Callout');
+    final box = callout
+        ? Rect.fromLTWH(
+            size.width * 0.14,
+            size.height * 0.1,
+            size.width * 0.78,
+            size.height * 0.52,
+          )
+        : Rect.fromLTWH(1.5, 1.5, size.width - 3, size.height - 3);
+    final o = evaluateShape(def, box.size);
+    if (o == null) return;
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.3
+      ..strokeJoin = StrokeJoin.round
+      ..color = color;
+    canvas.save();
+    canvas.translate(box.left, box.top);
+    for (final p in o.paths) {
+      canvas.drawPath(p.path, paint);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_ShapeThumbPainter old) =>
+      old.preset != preset || old.color != color;
+}
+
+/// '도형 ▾' 구름·별 격자 한 칸 묶음(누르면 그 이름으로 메뉴를 닫는다).
+class _ShapeGridEntry extends PopupMenuEntry<Object> {
+  const _ShapeGridEntry(this.presets);
+
+  final List<String> presets;
+
+  @override
+  double get height => 56.0 * ((presets.length + 3) ~/ 4);
+
+  @override
+  bool represents(Object? value) => false;
+
+  @override
+  State<_ShapeGridEntry> createState() => _ShapeGridEntryState();
+}
+
+class _ShapeGridEntryState extends State<_ShapeGridEntry> {
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+      child: Wrap(
+        children: [
+          for (final name in widget.presets)
+            Tooltip(
+              message: PageGeometry.presetLabels[name] ?? name,
+              child: InkWell(
+                key: ValueKey('page-geom-$name'),
+                borderRadius: BorderRadius.circular(6),
+                onTap: () => Navigator.of(context).pop(name),
+                child: SizedBox(
+                  width: 56,
+                  height: 52,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      ShapeThumb(name, size: 22),
+                      const SizedBox(height: 3),
+                      Text(
+                        (PageGeometry.presetLabels[name] ?? name).replaceFirst(
+                          '별 ',
+                          '',
+                        ),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// '도형 ▾': 기본 도형 / 말풍선 / 구름·별 세 구역. 값은 [PageShapeKind](기본 도형) 이나 정의 이름(String).
+Widget _shapeMenuButton({
+  required ColorScheme cs,
+  required ValueChanged<PageShapeKind> onAddShape,
+  required ValueChanged<String> onAddGeom,
+}) {
+  PopupMenuItem<Object> header(String text) => PopupMenuItem<Object>(
+    enabled: false,
+    height: 28,
+    child: Text(
+      text,
+      style: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        color: cs.onSurfaceVariant,
+      ),
+    ),
+  );
+  final callouts = pageCalloutPresets.where(_presetAvailable).toList();
+  final grid = pageCloudStarPresets.where(_presetAvailable).toList();
+  return PopupMenuButton<Object>(
+    tooltip: '도형 넣기',
+    onSelected: (v) => switch (v) {
+      final PageShapeKind kind => onAddShape(kind),
+      final String preset => onAddGeom(preset),
+      _ => null,
+    },
+    itemBuilder: (_) => [
+      header('기본 도형'),
+      for (final k in PageShapeKind.values)
+        PopupMenuItem<Object>(
+          value: k,
+          height: 40,
+          child: Row(
+            children: [
+              Icon(pageShapeIcon(k), size: 18),
+              const SizedBox(width: 10),
+              Text(k.label),
+            ],
+          ),
+        ),
+      if (callouts.isNotEmpty) ...[
+        const PopupMenuDivider(),
+        header('말풍선'),
+        for (final name in callouts)
+          PopupMenuItem<Object>(
+            key: ValueKey('page-geom-$name'),
+            value: name,
+            height: 40,
+            child: Row(
+              children: [
+                ShapeThumb(name),
+                const SizedBox(width: 10),
+                Text(PageGeometry.presetLabels[name] ?? name),
+              ],
+            ),
+          ),
+      ],
+      if (grid.isNotEmpty) ...[
+        const PopupMenuDivider(),
+        header('구름·별'),
+        _ShapeGridEntry(grid),
+      ],
+    ],
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.category_outlined, size: 18, color: cs.onSurface),
+          const SizedBox(width: 8),
+          Text('도형', style: TextStyle(color: cs.onSurface)),
+          Icon(Icons.arrow_drop_down_rounded, size: 18, color: cs.onSurface),
+        ],
+      ),
+    ),
+  );
 }
 
 /// 리본 '도형 ▾' 메뉴 아이콘.
@@ -112,6 +335,7 @@ class PageInsertRow extends StatelessWidget {
     required this.onPaste,
     required this.onAddText,
     required this.onAddShape,
+    required this.onAddGeom,
     this.alignCount = 0,
     this.onAlign,
     this.onDuplicate,
@@ -130,6 +354,9 @@ class PageInsertRow extends StatelessWidget {
   final VoidCallback onPaste;
   final VoidCallback onAddText;
   final ValueChanged<PageShapeKind> onAddShape;
+
+  /// 특수 모양(말풍선·구름·별) 넣기 — 정의 이름.
+  final ValueChanged<String> onAddGeom;
 
   /// 고른 요소 수(맞춤 메뉴 머리 — 1 이면 '슬라이드 기준').
   final int alignCount;
@@ -206,19 +433,10 @@ class PageInsertRow extends StatelessWidget {
               '글 상자 추가 (고른 글 상자와 같은 글꼴·색)',
               onAddText,
             ),
-            _menuButton<PageShapeKind>(
+            _shapeMenuButton(
               cs: cs,
-              icon: Icons.category_outlined,
-              label: '도형',
-              tooltip: '도형 넣기',
-              header: '도형 넣기',
-              items: [
-                for (final k in PageShapeKind.values) ...[
-                  if (k == PageShapeKind.line) null,
-                  (k, pageShapeIcon(k), k.label),
-                ],
-              ],
-              onSelected: onAddShape,
+              onAddShape: onAddShape,
+              onAddGeom: onAddGeom,
             ),
             _divider(cs),
             labeled(Icons.copy_all_outlined, '복제', '복제 (${mod}D)', onDuplicate),

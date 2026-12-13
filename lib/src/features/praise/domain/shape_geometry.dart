@@ -33,6 +33,49 @@ class ShapePathDef {
   final List<List<String>> cmds;
 }
 
+/// 노란 조절 손잡이 하나(정의 JSON `ah`, 형식은 `scripts/make_basic_shapes.py`).
+/// [x]·[y] = 손잡이 자리 수식, [adjX]·[adjY] = 그 방향으로 끌면 바꾸는 조절값(null = 그 방향 고정).
+class ShapeHandleDef {
+  const ShapeHandleDef({
+    required this.x,
+    required this.y,
+    this.adjX,
+    this.adjY,
+    this.minX = 0,
+    this.maxX = 0,
+    this.minY = 0,
+    this.maxY = 0,
+  });
+
+  final String x, y;
+  final String? adjX, adjY;
+  final double minX, maxX, minY, maxY;
+
+  /// JSON(snake 키) → 손잡이. 틀리면 null.
+  static ShapeHandleDef? fromJson(Object? raw) {
+    if (raw is! Map || raw['x'] is! String || raw['y'] is! String) return null;
+    String? name(Object? v) => v is String && v.isNotEmpty ? v : null;
+    double? num_(Object? v) => v is num && v.isFinite ? v.toDouble() : null;
+    final adjX = name(raw['adj_x']), adjY = name(raw['adj_y']);
+    final minX = num_(raw['min_x']), maxX = num_(raw['max_x']);
+    final minY = num_(raw['min_y']), maxY = num_(raw['max_y']);
+    if (adjX == null && adjY == null) return null;
+    bool bad(String? adj, double? lo, double? hi) =>
+        adj != null && (lo == null || hi == null || lo > hi);
+    if (bad(adjX, minX, maxX) || bad(adjY, minY, maxY)) return null;
+    return ShapeHandleDef(
+      x: raw['x'] as String,
+      y: raw['y'] as String,
+      adjX: adjX,
+      adjY: adjY,
+      minX: minX ?? 0,
+      maxX: maxX ?? 0,
+      minY: minY ?? 0,
+      maxY: maxY ?? 0,
+    );
+  }
+}
+
 /// 도형 정의 하나(프리셋이든 자유 경로든 같은 모양).
 class ShapeGeometryDef {
   const ShapeGeometryDef({
@@ -40,6 +83,7 @@ class ShapeGeometryDef {
     required this.gd,
     required this.rect,
     required this.paths,
+    this.handles = const [],
   });
 
   /// 조절값 기본 수식 (이름, 수식).
@@ -49,6 +93,9 @@ class ShapeGeometryDef {
   /// 글 영역 l·t·r·b(수식 이름이나 숫자).
   final List<String> rect;
   final List<ShapePathDef> paths;
+
+  /// 노란 조절 손잡이(없으면 빈 목록).
+  final List<ShapeHandleDef> handles;
 
   /// JSON(`drawing_geometry.py` `custom_geometry` 모양) → 정의. 틀리면 null.
   static ShapeGeometryDef? fromJson(Object? raw) {
@@ -89,20 +136,37 @@ class ShapeGeometryDef {
         if (want != c.length) return null;
         cmds.add(c.cast<String>());
       }
-      double size(Object? v) => v is num && v.isFinite && v > 0 ? v.toDouble() : 0;
+      double size(Object? v) =>
+          v is num && v.isFinite && v > 0 ? v.toDouble() : 0;
       parsed.add(
         ShapePathDef(
           w: size(p['w']),
           h: size(p['h']),
           fill:
-              ShapeFillMode.values.where((m) => m.name == p['fill']).firstOrNull ??
+              ShapeFillMode.values
+                  .where((m) => m.name == p['fill'])
+                  .firstOrNull ??
               ShapeFillMode.norm,
           stroke: p['stroke'] != false,
           cmds: cmds,
         ),
       );
     }
+    // 손잡이는 틀려도 모양은 쓴다(손잡이만 없음).
+    final ah = raw['ah'];
+    final handles = <ShapeHandleDef>[];
+    if (ah is List) {
+      for (final h in ah) {
+        final parsed = ShapeHandleDef.fromJson(h);
+        if (parsed == null) {
+          handles.clear();
+          break;
+        }
+        handles.add(parsed);
+      }
+    }
     return ShapeGeometryDef(
+      handles: List.unmodifiable(handles),
       av: av,
       gd: gd,
       rect: rect is List && rect.length == 4 && rect.every((v) => v is String)
@@ -151,17 +215,22 @@ class PresetShapes {
   static bool contains(String name) => _raw?.containsKey(name) ?? false;
 
   /// 이름의 정의(없거나 틀리면 null).
-  static ShapeGeometryDef? preset(String name) => _defs.putIfAbsent(
-    name,
-    () => ShapeGeometryDef.fromJson(_raw?[name]),
-  );
+  static ShapeGeometryDef? preset(String name) =>
+      _defs.putIfAbsent(name, () => ShapeGeometryDef.fromJson(_raw?[name]));
 }
 
 /// 계산 결과: [size] 좌표의 경로들과 글 영역.
 class ShapeOutline {
-  const ShapeOutline({required this.paths, required this.textRect});
+  const ShapeOutline({
+    required this.paths,
+    required this.textRect,
+    this.handlePoints = const [],
+  });
 
   final List<ShapeOutlinePath> paths;
+
+  /// 정의의 손잡이 자리(상자 좌표, 뒤집기 적용). 손잡이 순서 그대로.
+  final List<Offset> handlePoints;
 
   /// 글을 놓을 자리(도형 상자 좌표, 상자 밖일 수도 있다).
   final Rect textRect;
@@ -180,22 +249,23 @@ const double _angleUnit = 60000;
 
 /// [def] 를 [size] 상자로 계산한다. [adj] = 원본이 바꾼 조절값(이름 → 값, 없으면 정의 기본값).
 /// [flipH]·[flipV] 는 경로와 글 영역 자리를 뒤집는다(글자는 안 뒤집는다 — PowerPoint 와 같다).
-/// 같은 입력은 캐시에서 같은 결과를 돌려준다. 수식이 틀리면 null.
+/// 같은 입력은 캐시에서 같은 결과를 돌려준다(손잡이 풀기처럼 한 번 쓰고 버릴 계산은 [cache] false). 수식이 틀리면 null.
 ShapeOutline? evaluateShape(
   ShapeGeometryDef def,
   Size size, {
   Map<String, double> adj = const {},
   bool flipH = false,
   bool flipV = false,
+  bool cache = true,
 }) {
-  final key = (
-    def,
-    size.width,
-    size.height,
-    _adjKey(adj),
-    flipH,
-    flipV,
-  );
+  if (!cache) {
+    try {
+      return _evaluate(def, size, adj, flipH, flipV);
+    } catch (_) {
+      return null;
+    }
+  }
+  final key = (def, size.width, size.height, _adjKey(adj), flipH, flipV);
   if (_cache.containsKey(key)) {
     // 맨 뒤로 옮겨 최근에 쓴 것으로 둔다.
     final cached = _cache.remove(key);
@@ -366,5 +436,92 @@ ShapeOutline _evaluate(
   final r = def.rect;
   final a = place(val(r[0]), val(r[1]));
   final b = place(val(r[2]), val(r[3]));
-  return ShapeOutline(paths: out, textRect: Rect.fromPoints(a, b));
+  return ShapeOutline(
+    paths: out,
+    textRect: Rect.fromPoints(a, b),
+    handlePoints: [for (final h in def.handles) place(val(h.x), val(h.y))],
+  );
+}
+
+/// 손잡이 [index] 가 상자 좌표 [target] 에 오도록 조절값을 거꾸로 푼다(바뀐 조절값만, 정수, 범위 안).
+///
+/// 방향마다 1차원으로 푼다 — 직접 쓴 정의는 손잡이 한 축이 조절값 하나에 단조로 걸린다.
+/// 범위 양 끝 사이를 할선법으로 좁히고(빗나가면 이분법), 목표가 범위 밖이면 가까운 끝값.
+/// 수식마다 역함수를 따로 쓰지 않으려는 것(새 모양을 더해도 엔진은 그대로).
+Map<String, double> solveHandle(
+  ShapeGeometryDef def,
+  Size size,
+  Map<String, double> adj,
+  int index,
+  Offset target, {
+  bool flipH = false,
+  bool flipV = false,
+}) {
+  if (index < 0 || index >= def.handles.length || size.isEmpty) return const {};
+  final h = def.handles[index];
+  final current = {...adj};
+  final out = <String, double>{};
+
+  double? at(String name, double value, bool horizontal) {
+    final o = evaluateShape(
+      def,
+      size,
+      adj: {...current, name: value},
+      flipH: flipH,
+      flipV: flipV,
+      cache: false,
+    );
+    if (o == null || index >= o.handlePoints.length) return null;
+    final p = o.handlePoints[index];
+    return horizontal ? p.dx : p.dy;
+  }
+
+  double? solve(
+    String name,
+    double lo,
+    double hi,
+    double goal,
+    bool horizontal,
+  ) {
+    var a = lo, b = hi;
+    var fa = at(name, a, horizontal), fb = at(name, b, horizontal);
+    if (fa == null || fb == null) return null;
+    fa -= goal;
+    fb -= goal;
+    // 범위 밖이면 가까운 끝.
+    if (fa.sign == fb.sign) return fa.abs() <= fb.abs() ? a : b;
+    for (var i = 0; i < 40; i++) {
+      // 할선 → 범위 밖이거나 진전이 적으면 가운데.
+      var m = a - fa! * (b - a) / (fb! - fa);
+      if (!m.isFinite || m <= math.min(a, b) || m >= math.max(a, b)) {
+        m = (a + b) / 2;
+      }
+      final fm0 = at(name, m, horizontal);
+      if (fm0 == null) return null;
+      final fm = fm0 - goal;
+      if (fm.abs() < 1e-3 || (b - a).abs() < 0.5) return m;
+      if (fm.sign == fa.sign) {
+        a = m;
+        fa = fm;
+      } else {
+        b = m;
+        fb = fm;
+      }
+    }
+    return (a + b) / 2;
+  }
+
+  if (h.adjX case final name?) {
+    final v = solve(name, h.minX, h.maxX, target.dx, true);
+    if (v != null) {
+      current[name] = out[name] = v.roundToDouble().clamp(h.minX, h.maxX);
+    }
+  }
+  if (h.adjY case final name?) {
+    final v = solve(name, h.minY, h.maxY, target.dy, false);
+    if (v != null) {
+      current[name] = out[name] = v.roundToDouble().clamp(h.minY, h.maxY);
+    }
+  }
+  return out;
 }

@@ -13,6 +13,13 @@ JSON 모양은 `python/drawing_geometry.py` `custom_geometry()` 와 같다(앱 `
      "paths": [{"w", "h", "fill", "stroke", "cmds": [["M", x, y], ["L", x, y], ["A", wR, hR, 시작각, 쓸각],
                                                      ["C", x1, y1, x2, y2, x3, y3], ["Z"]]}]}
 
+손잡이(편집 창의 노란 조절 손잡이) `ah` — 이 레포가 정한 형식:
+
+    "ah": [{"x": 수식, "y": 수식, "adj_x": 조절값 이름, "min_x": 수, "max_x": 수, "adj_y": …, "min_y": …, "max_y": …}]
+
+x·y = 손잡이 자리(상자 좌표). adj_x/adj_y = 그 방향으로 끌면 바꾸는 조절값(없으면 그 방향 고정).
+편집 창은 끈 자리에 손잡이가 오도록 조절값을 거꾸로 푼다(한 축 = 조절값 하나, 단조).
+
 수식: `*/ a b c` = a·b/c, `+- a b c` = a+b-c, `?: a b c` = a>0 이면 b 아니면 c, `pin a b c` = b 를 [a, c] 로,
 `abs a`, `max a b`, `min a b`, `mod a b c` = √(a²+b²+c²), `cos r t` = r·cos t, `sin r t`, `at2 x y` = atan2(y, x).
 각도 단위는 60000 = 1°. 이름 w h l t r b hc vc ss wd2 hd2 … 는 엔진이 준다.
@@ -35,6 +42,7 @@ class Shape:
         self.gd = []
         self.paths = []
         self.rect = ["l", "t", "r", "b"]
+        self.handles = []
 
     def g(self, name, fmla):
         self.gd.append([name, fmla])
@@ -43,13 +51,31 @@ class Shape:
     def path(self, cmds, w=0, h=0, fill="norm", stroke=True):
         self.paths.append({"w": w, "h": h, "fill": fill, "stroke": stroke, "cmds": cmds})
 
+    def handle(self, x, y, adj_x=None, range_x=None, adj_y=None, range_y=None):
+        """노란 조절 손잡이 하나. range = (최소, 최대) 조절값."""
+        h = {"x": x, "y": y}
+        if adj_x:
+            h.update(adj_x=adj_x, min_x=range_x[0], max_x=range_x[1])
+        if adj_y:
+            h.update(adj_y=adj_y, min_y=range_y[0], max_y=range_y[1])
+        self.handles.append(h)
+
     def json(self):
-        return {"av": self.av, "gd": self.gd, "rect": self.rect, "paths": self.paths}
+        out = {"av": self.av, "gd": self.gd, "rect": self.rect, "paths": self.paths}
+        if self.handles:
+            out["ah"] = self.handles
+        return out
 
 
 # ── 말풍선 꼬리 ───────────────────────────────────────────────────────────────
 # adj1·adj2 = 꼬리 끝이 상자 가운데에서 떨어진 거리(폭·높이의 1/100000). PowerPoint 기본 (-20833, 62500).
 TAIL_DEFAULT = {"adj1": -20833, "adj2": 62500}
+# 꼬리 끝은 넓게 열어 둔다 — 실제로는 편집 창이 슬라이드 안으로 묶는다.
+TAIL_RANGE = (-1000000, 1000000)
+
+
+def _tail_handle(s):
+    s.handle("xT", "yT", "adj1", TAIL_RANGE, "adj2", TAIL_RANGE)
 
 
 def _tail_point(s):
@@ -138,6 +164,7 @@ def wedge_rect_callout():
     s = Shape(**TAIL_DEFAULT)
     _tail_point(s)
     s.path(_wedge_rect_cmds(s, "0"))
+    _tail_handle(s)
     return s
 
 
@@ -155,6 +182,9 @@ def wedge_round_rect_callout():
     s.g("it", "+- t ins 0")
     s.g("ib", "+- b 0 ins")
     s.rect = ["il", "it", "ir", "ib"]
+    _tail_handle(s)
+    # 둥근 정도: 위 변에서 둥근 곳이 끝나는 점을 가로로 끈다.
+    s.handle("lr", "t", "adj3", (0, 50000))
     return s
 
 
@@ -195,6 +225,7 @@ def wedge_ellipse_callout():
     s.g("sw", "?: sw0 sw0 sw1")
     s.path([["M", "xT", "yT"], ["L", "x1", "y1"], ["A", "wd2", "hd2", "a1", "sw"], ["Z"]])
     _ellipse_text_rect(s)
+    _tail_handle(s)
     return s
 
 
@@ -268,28 +299,45 @@ def cloud_callout():
     s.path(_cloud_cmds(), w=CLOUD_UNIT, h=CLOUD_UNIT)
     s.g("dx", "*/ w adj1 100000")
     s.g("dy", "*/ h adj2 100000")
-    # 꼬리 방향으로 구름 가장자리(가운데에서 상자 반쯤)가 꼬리 끝까지의 몇 할인지(100000 = 끝).
+    # 가운데에서 꼬리 끝까지 길이(상자 비율 × 100000).
     s.g("ux", "*/ adj1 1 1")
     s.g("uy", "*/ adj2 1 1")
     s.g("len0", "mod ux uy 0")
     s.g("len", "max len0 1")
-    s.g("fe0", "*/ 50000 100000 len")
-    s.g("fe", "min fe0 100000")
-    s.g("gap", "+- 100000 0 fe")
+    # 거품 셋은 꼬리 끝(가장 작은 것)에서 몸통 쪽으로 반지름만큼 띄워 늘어놓는다 — 겹치지 않는다.
+    # 몸통 가장자리(가운데에서 상자 반쯤)까지 자리가 모자라면 거품을 줄인다(최소 40%).
+    # 길이·반지름은 상자 비율 × 100000(상자를 정사각형으로 본 자리라 거품은 상자 비율대로 늘어난 타원).
+    s.g("room0", "+- len 0 50000")
+    s.g("room", "max room0 0")
+    s.g("sc0", "*/ room 100000 30000")
+    s.g("sc1", "min sc0 100000")
+    s.g("sc", "max sc1 40000")
+    s.g("xT", "+- hc dx 0")
+    s.g("yT", "+- vc dy 0")
+    for i, size in ((1, 7000), (2, 4800), (3, 2800)):
+        s.g(f"rs{i}", f"*/ sc {size} 100000")
+    s.g("sp", "*/ rs3 6 10")
+    s.g("d3", "+- len 0 0")
+    s.g("d2a", "+- d3 0 rs3")
+    s.g("d2b", "+- d2a 0 sp")
+    s.g("d2", "+- d2b 0 rs2")
+    s.g("d1a", "+- d2 0 rs2")
+    s.g("d1b", "+- d1a 0 sp")
+    s.g("d1", "+- d1b 0 rs1")
     cmds = []
-    for i, (frac, size) in enumerate(((25000, 7000), (62000, 4800), (100000, 2800)), 1):
-        s.g(f"f{i}a", f"*/ gap {frac} 100000")
-        s.g(f"f{i}", f"+- fe f{i}a 0")
+    for i in (1, 2, 3):
+        s.g(f"f{i}", f"*/ d{i} 100000 len")
         s.g(f"cx{i}a", f"*/ dx f{i} 100000")
         s.g(f"cy{i}a", f"*/ dy f{i} 100000")
         s.g(f"cx{i}", f"+- hc cx{i}a 0")
         s.g(f"cy{i}", f"+- vc cy{i}a 0")
-        s.g(f"rx{i}", f"*/ w {size} 100000")
-        s.g(f"ry{i}", f"*/ h {size} 100000")
+        s.g(f"rx{i}", f"*/ w rs{i} 100000")
+        s.g(f"ry{i}", f"*/ h rs{i} 100000")
         s.g(f"sx{i}", f"+- cx{i} rx{i} 0")
         cmds += [["M", f"sx{i}", f"cy{i}"], ["A", f"rx{i}", f"ry{i}", "0", str(FULL)], ["Z"]]
     s.path(cmds)
     _cloud_text_rect(s)
+    _tail_handle(s)
     return s
 
 
@@ -338,6 +386,11 @@ def star(n):
     s.g("it", "+- oy 0 ty")
     s.g("ib", "+- oy ty 0")
     s.rect = ["il", "it", "ir", "ib"]
+    # 뾰족한 정도: 가운데 세로줄 위, 안쪽 반지름 자리. 위아래로만 끈다(adj 가 크면 위로).
+    s.g("hy0", f"*/ a {k(1 / sy)} 50000")
+    s.g("hy1", "*/ h hy0 100000")
+    s.g("hy", "+- oy 0 hy1")
+    s.handle("ox", "hy", adj_y="adj", range_y=(0, 50000))
     return s
 
 

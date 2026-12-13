@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_quill/flutter_quill.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:worship_slides/src/features/praise/domain/export_style.dart';
 import 'package:worship_slides/src/features/praise/domain/page_element.dart';
+import 'package:worship_slides/src/features/praise/domain/shape_geometry.dart';
 import 'package:worship_slides/src/features/praise/domain/slide_background.dart';
 import 'package:worship_slides/src/features/praise/presentation/lyrics_overlay_renderer.dart';
 import 'package:worship_slides/src/features/praise/presentation/page_canvas.dart';
@@ -595,5 +597,55 @@ void main() {
     expect(out['a']!.center.dx, closeTo(0.3, 1e-9));
     expect(out['b']!.center.dx, closeTo(0.3, 1e-9));
     expect(out['c'], elements[2].rect);
+  });
+
+  group('도형 메뉴: 말풍선·구름·별 (2차)', () {
+    setUpAll(() {
+      PresetShapes.loadFromString(
+        File(PresetShapes.assetPath).readAsStringSync(),
+      );
+    });
+
+    testWidgets('세 묶음 머리말, 말풍선은 넣자마자 글 편집·크기 30%×25%', (tester) async {
+      final h = await _open(tester, elements: const []);
+      await tester.tap(find.byTooltip('도형 넣기'));
+      await tester.pumpAndSettle();
+      for (final t in ['기본 도형', '말풍선', '구름·별']) {
+        expect(find.text(t), findsOneWidget);
+      }
+      for (final name in [...pageCalloutPresets, ...pageCloudStarPresets]) {
+        expect(find.byKey(ValueKey('page-geom-$name')), findsOneWidget);
+      }
+      await tester.tap(find.text('타원 말풍선'));
+      await tester.pumpAndSettle();
+      expect(find.byType(QuillEditor), findsOneWidget); // 바로 글 편집
+      final c = tester.widget<QuillEditor>(find.byType(QuillEditor)).controller;
+      c.replaceText(0, c.document.length - 1, '안녕', null);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await _confirm(tester);
+      final shape = h.result!.elements.single as PageShapeElement;
+      expect(shape.toJson()['type'], 'geom');
+      expect(shape.geometry!.preset, 'wedgeEllipseCallout');
+      expect(shape.text, '안녕');
+      expect(shape.rect.width, closeTo(0.3, 1e-9));
+      expect(shape.rect.height, closeTo(0.25, 1e-9));
+    });
+
+    testWidgets('별은 격자에서 넣고 글 편집에 안 들어간다, 화면 정사각형', (tester) async {
+      final h = await _open(tester, elements: const []);
+      await tester.tap(find.byTooltip('도형 넣기'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('page-geom-star5')));
+      await tester.pumpAndSettle();
+      expect(find.byType(QuillEditor), findsNothing);
+      expect(find.text('도형 서식'), findsOneWidget);
+      await _confirm(tester);
+      final shape = h.result!.elements.single as PageShapeElement;
+      expect(shape.geometry!.preset, 'star5');
+      // 화면 정사각형 = 슬라이드 비율로 너비 × 16/9 = 높이.
+      expect(shape.rect.width * 16 / 9, closeTo(shape.rect.height, 1e-6));
+    });
   });
 }

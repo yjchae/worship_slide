@@ -1,4 +1,4 @@
-// 도형 정의 수식 엔진(shape_geometry.dart): 앱이 직접 그린 프리셋(말풍선·구름·별) 계산·말풍선 꼬리·글 영역·호 각도·뒤집기·자유 경로.
+// 도형 정의 수식 엔진(shape_geometry.dart): 앱이 직접 그린 프리셋(말풍선·구름·별) 계산·노란 손잡이 자리·손잡이 값 풀기·말풍선 꼬리·글 영역·호 각도·뒤집기·자유 경로.
 import 'dart:io';
 import 'dart:ui';
 
@@ -142,6 +142,120 @@ void main() {
     expect(o.paths.single.path.getBounds(), const Rect.fromLTWH(0, 0, 300, 150));
     expect(o.paths.single.path.contains(const Offset(150, 140)), isTrue);
     expect(o.paths.single.path.contains(const Offset(10, 10)), isFalse);
+  });
+
+  group('노란 조절 손잡이', () {
+    test('정의마다 손잡이 수: 말풍선 1, 둥근 사각형 말풍선 2, 별 1, 구름 0', () {
+      int count(String n) => PresetShapes.preset(n)!.handles.length;
+      expect(count('wedgeEllipseCallout'), 1);
+      expect(count('wedgeRectCallout'), 1);
+      expect(count('cloudCallout'), 1);
+      expect(count('wedgeRoundRectCallout'), 2);
+      expect(count('star5'), 1);
+      expect(count('cloud'), 0);
+    });
+
+    test('틀린 손잡이는 버리고 모양은 쓴다', () {
+      final def = ShapeGeometryDef.fromJson({
+        'paths': [
+          {
+            'cmds': [
+              ['M', '0', '0'],
+              ['L', 'w', 'h'],
+            ],
+          },
+        ],
+        'ah': [
+          {'x': 'w', 'y': 'h', 'adj_x': 'a'}, // 범위 없음
+        ],
+      });
+      expect(def, isNotNull);
+      expect(def!.handles, isEmpty);
+    });
+
+    test('꼬리 끝 손잡이 = 꼬리 끝, 가로 뒤집기도 따라간다', () {
+      const size = Size(400, 250);
+      const adj = {'adj1': -40000.0, 'adj2': 80000.0};
+      expect(
+        outline('wedgeEllipseCallout', size, adj: adj).handlePoints.single,
+        const Offset(40, 325),
+      );
+      expect(
+        outline('wedgeEllipseCallout', size, adj: adj, flipH: true)
+            .handlePoints
+            .single,
+        const Offset(360, 325),
+      );
+    });
+
+    test('손잡이 값 풀기: 모든 손잡이가 목표 자리로 온다(뒤집기 포함)', () {
+      const size = Size(400, 250);
+      final targets = <String, Map<String, double>>{
+        'wedgeRectCallout': {'adj1': 30000, 'adj2': -70000},
+        'wedgeRoundRectCallout': {'adj1': 60000, 'adj2': 20000, 'adj3': 30000},
+        'wedgeEllipseCallout': {'adj1': -55000, 'adj2': -65000},
+        'cloudCallout': {'adj1': 70000, 'adj2': 55000},
+        for (final n in [4, 5, 6, 8, 10, 12]) 'star$n': {'adj': 31000},
+      };
+      for (final MapEntry(key: name, value: goal) in targets.entries) {
+        final def = PresetShapes.preset(name)!;
+        for (final flipH in [false, true]) {
+          final want = evaluateShape(def, size, adj: goal, flipH: flipH)!;
+          var adj = <String, double>{};
+          for (var i = 0; i < def.handles.length; i++) {
+            adj = {
+              ...adj,
+              ...solveHandle(
+                def,
+                size,
+                adj,
+                i,
+                want.handlePoints[i],
+                flipH: flipH,
+              ),
+            };
+          }
+          final got = evaluateShape(def, size, adj: adj, flipH: flipH)!;
+          for (var i = 0; i < def.handles.length; i++) {
+            expect(
+              (got.handlePoints[i] - want.handlePoints[i]).distance,
+              lessThan(0.5),
+              reason: '$name 손잡이 $i flipH=$flipH',
+            );
+          }
+          // 정수로 반올림해 JSON 이 깔끔하다.
+          expect(adj.values.every((v) => v == v.roundToDouble()), isTrue);
+        }
+      }
+    });
+
+    test('범위 밖 목표는 끝값(별 뾰족함 0~50000)', () {
+      final def = PresetShapes.preset('star5')!;
+      const size = Size(200, 200);
+      expect(solveHandle(def, size, const {}, 0, const Offset(100, -500)), {
+        'adj': 50000.0,
+      });
+      expect(solveHandle(def, size, const {}, 0, const Offset(100, 900)), {
+        'adj': 0.0,
+      });
+    });
+
+    test('구름 말풍선: 꼬리가 짧아도 거품이 겹치지 않을 만큼 작아진다', () {
+      const size = Size(400, 250);
+      Rect bubble(Map<String, double> adj, int i) =>
+          outline('cloudCallout', size, adj: adj).paths[1].path.computeMetrics()
+              .elementAt(i)
+              .extractPath(0, double.infinity)
+              .getBounds();
+      // 기본(짧은 꼬리)에서 두 큰 거품이 겹치지 않는다.
+      final b0 = bubble(const {}, 0), b1 = bubble(const {}, 1);
+      expect(b0.overlaps(b1), isFalse);
+      // 긴 꼬리에서는 첫 거품이 원래 크기(상자 폭 7% 반지름).
+      expect(
+        bubble(const {'adj1': 150000, 'adj2': 150000}, 0).width,
+        closeTo(400 * 0.07 * 2, 1),
+      );
+    });
   });
 
   test('틀린 정의는 null', () {
