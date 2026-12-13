@@ -603,6 +603,9 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
   - 발표 창엔 평소 미디어와 같은 `media` 칸으로 간다(`SlideBackdrop.toPageJson`, `backdrop: true`). **key 는 영상 경로·어둡기뿐**이라
     페이지를 넘기거나 지워도, 붙여 넣기로 곡이 둘로 나뉘어도, 같은 영상 곡이 이어져도 끊지 않는다. key 가 같으면 네이티브는
     `overlay_js`(`setOverlay(url)`)가 바뀌었을 때만 실행한다. 레이어는 다 읽은 PNG 로만 바꾼다(깜빡임 없음)
+  - **슬라이드 편집 페이지(생일자·광고·틀로 넣은 페이지)에도 깐다**: 항목 배경에 영상이 있으면 `_composeFreeStep` 이 요소만 **투명 바탕**으로 굽는다(`PageComposer.compose(transparent:)`, 캐시 키에 `transparent` — 불투명 페이지 키는 그대로).
+    그래서 그림 페이지처럼 항목 배경 색·그림 위에 얹혀 미리보기·PPTX·영상 없을 때(`.wsconti` 로 영상이 빠져도)는 평소와 같고, 발표 창은 그 PNG 를 `LyricsOverlayRenderer.adopt` 로 가사 PNG 폴더에 복사해 레이어에 얹는다(Windows 레이어는 처음 연결한 폴더 하나만 읽는다).
+    고르는 곳 = '항목 배경' 다이얼로그(편집 페이지면 영상 칸이 보인다)·편집 창 '페이지 배경'(틀 편집 제외 — 틀은 영상을 저장하지 않는다). 휴대폰·싱어 썸네일은 투명 PNG 라 배경 없이 보인다
   - PNG 이름 = 페이지 글자·스타일의 FNV 해시(`lyrics_overlays/ov_<해시>.png`), 하루 지난 것은 처음 쓸 때 지운다. 보낼 때 굽고 다음 페이지는
     미리 굽는다(`_presentablePage`). 굽는 사이 다음 페이지로 넘어갔으면 옛 페이지는 보내지 않는다(`_pageSendSeq`). 못 구우면 평소 슬라이드
   - Windows 는 PNG 폴더를 `https://overlay.worship/` 로 매핑한다(`overlay_dir`). macOS 는 file://. 레이어가 아직 읽히는 중이면
