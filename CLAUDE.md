@@ -35,6 +35,7 @@ flutter test test/conti_group_test.dart # 콘티 항목 그룹: item_group 칸 �
 flutter test test/slide_group_test.dart # 발표 보기 격자 그룹 구간·머리줄 높이 계산(그룹 끝 '그룹 없음' 머리줄)
 flutter test test/conti_tree_test.dart test/conti_tree_page_test.dart # 콘티 폴더 트리: 순수 함수·불변식·끌어 넣기/빼기/그룹째/접기 위젯·실제 페이지
 flutter test test/thumb_click_test.dart # 썸네일 원클릭=고르기·더블클릭=이동·끌기·빈 곳 클릭 제스처가 서로 안 막는지
+flutter test test/presenter_paste_target_test.dart # 발표 보기 ⌘/Ctrl+V: 클릭한 페이지 뒤(클릭 직후 0.3초 안에 눌러도)·고른 게 없으면 현재 페이지 뒤
 flutter test test/page_image_test.dart # 슬라이드 편집 페이지: 요소 JSON·clamp·배경 page_elements·.wsconti 경로·화면 밖 PNG 굽기
 flutter test test/page_rich_text_test.dart # 글 상자 글 줄 모델(Delta → 줄): 색 8자리·bold·글머리·번호·깨진 rich·저장 정규화·상자째 서식·모르는 요소 왕복
 flutter test test/page_editor_test.dart # 슬라이드 편집 창: 손잡이·되돌리기·자동 이름·틀·캔버스 안 편집(더블클릭·Enter/F2·글자 키·Esc)·리본 서식·여러 개 고르기·순서
@@ -1023,7 +1024,7 @@ F3 = 입력된 검색어로 다음 찾기, F2 = 이전 찾기(같은 전역 핸�
 
 발표 보기 썸네일: ⌘/Ctrl+클릭 = 하나씩 골라 담기, Shift+클릭 = 범위, Delete/Backspace = 고른 페이지 한꺼번에 삭제,
 ESC = 고르기 취소, ⌘/Ctrl+C·V = 복사·붙여 넣기(`_handleEditKey`). 복사는 고른 게 없으면 현재 페이지이고, 복사한 뒤 고르기를 푼다.
-붙여 넣기는 ⌘/Ctrl+클릭으로 고른 페이지가 있으면 그중 가장 뒤 페이지 바로 뒤에(고르기는 풀린다, 클립보드가 비었으면 그대로), 없으면 현재 페이지 바로 뒤에 새 콘티 항목으로 들어간다 — 같은 곡의 페이지는 곡 한 항목으로 묶고(제목·배경 유지), 자동 여백은 빼고 복사한다.
+붙여 넣기는 클릭(⌘/Ctrl+클릭·Shift+클릭 포함)으로 고른 페이지가 있으면 그중 가장 뒤 페이지 바로 뒤에(고르기는 풀린다, 클립보드가 비었으면 그대로), 없으면 현재 페이지 바로 뒤에 새 콘티 항목으로 들어간다. 원클릭은 더블클릭 대기(약 0.3초) 뒤에 확정되므로, 그 사이 ⌘/Ctrl+C·V·Delete 가 오면 손 뗀 썸네일을 먼저 고른 것으로 반영하고(`_flushPendingTap`) 늦게 온 탭은 버린다(`_tapConsumed`) — 같은 곡의 페이지는 곡 한 항목으로 묶고(제목·배경 유지), 자동 여백은 빼고 복사한다.
 곡·PPT 중간 페이지면 그 항목을 둘로 나눠(`_splitStagingItem`) 사이에 넣는다(앞부분 끝 빈 가사 페이지는 곡에 담으면 사라지므로 빈 페이지 항목으로 뺀다).
 관객 화면은 번호가 아니라 보던 슬라이드 키(`_slideInfoKey`, `uid:페이지:자동여백`)로 다시 찾는다 — 나눈 곡·옮겨 간 여백의 새 키는 `_insertItemsAfterSlide` 가 `renamed` 에 적는다(끌어 옮기기도 같다). 못 찾으면 늘어난 장 수만큼 민다.
 붙여 넣기·끌어 옮기기·음성 넣기는 **자동 여백을 새로 만들지 않는다**(`_insertItemsAfterSlide`) — 앞 조각·넣은 항목끼리·뒤 항목 모두 여백 없이 잇고, 장 수는 넣은 만큼만 는다.

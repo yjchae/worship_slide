@@ -15671,6 +15671,17 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
   /// 썸네일 클릭. ⌘/Ctrl = 하나씩 골라 담기, Shift = 범위로 담기, 그냥 클릭 = 그 페이지 하나만 고르기.
   /// 관객 화면은 바꾸지 않는다 — 옮기는 것은 더블클릭([_onThumbDoubleTap])이다.
   void _onThumbTap(int i) {
+    _pendingTap = null;
+    // ⌘/Ctrl+V·C·Delete 가 이 클릭을 먼저 반영했으면([_flushPendingTap]) 늦게 온 탭은 버린다.
+    if (_tapConsumed == i) {
+      _tapConsumed = null;
+      return;
+    }
+    _tapConsumed = null;
+    _applyThumbTap(i);
+  }
+
+  void _applyThumbTap(int i) {
     final r = applyThumbSelect(
       marked: _marked,
       anchor: _markAnchor,
@@ -15696,8 +15707,43 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
     _tapToggle = k.isMetaPressed || k.isControlPressed;
   }
 
+  // 썸네일 클릭은 더블클릭과 가르려고 손을 뗀 뒤 약 0.3초 기다렸다가 [_onThumbTap] 이 불린다.
+  // 그 사이에 ⌘/Ctrl+V 를 누르면 아직 아무것도 안 고른 것으로 보여 현재 페이지 뒤에 붙었다.
+  // 그래서 누른 썸네일·손 뗀 시각을 적어 두고, 편집 단축키가 오면 그 클릭을 먼저 반영한다.
+  int? _pendingTap;
+  DateTime? _pendingTapUp;
+  int? _tapConsumed;
+
+  void _thumbPointerDownAt(int i) {
+    _recordTapMods();
+    _pendingTap = i;
+    _pendingTapUp = null;
+    _tapConsumed = null;
+  }
+
+  void _thumbPointerUpAt(int i) {
+    if (_pendingTap == i) _pendingTapUp = DateTime.now();
+  }
+
+  /// 손은 뗐는데 아직 [_onThumbTap] 이 안 불린 클릭이 있으면 지금 반영한다.
+  void _flushPendingTap() {
+    final i = _pendingTap;
+    final up = _pendingTapUp;
+    _pendingTap = null;
+    _pendingTapUp = null;
+    if (i == null || up == null || _isDragging) return;
+    if (DateTime.now().difference(up) > const Duration(milliseconds: 600)) {
+      return;
+    }
+    if (i >= widget.slides.length) return;
+    _tapConsumed = i;
+    _applyThumbTap(i);
+  }
+
   /// 썸네일 더블클릭 = 그 페이지로 이동(고르기는 푼다).
   void _onThumbDoubleTap(int i) {
+    _pendingTap = null;
+    _tapConsumed = null;
     if (_marked.isNotEmpty || _markAnchor != null) {
       setState(() {
         _marked.clear();
@@ -15740,6 +15786,15 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
     final key = event.logicalKey;
     final keyboard = HardwareKeyboard.instance;
     final withCmd = keyboard.isControlPressed || keyboard.isMetaPressed;
+
+    // 방금 누른 썸네일이 아직 '고름'으로 확정되기 전이면 먼저 확정한다(붙여 넣을 자리·복사·삭제 대상).
+    if ((withCmd &&
+            (key == LogicalKeyboardKey.keyC ||
+                key == LogicalKeyboardKey.keyV)) ||
+        key == LogicalKeyboardKey.delete ||
+        key == LogicalKeyboardKey.backspace) {
+      _flushPendingTap();
+    }
 
     if (withCmd && key == LogicalKeyboardKey.keyC) {
       widget.onSlidesCopy(
@@ -15882,6 +15937,7 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
       allowBefore: i > 0,
       onDragStateChanged: (dragging, pointer) {
         if (dragging) {
+          _pendingTap = null; // 끌기는 클릭이 아니다.
           _dragKeys = [
             for (final j in _dragSourcesFor(i)) _dragKey(widget.slides[j]),
           ];
@@ -17246,8 +17302,9 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
   Widget _gridCell(int i, ColorScheme cs, double tw) => Listener(
     onPointerDown: (_) {
       _thumbPointerDown = true;
-      _recordTapMods();
+      _thumbPointerDownAt(i);
     },
+    onPointerUp: (_) => _thumbPointerUpAt(i),
     child: _dragDrop(
       i,
       cs,
@@ -17345,7 +17402,7 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
             child: Text(
               _marked.isEmpty
                   ? '클릭 = 선택 · 더블클릭 = 이동'
-                  : '${_marked.length}장 선택됨 · Delete 삭제 · 더블클릭 = 이동',
+                  : '${_marked.length}장 선택됨 · ⌘/Ctrl+V = 이 뒤에 붙여 넣기 · Delete 삭제 · 더블클릭 = 이동',
               style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
             ),
           ),
@@ -17541,7 +17598,8 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
               SizedBox(
                 width: thumbW,
                 child: Listener(
-                  onPointerDown: (_) => _recordTapMods(),
+                  onPointerDown: (_) => _thumbPointerDownAt(i),
+                  onPointerUp: (_) => _thumbPointerUpAt(i),
                   child: Stack(
                     children: [
                       // 편집 탭의 슬라이드 순서와 같은 썸네일. 마우스를 올리면
