@@ -1138,6 +1138,28 @@ final class PageShapeElement extends PageTextElement {
 
 /// 이 판이 모르는 종류의 요소(새 판이 만든 도형 등). 캔버스·굽기에 그리지 않고 고를 수도 없지만
 /// JSON 을 [raw] 그대로 들고 있다가 저장할 때 되돌려 놓는다(옛 판에서 고쳐도 사라지지 않게).
+/// PPT 에서 가져온 동영상 자리(`{type: video, id, rect, path}`). 이 판은 그리거나 고르지 않고
+/// [PageUnknownElement] 로 보존만 한다 — 포스터는 배경 그림에 구워져 있고, 발표 창이 그 자리에서 튼다([pageVideoOf]).
+const pageVideoType = 'video';
+
+/// 편집 페이지 요소 중 첫 동영상 → (파일 경로, 자리 [x, y, w, h]). 없으면 null. 파일이 있는지는 부르는 쪽이 본다.
+({String path, List<double> rect})? pageVideoOf(
+  Iterable<PageElement> elements,
+) {
+  for (final e in elements) {
+    if (e is PageUnknownElement &&
+        e.type == pageVideoType &&
+        e.raw['path'] is String) {
+      final r = e.rect;
+      return (
+        path: e.raw['path'] as String,
+        rect: [r.left, r.top, r.width, r.height],
+      );
+    }
+  }
+  return null;
+}
+
 final class PageUnknownElement extends PageElement {
   const PageUnknownElement({
     required super.id,

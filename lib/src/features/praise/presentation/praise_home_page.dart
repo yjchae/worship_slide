@@ -1433,7 +1433,8 @@ class _PraiseHomePageState extends State<PraiseHomePage>
               pageIndexInItem: j,
               imagePath: item.imagePaths[j],
               background: background,
-              media: _pptMedia(item.imagePaths[j]),
+              media:
+                  _freePageVideo(background) ?? _pptMedia(item.imagePaths[j]),
             ),
           );
         }
@@ -1647,6 +1648,29 @@ class _PraiseHomePageState extends State<PraiseHomePage>
   // 나누거나 복사해도 경로가 따라가므로 콘티 모델은 이걸 모른다. _allSlides 가 자주 불리니
   // 한 번 읽은 결과를 기억한다 — 렌더 캐시는 굽고 나면 바뀌지 않는다.
   final Map<String, SlideMedia?> _pptMediaCache = {};
+
+  /// PPT 에서 가져온 편집 페이지의 동영상([pageVideoOf]) — 포스터(배경 그림) 위 제자리에서 튼다.
+  /// 같은 항목의 모든 클릭 단계가 같은 key 라 넘겨도 끊기지 않는다. 파일이 없으면(다른 PC·지움) null.
+  final Map<String, bool> _videoExists = {};
+
+  SlideMedia? _freePageVideo(SlideBackground? background) {
+    if (background == null || !background.isFreePage) return null;
+    final video = pageVideoOf(background.pageElements!);
+    if (video == null) return null;
+    if (!_videoExists.putIfAbsent(
+      video.path,
+      () => File(video.path).existsSync(),
+    )) {
+      return null;
+    }
+    return SlideMedia(
+      kind: MediaKind.video,
+      source: video.path,
+      rect: video.rect,
+      fadeIn: _style.mediaFadeIn,
+      fadeOut: _style.mediaFadeOut,
+    );
+  }
 
   SlideMedia? _pptMedia(String imagePath) {
     final base = _pptMediaCache.putIfAbsent(imagePath, () {

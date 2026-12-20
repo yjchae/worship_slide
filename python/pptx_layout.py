@@ -218,6 +218,7 @@ class _Slide:
                 clr_map = dict(override.attrib)
         self.colors = _Colors(self.theme, clr_map)
         self.slide = slide
+        self.source_dir = getattr(prs, "_ws_source_dir", None)
         self.layout_root = layout._element
         self.master_root = master._element
         self.default_text = prs.part._element.find(f"{_P}defaultTextStyle")
@@ -915,7 +916,7 @@ def _convert(ctx, frame, el, tf, out_dir, name):
             try:
                 elements, effect = _convert(ctx, frame, child, child_tf, out_dir, f"{name}_{i + 1}")
             except _Drop as drop:
-                elements, effect = [_detached(ctx, frame, child, child_tf, drop.args[0])], 0
+                elements, effect = _dropped(ctx, frame, child, child_tf, drop.args[0], out_dir, f"{name}_{i + 1}"), 0
             out += elements
             effects += effect
         gx, gy, gw, gh = _apply(tf, *_xywh(xfrm))
@@ -925,6 +926,66 @@ def _convert(ctx, frame, el, tf, out_dir, name):
 
 
 _SHAPE_TAGS = ("sp", "cxnSp", "pic", "graphicFrame", "grpSp")
+
+
+# 앱 발표 창이 트는 동영상(ppt_tool PLAYABLE_VIDEO_EXTENSIONS 와 같다).
+_VIDEO_EXTS = (".mp4", ".m4v", ".mov", ".webm")
+
+
+def _dropped(ctx, frame, el, tf, reason, out_dir, name):
+    """못 바꾼 도형 → [떼어 낼 자리] (+ 동영상이면 `video` 요소 — 포스터는 배경에 남고 앱이 그 자리에 동영상을 튼다)."""
+    out = [_detached(ctx, frame, el, tf, reason)]
+    if reason == "media":
+        try:
+            video = _video_element(ctx, frame, el, tf, out_dir, name)
+        except Exception as error:  # 동영상을 못 꺼내도 포스터는 남는다
+            print(json.dumps({"warning": f"동영상을 꺼내지 못했습니다: {error}"}, ensure_ascii=True), file=sys.stderr)
+            video = None
+        if video:
+            out.append(video)
+    return out
+
+
+def _video_element(ctx, frame, el, tf, out_dir, name):
+    """동영상 그림 → {type: video, id, rect, path}(파일은 out_dir 로 꺼낸다). 소리·재생 못 하는 형식·없는 연결 파일은 None.
+
+    내장 파일은 p14:media r:embed, 연결만 한 파일은 a:videoFile r:link(file:///… 또는 PPT 기준 상대 경로)가 가리킨다.
+    앱이 모르는 type 이라 옛 앱은 보존만 한다(PageUnknownElement)."""
+    import shutil
+    import urllib.parse
+
+    nv = el.find(f"{_P}nvPicPr/{_P}nvPr")
+    video = None if nv is None else nv.find(f"{_A}videoFile")
+    xfrm = ctx.xfrm(el)
+    if video is None or xfrm is None:
+        return None
+    rels = ctx.slide.part.rels
+    media = next((c for c in nv.iter() if _local(c.tag) == "media"), None)
+    for rid in (media.get(f"{_R}embed") if media is not None else None, video.get(f"{_R}link")):
+        rel = rels.get(rid) if rid else None
+        if rel is None:
+            continue
+        if rel.is_external:
+            target = rel.target_ref
+            linked = urllib.parse.unquote(target[len("file:///"):] if target.startswith("file:///") else target)
+            src = Path(linked)
+            if not src.is_absolute():
+                src = Path(ctx.source_dir or ".") / src
+            ext = src.suffix.lower()
+            if ext not in _VIDEO_EXTS or not src.is_file():
+                continue
+            path = Path(out_dir) / f"{name}_video{ext}"
+            shutil.copyfile(src, path)
+        else:
+            part = rel.target_part
+            ext = "." + str(part.partname).rsplit(".", 1)[-1].lower()
+            if ext not in _VIDEO_EXTS:
+                continue
+            path = Path(out_dir) / f"{name}_video{ext}"
+            path.write_bytes(part.blob)
+        x, y, w, h = _apply(tf, *_xywh(xfrm))
+        return {"type": "video", "id": _new_id(), "rect": frame.rect(x, y, w, h), "path": str(path)}
+    return None
 
 
 def _detached(ctx, frame, el, tf, reason):
@@ -1042,26 +1103,28 @@ def _slide_title(slide):
 
 
 def _appear_steps(root, items, box=None, scale=(1, 1)):
-    """메인 시퀀스 → ({맨 위 도형 번호: (나타나는 단계, 사라지는 단계 | None)}, anim_lost 셈, {번호: 효과 키}).
+    """메인 시퀀스 → ({맨 위 도형 번호: (나타나는 단계, 사라지는 단계 | None)}, anim_lost 셈, {번호: 효과 키},
+    {번호: [(이동 단계, (dx, dy) 캔버스 비율, 효과 키)]}).
 
     첫 묶음이 클릭 없이 시작(withEffect·afterEffect)하면 그 묶음은 단계 0(처음부터 — 효과는 슬라이드가 처음 보일 때),
     중간 묶음이 클릭 없이 시작하면 앞 클릭에 합친다(PowerPoint 는 앞 묶음 뒤 저절로 재생). 나타남이 먼저면 그 단계에
     나타나고(아니면 처음부터 보임), 그 뒤 첫 사라짐에 사라진다. 사라지는 단계 0 = 쉬는 장에선 한 번도 안 보임 — 요소를 뺀다.
     사라진 뒤 다시 나타남(끝까지 사라진 채)·문단 단위(상자째 첫 문단 단계, 문단 사라짐은 무시)·그룹 안 도형만 노린 것·
-    강조·이동 경로·트리거는 센다. 효과 키(`anim_in`·`anim_out`, `_effect_spec`)는 box(번호 → 슬라이드 비율 상자)가 있을 때만.
+    강조·트리거는 센다. 이동 경로(animMotion, 시작점 → 끝점 직선)는 네 번째 값으로 — `_split_moves` 가 요소를 이동 전·후
+    두 개로 나누고 뒤의 것에 이동 효과(move)를 단다(곡선 경로도 끝점까지 곧게 간다). 문단 단위·그룹 안 도형의 경로는 센다. 효과 키(`anim_in`·`anim_out`, `_effect_spec`)는 box(번호 → 슬라이드 비율 상자)가 있을 때만.
     """
     import ppt_tool  # 늦은 import — ppt_tool 이 이 모듈을 부른다
 
     groups = ppt_tool._click_steps(root, with_kind=True)
     top = {ppt_tool._shape_id(el): n for n, el in enumerate(items)}
     nested = {ppt_tool._shape_id(c) for el in items if _local(el.tag) == "grpSp" for c in ppt_tool._iter_shapes(el)}
-    events, lost = {}, {}
+    events, lost, moves = {}, {}, {}
     step, step_end, last_offset = -1, 0, 0
     for kind, effects, group in groups:
         for preset, spid, _, _ in effects:
-            if preset in ("emph", "path"):
+            if preset == "emph":
                 lost.setdefault(preset, set()).add(spid)
-        effects = [e for e in effects if e[0] in ("entr", "exit")]
+        effects = [e for e in effects if e[0] in ("entr", "exit", "path")]
         if not effects:
             continue
         if step < 0 or kind == "clickEffect":
@@ -1073,6 +1136,14 @@ def _appear_steps(root, items, box=None, scale=(1, 1)):
         for preset, spid, paragraphs, node in effects:
             start = offset + _start_delay(node, group)
             step_end = max(step_end, start + _effect_dur(node))
+            if preset == "path":
+                delta = _motion_delta(node)
+                if spid in top and paragraphs is None and delta:
+                    spec = _move_spec(node, start, delta, scale)
+                    moves.setdefault(top[spid], []).append((step, spec["fx"][0]["off"], spec))
+                elif delta:
+                    lost.setdefault("path", set()).add(spid)
+                continue
             if spid in top:
                 if paragraphs is not None:
                     lost.setdefault("paragraph", set()).add(spid)
@@ -1081,8 +1152,9 @@ def _appear_steps(root, items, box=None, scale=(1, 1)):
                 events.setdefault(top[spid], []).append((step, preset, node, start))
             elif spid in nested:
                 lost.setdefault("group_child", set()).add(spid)
+    # 동영상 누르면 멈추기(mediacall)는 PowerPoint 가 저절로 다는 것 — 앱 재생바가 같은 일을 한다.
     trigger = sum(1 for seq in root.iter(f"{_P}cTn") if seq.get("nodeType") == "interactiveSeq"
-                  for c in seq.iter(f"{_P}cTn") if c.get("presetClass"))
+                  for c in seq.iter(f"{_P}cTn") if c.get("presetClass") not in (None, "mediacall"))
     if trigger:
         lost["trigger"] = set(range(trigger))
     steps, anims = {}, {}
@@ -1105,10 +1177,11 @@ def _appear_steps(root, items, box=None, scale=(1, 1)):
         keys = {k: v for k, v in keys.items() if v}
         if keys and disappear != 0:
             anims[n] = keys
-    if len({k for a, d in steps.values() for k in (a, d) if k}) > ppt_tool.ANIM_MAX_STEPS_PER_SLIDE:
-        lost["too_many"] = set(steps)
-        steps, anims = {}, {}
-    return steps, {kind: len(v) for kind, v in lost.items()}, anims
+    used = {k for a, d in steps.values() for k in (a, d) if k} | {m[0] for mv in moves.values() for m in mv}
+    if len(used) > ppt_tool.ANIM_MAX_STEPS_PER_SLIDE:
+        lost["too_many"] = set(steps) | set(moves)
+        steps, anims, moves = {}, {}, {}
+    return steps, {kind: len(v) for kind, v in lost.items()}, anims, moves
 
 
 # ── 효과 속성(길이·지연·동작) ─────────────────────────────────────────
@@ -1250,6 +1323,58 @@ def _effect_spec(node, start, box, scale):
 _ANIM_KEYS = ("anim_in", "anim_out")
 
 
+def _motion_delta(node):
+    """이동 경로 효과 → 시작점에서 끝점까지 (dx, dy) 슬라이드 비율. 경로가 없거나 제자리면 None.
+    경로 글(`M 0 0 L 0.29 0.004 E`)의 첫 점·끝 점만 본다(ponytail: 곡선·꺾인 경로도 끝점까지 곧게)."""
+    import re
+
+    for m in node.iter(f"{_P}animMotion"):
+        nums = [float(v) for v in re.findall(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", m.get("path") or "")]
+        if len(nums) >= 4:
+            dx, dy = nums[-2] - nums[0], nums[-1] - nums[1]
+            if abs(dx) > 1e-4 or abs(dy) > 1e-4:
+                return dx, dy
+        by = m.find(f"{_P}by")
+        if by is not None:  # path 없이 by(1/100000 비율)만 있는 경우
+            dx, dy = _int(by.get("x")) / 100000, _int(by.get("y")) / 100000
+            if dx or dy:
+                return dx, dy
+    return None
+
+
+def _move_spec(node, start, delta, scale):
+    """이동 경로 → 이동 뒤 요소의 `anim_in`: 이동 전 자리(off = -이동 거리, 캔버스 비율)에서 지금 자리로 온다."""
+    dx, dy = delta[0] * scale[0], delta[1] * scale[1]
+    spec = {"start": start, "dur": _effect_dur(node), "fx": [{"t": "move", "off": [round(-dx, 5), round(-dy, 5)]}]}
+    accel, decel = _int(node.get("accel")) / 100000, _int(node.get("decel")) / 100000
+    if accel or decel:
+        spec["ease"] = [accel, decel]
+    spec["src"] = {"preset": _int(node.get("presetID")), "sub": _int(node.get("presetSubtype"))}
+    return spec
+
+
+def _split_moves(e, moves, appear, disappear):
+    """요소 하나 → 이동 단계마다 나눈 요소들. 앞 조각은 다음 이동 단계에서 (효과 없이) 사라지고, 뒤 조각은 그 단계에
+    옮긴 자리에서 이동 효과로 나타난다 — 넘기면 미끄러져 가는 것처럼 보인다. 나타나는 효과는 첫 조각, 사라지는 효과는 끝 조각."""
+    out, rect = [], list(e["rect"])
+    bounds = [appear or 0] + [m[0] for m in moves] + [disappear]
+    for i in range(len(bounds) - 1):
+        piece = {k: v for k, v in e.items() if k not in ("appear", "disappear", *_ANIM_KEYS)}
+        if i:
+            off = moves[i - 1][1]
+            rect = [round(rect[0] - off[0], 5), round(rect[1] - off[1], 5), rect[2], rect[3]]
+            piece["id"] = _new_id()
+            piece["anim_in"] = moves[i - 1][2]
+        elif "anim_in" in e:
+            piece["anim_in"] = e["anim_in"]
+        if i == len(bounds) - 2 and "anim_out" in e:
+            piece["anim_out"] = e["anim_out"]
+        piece["rect"] = list(rect)
+        piece.update(_step_keys(bounds[i], bounds[i + 1]))
+        out.append(piece)
+    return out
+
+
 def _step_keys(appear, disappear):
     """요소 JSON 에 얹을 키 — 0·None 은 안 쓴다(옛 JSON 과 같게)."""
     return {**({"appear": appear} if appear else {}), **({"disappear": disappear} if disappear else {})}
@@ -1282,12 +1407,12 @@ def convert_slide(prs, slide, index, frame, out_dir, theme_cache):
             elements, effects = _convert(ctx, frame, el, (1, 0, 1, 0), out_dir, f"s{index:03d}_{n + 1}")
             results.append([el, elements, effects])
         except _Drop as drop:
-            results.append([el, [_detached(ctx, frame, el, (1, 0, 1, 0), drop.args[0])], 0])
+            results.append([el, _dropped(ctx, frame, el, (1, 0, 1, 0), drop.args[0], out_dir, f"s{index:03d}_{n + 1}"), 0])
         except Exception as error:  # 이상한 도형 하나 때문에 가져오기 전체가 죽지 않게
             print(json.dumps({"warning": f"슬라이드 {index} 도형을 그림으로 둡니다: {error}"}, ensure_ascii=True), file=sys.stderr)
             results.append([el, [_detached(ctx, frame, el, (1, 0, 1, 0), "other")], 0])
     sw, sh = prs.slide_width, prs.slide_height
-    steps, lost, anims = _appear_steps(
+    steps, lost, anims, moves = _appear_steps(
         slide._element, items,
         box=lambda n: tuple(v / d for v, d in zip(_item_bbox(ctx, items[n]), (sw, sh, sw, sh))),
         scale=(sw / frame.canvas_w, sh / frame.canvas_h))
@@ -1305,11 +1430,23 @@ def convert_slide(prs, slide, index, frame, out_dir, theme_cache):
         if not elements and _local(el.tag) != "grpSp":
             removals.append(el)  # 안 보이는 도형
         for e in elements:
+            if e["type"] == "video":
+                continue  # 포스터는 배경에 남고 동영상은 그 페이지 내내 — 단계 없음
             if e["type"] != "_detach":
                 removals.append(e.pop("_src"))
             if n in steps:
                 e.update(_step_keys(appear, disappear))
             e.update(anims.get(n, {}))
+        mv = [m for m in moves.get(n, []) if m[0] > appear and (disappear is None or m[0] < disappear)]
+        if mv:
+            split = []
+            for e in elements:
+                if e["type"] in ("_detach", "video"):  # 떼어 낸 그림은 자리를 모른다 — 처음 자리 그대로
+                    split.append(e)
+                    lost["path"] = lost.get("path", 0) + (e["type"] == "_detach")
+                else:
+                    split += _split_moves(e, mv, appear, disappear)
+            r[1] = split
     dropped = {}
     flat = []
     for _, elements, _ in results:
@@ -1580,11 +1717,13 @@ def _bake_backgrounds(prs, slides, removals, frame, out_dir, to_pdf):
             info["elements"] = out
 
 
-def layout_presentation(pptx_path, out_dir, to_pdf=None, source_name=None):
-    """pptx → 결과 dict. to_pdf(pptx, 폴더) → pdf 경로를 주면 배경 그림까지 굽는다(None 이면 굽지 않음 — 테스트용)."""
+def layout_presentation(pptx_path, out_dir, to_pdf=None, source_name=None, source_dir=None):
+    """pptx → 결과 dict. to_pdf(pptx, 폴더) → pdf 경로를 주면 배경 그림까지 굽는다(None 이면 굽지 않음 — 테스트용).
+    source_dir = 원본 PPT 폴더(연결만 한 동영상의 상대 경로 기준, 없으면 pptx 폴더)."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     prs = Presentation(str(pptx_path))
+    prs._ws_source_dir = str(source_dir or Path(pptx_path).parent)
     width, height = prs.slide_width, prs.slide_height
     frame = _Frame(width, height)
     theme_cache, slides, removals = {}, [], []

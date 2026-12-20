@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:worship_slides/src/features/praise/data/worship_conti_repository.dart';
 import 'package:worship_slides/src/features/praise/domain/page_element.dart';
 import 'package:worship_slides/src/features/praise/domain/ppt_layout.dart';
+import 'package:worship_slides/src/features/praise/domain/slide_background.dart';
 import 'package:worship_slides/src/features/praise/presentation/ppt_layout_dialog.dart';
 
 // PPT 를 편집 페이지로 가져오기: `ppt_tool layout` 계약 JSON(가짜) → 페이지·배경·요소·그룹, 결과 창(s6).
@@ -266,6 +268,59 @@ void main() {
       '자세한 내용은 로그 보기에서 확인해 주세요.',
     );
   });
+
+  test(
+    '동영상 요소: 파일을 옮기고 경로를 바꿔 보존, 못 옮기면 뺀다 · pageVideoOf · .wsconti 에선 뺀다',
+    () {
+      final layout = PptLayout.fromJson({
+        'source_name': 'v.pptx',
+        'slides': [
+          {
+            'index': 1,
+            'background_png': '/work/bg_001.png',
+            'elements': [
+              {
+                'type': 'video',
+                'id': 'v1',
+                'rect': [0.25, 0.1, 0.5, 0.8],
+                'path': '/work/s001_2_video.mp4',
+              },
+            ],
+          },
+        ],
+      });
+      expect(pptLayoutFiles(layout), {
+        '/work/bg_001.png',
+        '/work/s001_2_video.mp4',
+      });
+      final page = pptLayoutPages(layout, {
+        '/work/bg_001.png': '/lib/bg.png',
+        '/work/s001_2_video.mp4': '/lib/v.mp4',
+      }).single.background;
+      final video = pageVideoOf(page.pageElements!)!;
+      expect(video.path, '/lib/v.mp4');
+      expect(video.rect, [0.25, 0.1, 0.5, 0.8]);
+      expect(
+        pageVideoOf(
+          pptLayoutPages(layout, {
+            '/work/bg_001.png': '/lib/bg.png',
+          }).single.background.pageElements!,
+        ),
+        isNull,
+      );
+      // 저장 왕복(모르는 요소 보존) 뒤에도 그대로, .wsconti 로 옮기면 빠진다.
+      final decoded = SlideBackground.decode(SlideBackground.encode(page))!;
+      expect(pageVideoOf(decoded.pageElements!)?.path, '/lib/v.mp4');
+      final packed = WorshipContiRepository.mapBackgroundPaths(
+        SlideBackground.encode(page),
+        (p) => p,
+      );
+      expect(
+        pageVideoOf(SlideBackground.decode(packed)!.pageElements!),
+        isNull,
+      );
+    },
+  );
 
   test('fonts_installed: 이름·경로·TTC 번호, 모양이 틀린 줄은 버린다', () {
     final layout = PptLayout.fromJson({

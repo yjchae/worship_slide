@@ -309,7 +309,7 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
   쉬는 장에서 한 번도 안 보이는 도형(자동 시작 첫 묶음에서 사라짐, 같은 클릭에 나타났다 사라짐)은 요소에서 빼고 배경에서도 지운다.
   **요소로 못 바꾼 도형(표·차트·세로 쓰기·모르는 프리셋…)은 배경이 아니라 겹침 순서 자리의 그림 요소로 떼어 낸다**(3차, `_detach` 자리):
   A판(그 도형 있음)·B판(지움, 배경) 두 번 구워 두 판이 다른 픽셀만 투명 PNG 로 잘라 낸다(`_detached_image`, 진행 줄 `render n=2`) — 애니메이션도 그 요소의 appear·disappear.
-  겹치는 떼어 낸 도형은 한 장으로 묶어 가장 아래 자리에(단계가 다르면 처음부터 보임 = `overlap`), 두 판이 같으면 요소를 안 만든다. 동영상·소리는 배경. 굽지 않으면(테스트) 떼어 낸 자리는 빠진다.
+  겹치는 떼어 낸 도형은 한 장으로 묶어 가장 아래 자리에(단계가 다르면 처음부터 보임 = `overlap`), 두 판이 같으면 요소를 안 만든다. 동영상·소리는 배경(포스터)이고, 재생할 수 있는 동영상(mp4·m4v·mov·webm, 내장 또는 연결 파일)은 파일을 꺼내 `{type: video, rect, path}` 요소도 낸다(`_video_element`) — 앱은 이 요소를 그리지 않고(`PageUnknownElement` 로 보존) 발표 창이 그 자리에서 튼다(`pageVideoOf` → `_freePageVideo`, PPT 이미지 페이지 `_pptMedia` 와 같은 미디어 레이어, 같은 항목의 단계끼리 끊지 않음). `.wsconti`·클라우드에선 빼고(`mapBackgroundPaths`), 파일이 없으면 안 튼다. 이동 경로(`animMotion`, 시작점 → 끝점 직선, 곡선도 곧게)는 요소를 이동 전·후 조각으로 나누고(`_split_moves`) 뒤 조각에 `move` 효과를 단다 — 앞 조각은 그 클릭에 효과 없이 빠지고 뒤 조각이 옛 자리에서 미끄러져 온다. 떼어 낸 그림·문단·그룹 안 도형의 경로는 `anim_lost.path`. 굽지 않으면(테스트) 떼어 낸 자리는 빠진다.
   그룹은 자식마다 따로 바꾸고(못 바꾼 자식만 떼어 냄), 회전·뒤집은 그룹은 자식 자리를 캔버스 픽셀에서 돌리고 거울로 옮긴다(`_transform_group`). `_click_steps(with_kind=True)` 는 이 경로만 쓰고 render 경로는 그대로
 - `sheet-finish <job.json> <ocr.json>` — 2단계: 앱이 읽은 결과(`{경로: [{text, confidence, x, y, w, h}]}`)로 마무리
 
@@ -750,7 +750,7 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
   - **움직이는 효과(기획 `planning/ppt-animation/plan.md`)**: 요소 선택 키 `anim_in`·`anim_out`(`PageAnim`, `{start, dur, fx:[{t: fade|clip|move|scale|rot, off…}], ease?, src?}`, 읽은 JSON 그대로 보존 — 모르는 fx 도 남는다, 빈 효과 = 키 없음).
     단계 PNG 는 그대로이고 **`_nextSlide`(한 칸 앞으로)일 때만** `_pageAnimFor` 가 바탕(안 움직이는 요소)·층(움직이는 요소마다 슬라이드 크기 투명 PNG)을 구워(`pageAnimTransition`, 다음 단계는 미리) `SlidePageData.anim` 에 싣는다 — 같은 항목의 앞 단계에서 올 때, 0단계(자동 시작 효과)는 다른 항목에서 들어올 때만, 0.4초 안에 못 구우면 효과 없이.
     발표 창이 재생한 뒤 단계 그림으로 바꿔 끼운다(macOS `animScript` `playAnim` = Web Animations + clip-path, Windows `PaintAnim` = GDI+ 15ms 타이머). 뒤로·점프·싱어·휴대폰·OBS·PPTX 는 효과 없음. 층은 겹침 순서대로다 — 움직이는 요소 위에 있던 안 움직이는 요소는 묶어서 고정 층(`in`·`out` 없음)으로 보내 재생 중에도 가리지 않는다.
-    PPT 가져오기는 동작(`animEffect` filter·`anim` ppt_x/y/w/h 수식·`animScale`·`animRot`)을 해석하고(`_effect_spec`), 중간 '이전 다음에' 묶음은 앞 클릭에 합친다. 강조·이동 경로·트리거는 `anim_lost` 에 센다. 편집 창 '나타날 때 효과'·'사라질 때 효과'·'길이'(`pageEffectPresets`)·'시작'(클릭과 함께 / N초 뒤 / 이전 효과 다음에 = `pageEffectsEnd` — PowerPoint 의 이전과 함께·이전 다음에는 같은 순서 번호 + 이 칸)·미리 보기(`PageAnimPreview`, 편집 창 안에서 그 클릭을 재생). fx 해석은 세 곳(macOS `__clip`·Windows `AnimClip`·Dart `pageAnimClip`)이 같아야 한다
+    PPT 가져오기는 동작(`animEffect` filter·`anim` ppt_x/y/w/h 수식·`animScale`·`animRot`)을 해석하고(`_effect_spec`), 중간 '이전 다음에' 묶음은 앞 클릭에 합친다. 강조·트리거는 `anim_lost` 에 센다(동영상 누르면 멈추기 `mediacall` 은 안 센다). 이동 경로는 위 `layout` 처럼 이동 전·후 조각. 편집 창 '나타날 때 효과'·'사라질 때 효과'·'길이'(`pageEffectPresets`)·'시작'(클릭과 함께 / N초 뒤 / 이전 효과 다음에 = `pageEffectsEnd` — PowerPoint 의 이전과 함께·이전 다음에는 같은 순서 번호 + 이 칸)·미리 보기(`PageAnimPreview`, 편집 창 안에서 그 클릭을 재생). fx 해석은 세 곳(macOS `__clip`·Windows `AnimClip`·Dart `pageAnimClip`)이 같아야 한다
   - 굽기 `PageComposer.compose`(`presentation/page_canvas.dart`): 편집 창과 같은 `PageCanvas`(1920x1080 논리 크기 + FittedBox, 배경 색 → 배경 그림 cover → 요소,
     주변 테마·글자 배율 안 탐)를 `renderWidgetToImage` 로. **그림은 미리 디코딩한 `ui.Image`(`PageComposer.loadImages`, 긴 변 2560)** — `Image.file` 은 화면 밖에서 빈칸으로 찍힌다.
     파일 `page_images/render_<FNV>.png`(키 = 요소 JSON + 배경 색·그림 + 쓰인 파일 수정 시각·크기 + `_renderVersion`), 같으면 다시 안 굽고 옛 파일은 안 지운다. 글꼴(FontLibrary)을 올린 뒤에 굽는다

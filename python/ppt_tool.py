@@ -1670,7 +1670,8 @@ def layout_presentation(file_path, out_dir):
             pptx_path = convert_ppt_group_to_pptx([source_path], temp_dir).get(source_path)
             if pptx_path is None:
                 raise RuntimeError(f"pptx 로 바꾸지 못했습니다: {source_name}")
-        return pptx_layout.layout_presentation(pptx_path, out_dir, _convert_to_pdf, source_name)
+        return pptx_layout.layout_presentation(
+            pptx_path, out_dir, _convert_to_pdf, source_name, source_path.parent)
     except LibreOfficeMissing:
         return {"error": "libreoffice_missing"}
     finally:

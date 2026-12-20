@@ -124,13 +124,18 @@ class PptLayoutSlide {
   final Map<String, int> animLost;
 }
 
-/// 작업 폴더에서 `page_images/` 로 복사할 파일(배경 PNG·그림 요소). 숨긴 장은 뺀다.
+/// 경로를 가진 요소(그림·동영상) — 작업 폴더에서 `page_images/` 로 옮겨야 한다.
+bool _hasFile(Object? e) =>
+    e is Map &&
+    (e['type'] == 'image' || e['type'] == pageVideoType) &&
+    e['path'] is String;
+
+/// 작업 폴더에서 `page_images/` 로 복사할 파일(배경 PNG·그림·동영상 요소). 숨긴 장은 뺀다.
 Set<String> pptLayoutFiles(PptLayout layout) => {
   for (final s in layout.editable) ...[
     ?s.backgroundPng,
     for (final e in s.elements)
-      if (e is Map && e['type'] == 'image' && e['path'] is String)
-        e['path'] as String,
+      if (_hasFile(e)) (e as Map)['path'] as String,
   ],
 };
 
@@ -151,7 +156,7 @@ List<({String name, SlideBackground background})> pptLayoutPages(
         pageElements: normalizeAppear(
           PageElement.listFromJson([
             for (final e in s.elements)
-              if (e is! Map || e['type'] != 'image')
+              if (!_hasFile(e))
                 e
               else if (copied[e['path']] case final path?)
                 {...e, 'path': path},
