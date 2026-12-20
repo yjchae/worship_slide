@@ -701,6 +701,52 @@ def check_effects(tmp):
     assert pptx_layout._fmla("0-#ppt_w/2", {"ppt_w": 0.4}) == -0.2 and pptx_layout._fmla("__import__('os')", {}) is None
 
 
+def check_motion_path(tmp):
+    """이동 경로(animMotion): 2번째 클릭에 오른쪽으로 0.3 — 요소가 이동 전(1~2 사이 보임)·이동 뒤(2부터, move 효과) 둘로."""
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    a = textbox(slide, 1, 1, 4, 1, "가").shape_id
+    b = textbox(slide, 1, 3, 4, 1, "나").shape_id
+    motion = (f'<p:par><p:cTn id="{_next_id()}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>'
+              f'<p:par><p:cTn id="{_next_id()}" presetID="42" presetClass="path" presetSubtype="0" accel="50000" '
+              f'decel="50000" fill="hold" nodeType="clickEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>'
+              f'<p:animMotion origin="layout" path="M -3.1E-6 7.4E-7 L 0.3 0.1 E" pathEditMode="relative">'
+              f'<p:cBhvr><p:cTn id="{_next_id()}" dur="2000" fill="hold"/><p:tgtEl><p:spTgt spid="{a}"/></p:tgtEl>'
+              f'<p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName></p:attrNameLst></p:cBhvr>'
+              f'</p:animMotion></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>')
+    animate(slide, [fx_effect(b, [("animEffect", 'transition="in" filter="fade"', "", 500)]), motion])
+    path = tmp / "motion.pptx"
+    prs.save(str(path))
+    s = pptx_layout.layout_presentation(path, tmp / "out_motion")["slides"][0]
+    before, after, eb = s["elements"]
+    assert s["steps"] == 3 and "anim_lost" not in s, s
+    assert before["text"] == after["text"] == "가" and before["id"] != after["id"], s["elements"]
+    assert "appear" not in before and before["disappear"] == 2 and after["appear"] == 2 and "disappear" not in after
+    assert close(after["rect"][0] - before["rect"][0], 0.3) and close(after["rect"][1] - before["rect"][1], 0.1)
+    assert after["anim_in"]["fx"] == [{"t": "move", "off": [-0.3, -0.1]}], after
+    assert after["anim_in"]["dur"] == 2000 and after["anim_in"]["ease"] == [0.5, 0.5], after
+    assert eb["appear"] == 1, eb
+
+
+def check_video(tmp, picture):
+    """내장 동영상 → 포스터는 배경(떼어 낼 자리 keep) + `video` 요소(파일을 꺼냄, 자리 = 그림 자리)."""
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    movie = tmp / "clip.mp4"
+    movie.write_bytes(b"\x00\x00\x00\x18ftypmp42fake")
+    slide.shapes.add_movie(str(movie), Inches(1), Inches(1), Inches(4), Inches(3),
+                           poster_frame_image=str(picture), mime_type="video/mp4")
+    path = tmp / "video.pptx"
+    prs.save(str(path))
+    s = pptx_layout.layout_presentation(path, tmp / "out_video")["slides"][0]
+    (video,) = [e for e in s["elements"] if e["type"] == "video"]
+    assert Path(video["path"]).read_bytes() == movie.read_bytes() and video["path"].endswith(".mp4"), video
+    assert close(video["rect"][0], 1 / 13.333) and close(video["rect"][2], 4 / 13.333), video
+    assert "appear" not in video and s["dropped"] == {"media": 1}, s
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -727,6 +773,8 @@ def main():
         check_progress(sample, tmp)
         check_sigterm_kills_tree(tmp)
         check_effects(tmp)
+        check_motion_path(tmp)
+        check_video(tmp, picture)
         anim = tmp / "anim.pptx"
         make_anim(anim)
         s6, s8 = check_anim(pptx_layout.layout_presentation(anim, tmp / "out_anim_plain"))

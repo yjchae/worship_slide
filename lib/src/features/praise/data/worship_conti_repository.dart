@@ -10,6 +10,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import '../domain/chord_lyrics.dart';
 import '../domain/song_form.dart';
 import '../domain/conti_tree.dart' show maxGroupDepth;
+import '../domain/page_element.dart' show pageVideoType;
 import '../domain/page_format.dart';
 import '../domain/praise_song.dart';
 import '../domain/slide_background.dart';
@@ -835,6 +836,10 @@ class WorshipContiRepository {
     json
       ..remove('video_path')
       ..remove('video_dim');
+    // PPT 에서 가져온 편집 페이지 동영상 요소도 같은 까닭으로 뺀다(포스터는 배경 그림에 구워져 있다).
+    if (json['page_elements'] case final List elements) {
+      elements.removeWhere((e) => e is Map && e['type'] == pageVideoType);
+    }
     for (final slot in _backgroundPathSlots(json)) {
       slot.set(map(slot.value));
     }
