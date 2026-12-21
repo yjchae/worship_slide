@@ -1584,9 +1584,18 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       isBible: slide?.isBible ?? false,
       pageIndex: index,
       totalPages: slides.length,
-      style: slide == null
-          ? _style
-          : slide.styleOn(_style, formatted: formatted),
+      style: switch (slide) {
+        null => _style,
+        // 편집 페이지는 구운 PNG 에 배경이 이미 들어 있다. 배경 그림을 또 보내면 화면 비율이 16:9 가 아닐 때
+        // 남는 위아래 여백에 그 그림이 cover 로 크게 깔려 띠처럼 삐져나온다(동영상 포스터) — 색만 깐다.
+        // 배경 영상 페이지는 투명 PNG 라 배경 그림이 있어야 한다.
+        _ when slide.background?.isFreePage == true &&
+            slide.background?.hasVideo != true =>
+          slide
+              .styleOn(_style, formatted: formatted)
+              .copyWith(backgroundImagePath: null),
+        _ => slide.styleOn(_style, formatted: formatted),
+      },
       imagePath: slide?.imagePath,
       media: slide?.media,
       mediaGroup: slide == null ? null : _mediaGroupOf(slide.stagingUid),
