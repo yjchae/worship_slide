@@ -47,6 +47,7 @@ class PresentationChannel {
     double   boxOffsetY = 0.0;
     // 성경 본문 줄 간격 배율(1.0 = 그대로, 0.8~2.0). 찬양은 늘 1.0.
     double   lineSpacing = 1.0;
+    double   blockGap    = 0.4;  // 보조 블록 앞 틈 = 본문 글자 크기 × 이 값
     int      vAlign  = 1;     // 0=top 1=center 2=bottom
     int      hAlign  = 1;     // 0=left 1=center 2=right
     int      ttlH    = 2;     // 0=left 1=center 2=right

@@ -1975,12 +1975,18 @@ def _sub_font_sizes(style, is_bible):
     return english, extra
 
 
-def _bible_line_spacing(style):
-    """성경 본문 줄 간격 배율(bible_line_spacing, 기본 1.0, 0.8~2.0). Dart ExportStyle 과 같은 범위."""
-    value = style.get("bible_line_spacing")
+def _style_number(style, key, default, low, high):
+    """style 의 숫자 값을 범위 안으로. 없거나 숫자가 아니면 [default]."""
+    value = style.get(key)
     if not isinstance(value, (int, float)) or isinstance(value, bool) or value != value:
-        return 1.0
-    return min(max(float(value), 0.8), 2.0)
+        return default
+    return min(max(float(value), low), high)
+
+
+def _line_spacing(style, is_bible):
+    """줄 간격 배율(기본 1.0, 0.8~2.0). 찬양과 성경이 따로다. Dart ExportStyle 과 같은 범위."""
+    key = "bible_line_spacing" if is_bible else "song_line_spacing"
+    return _style_number(style, key, 1.0, 0.8, 2.0)
 
 
 def _page_text_style(style, is_bible):
@@ -2008,7 +2014,9 @@ def add_song_slides(prs, song, style, background=None):
     include_english_lyrics = style.get("include_english_lyrics", False)
     include_extra_lyrics = style.get("include_extra_lyrics", True)
     base_text_style = _page_text_style(style, is_bible)
-    line_spacing = _bible_line_spacing(style) if is_bible else 1.0
+    line_spacing = _line_spacing(style, is_bible)
+    # 찬양 보조 블록 앞 틈 = 본문 글자 크기 × 이 값(발표 창·미리보기와 같다). 키가 없는 payload 는 틈 없음.
+    block_gap = 0.0 if is_bible else _style_number(style, "song_block_gap", 0.0, 0.0, 2.0)
     # 페이지별 서식(Dart pageStylesFor): 페이지 순서, 없는 페이지는 None.
     page_styles = song.get("page_styles") or []
     show_song_title = style.get(
@@ -2087,6 +2095,8 @@ def add_song_slides(prs, song, style, background=None):
         if include_english_lyrics and english_page:
             english_paragraph = frame.add_paragraph()
             english_paragraph.alignment = lyrics_align
+            if block_gap:
+                english_paragraph.space_before = Pt(font_size.pt * block_gap)
             _add_text_run(
                 english_paragraph,
                 english_page,
@@ -2099,6 +2109,8 @@ def add_song_slides(prs, song, style, background=None):
         if include_extra_lyrics and extra_page:
             extra_paragraph = frame.add_paragraph()
             extra_paragraph.alignment = lyrics_align
+            if block_gap:
+                extra_paragraph.space_before = Pt(font_size.pt * block_gap)
             _add_text_run(
                 extra_paragraph,
                 extra_page,
@@ -2107,7 +2119,7 @@ def add_song_slides(prs, song, style, background=None):
                 font_name,
             )
 
-        # 성경만 줄 간격 배율을 본문·보조·추가 문단에 건다. 1.0 이면 XML 을 그대로 둔다.
+        # 줄 간격 배율을 본문·보조·추가 문단에 건다. 1.0 이면 XML 을 그대로 둔다.
         if line_spacing != 1.0:
             for paragraph in frame.paragraphs:
                 paragraph.line_spacing = line_spacing
@@ -2206,7 +2218,7 @@ def _add_bible_panel_slide(slide, song, style, background, page, sub_page, extra
         (song.get("sub_label", ""), sub_page, Pt(sub_size), block_color("bible_panel_sub_text_color")),
         (song.get("extra_label", ""), extra_page, Pt(extra_size), block_color("bible_panel_extra_text_color")),
     ]
-    line_spacing = _bible_line_spacing(style)
+    line_spacing = _line_spacing(style, True)
     first_paragraph = True
 
     def next_paragraph():

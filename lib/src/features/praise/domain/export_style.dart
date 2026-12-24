@@ -94,6 +94,20 @@ double parseFontRatio(Object? value, double fallback) =>
 /// 성경 줄 간격 배율(1.0 = 지금 모양: 본문 1.25·보조 1.3 에 곱한다). 렌더러 네 곳이 같은 키를 읽는다.
 const kDefaultBibleLineSpacing = 1.0;
 
+/// 찬양 줄 간격 배율. 성경과 같은 규칙·범위([clampLineSpacing])이고 값만 따로다.
+const kDefaultSongLineSpacing = 1.0;
+
+/// 찬양 언어 사이 틈(원본 → 보조 → 추가 보조) = 본문 글자 크기 × 이 값. 렌더러 네 곳이 같은 키를 읽는다.
+const kDefaultSongBlockGap = 0.4;
+const kMaxSongBlockGap = 2.0;
+
+double clampSongBlockGap(double value) =>
+    value.clamp(0.0, kMaxSongBlockGap).toDouble();
+
+/// 저장된 언어 사이 틈을 읽는다. 없거나 숫자가 아니면 기본값.
+double parseSongBlockGap(Object? value) =>
+    value is num ? clampSongBlockGap(value.toDouble()) : kDefaultSongBlockGap;
+
 double clampLineSpacing(double value) => value.clamp(0.8, 2.0).toDouble();
 
 /// 저장된 줄 간격을 읽는다. 없거나 숫자가 아니면 [fallback].
@@ -164,6 +178,8 @@ class ExportStyle {
     this.bibleSubFontRatio = kDefaultSubFontRatio,
     this.bibleExtraFontRatio = kDefaultExtraFontRatio,
     this.bibleLineSpacing = kDefaultBibleLineSpacing,
+    this.songLineSpacing = kDefaultSongLineSpacing,
+    this.songBlockGap = kDefaultSongBlockGap,
     this.bibleLayout = BibleLayout.classic,
     this.bibleAccentColor = kDefaultBibleAccentColor,
     this.biblePanelTitleFontSize = kDefaultBiblePanelTitleFontSize,
@@ -245,6 +261,10 @@ class ExportStyle {
   /// 성경 본문·보조·추가 줄 간격 배율(0.8~2.0). 찬양엔 안 쓴다.
   final double bibleLineSpacing;
 
+  /// 찬양 줄 간격 배율(0.8~2.0)과 언어 사이 틈(본문 글자 크기 × 0~2.0). 성경엔 안 쓴다.
+  final double songLineSpacing;
+  final double songBlockGap;
+
   /// 성경 슬라이드 모양(전역). panel 일 때 이름표·절 번호는 [bibleAccentColor].
   final BibleLayout bibleLayout;
   final Color bibleAccentColor;
@@ -323,6 +343,8 @@ class ExportStyle {
       'bible_sub_font_ratio': bibleSubFontRatio,
       'bible_extra_font_ratio': bibleExtraFontRatio,
       'bible_line_spacing': bibleLineSpacing,
+      'song_line_spacing': songLineSpacing,
+      'song_block_gap': songBlockGap,
       'bible_layout': bibleLayout.name,
       'bible_accent_color': colorToHex(bibleAccentColor),
       'bible_panel_title_font_size': biblePanelTitleFontSize,
@@ -438,6 +460,11 @@ class ExportStyle {
         json['bible_line_spacing'],
         kDefaultBibleLineSpacing,
       ),
+      songLineSpacing: parseLineSpacing(
+        json['song_line_spacing'],
+        kDefaultSongLineSpacing,
+      ),
+      songBlockGap: parseSongBlockGap(json['song_block_gap']),
       bibleLayout: parseBibleLayout(json['bible_layout']),
       bibleAccentColor: parseHexColor(
         json['bible_accent_color'] as String?,
@@ -500,6 +527,8 @@ class ExportStyle {
     double? bibleSubFontRatio,
     double? bibleExtraFontRatio,
     double? bibleLineSpacing,
+    double? songLineSpacing,
+    double? songBlockGap,
     BibleLayout? bibleLayout,
     Color? bibleAccentColor,
     double? biblePanelTitleFontSize,
@@ -567,6 +596,10 @@ class ExportStyle {
       bibleLineSpacing: clampLineSpacing(
         bibleLineSpacing ?? this.bibleLineSpacing,
       ),
+      songLineSpacing: clampLineSpacing(
+        songLineSpacing ?? this.songLineSpacing,
+      ),
+      songBlockGap: clampSongBlockGap(songBlockGap ?? this.songBlockGap),
       bibleLayout: bibleLayout ?? this.bibleLayout,
       bibleAccentColor: bibleAccentColor ?? this.bibleAccentColor,
       biblePanelTitleFontSize: clampBiblePanelTitleFontSize(

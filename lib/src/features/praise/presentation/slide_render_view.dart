@@ -319,15 +319,11 @@ class SlideRenderView extends StatelessWidget {
                                     fontScale * SlideTextLayout.fitScale(data),
                                 originalOnly: data.originalOnly,
                               )
-                            : RichText(
-                                textAlign: textAlign,
-                                text: SlideTextLayout.bodySpan(
-                                  data,
-                                  fontScale:
-                                      fontScale *
-                                      SlideTextLayout.fitScale(data),
-                                  originalOnly: data.originalOnly,
-                                ),
+                            : SlideTextLayout.songBody(
+                                data,
+                                fontScale:
+                                    fontScale * SlideTextLayout.fitScale(data),
+                                originalOnly: data.originalOnly,
                               ),
                       ),
                     ),

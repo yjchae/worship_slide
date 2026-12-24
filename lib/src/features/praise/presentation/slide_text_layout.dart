@@ -39,8 +39,8 @@ class SlideTextLayout {
     final bodyFontSize = isBible ? style.bibleFontSize : style.fontSize;
     final bodyColor = isBible ? style.bibleTextColor : style.textColor;
     Color hideable(Color color) => originalOnly ? Colors.transparent : color;
-    // 성경만 줄 간격 배율을 곱한다. 성경 낱말 보호는 [_splitNum] 이 하므로 찬양만 여기서 감싼다.
-    final spacing = isBible ? style.bibleLineSpacing : 1.0;
+    // 성경 낱말 보호는 [_splitNum] 이 하므로 찬양만 여기서 감싼다.
+    final spacing = _lineSpacing(data);
     String words(String s) => isBible ? s : keepWords(s);
     TextStyle textStyle(Color color, double size, double height) => TextStyle(
       color: color,
@@ -74,6 +74,51 @@ class SlideTextLayout {
               _subHeight * spacing,
             ),
           ),
+      ],
+    );
+  }
+
+  /// 줄 간격 배율. 찬양과 성경이 따로다.
+  static double _lineSpacing(SlidePageData data) =>
+      data.isBible ? data.style.bibleLineSpacing : data.style.songLineSpacing;
+
+  /// [bodySpan] 을 언어 블록(원본 → 보조 → 추가 보조)마다 나눈 것. 앞의 '\n' 은 뺀다.
+  static List<TextSpan> _songBlocks(
+    SlidePageData data,
+    double fontScale,
+    bool originalOnly,
+  ) {
+    final spans = bodySpan(
+      data,
+      fontScale: fontScale,
+      originalOnly: originalOnly,
+    ).children!.cast<TextSpan>();
+    return [
+      spans.first,
+      for (final s in spans.skip(1))
+        TextSpan(text: s.text!.substring(1), style: s.style),
+    ];
+  }
+
+  /// 찬양 본문: 언어 블록을 쌓고 사이에 발표 창과 같은 틈을 둔다.
+  static Widget songBody(
+    SlidePageData data, {
+    double fontScale = 1,
+    bool originalOnly = false,
+  }) {
+    final gap = data.style.fontSize * fontScale * _blockGap(data);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (i, span) in _songBlocks(
+          data,
+          fontScale,
+          originalOnly,
+        ).indexed) ...[
+          if (i > 0) SizedBox(height: gap),
+          RichText(textAlign: textAlign(data), text: span),
+        ],
       ],
     );
   }
@@ -130,7 +175,7 @@ class SlideTextLayout {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (var b = 0; b < blocks.length; b++) ...[
-          if (b > 0) SizedBox(height: bodySize * _blockGap),
+          if (b > 0) SizedBox(height: bodySize * _blockGap(data)),
           for (final line in blocks[b].$1.split('\n'))
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -415,19 +460,21 @@ class SlideTextLayout {
         }
       }
     } else {
-      final painter = TextPainter(
-        text: bodySpan(data, fontScale: scale),
-        textAlign: textAlign(data),
-        textDirection: TextDirection.ltr,
-      )..layout(maxWidth: boxW(false) * 72);
-      textHeight = painter.height;
-      painter.dispose();
+      for (final span in _songBlocks(data, scale, false)) {
+        final p = TextPainter(
+          text: span,
+          textAlign: textAlign(data),
+          textDirection: TextDirection.ltr,
+        )..layout(maxWidth: boxW(false) * 72);
+        textHeight += p.height;
+        p.dispose();
+      }
     }
     final blocks = (showsSub(data) ? 1 : 0) + (showsExtra(data) ? 1 : 0);
     final bodyFontSize = data.isBible
         ? data.style.bibleFontSize
         : data.style.fontSize;
-    final height = textHeight + blocks * bodyFontSize * scale * _blockGap;
+    final height = textHeight + blocks * bodyFontSize * scale * _blockGap(data);
     return height / (lyricsBoxH * 72);
   }
 
@@ -447,8 +494,9 @@ class SlideTextLayout {
     }();
   }
 
-  /// 발표 창(Windows)의 보조 블록 앞 틈 = 본문 글자 크기 × 이 값.
-  static const double _blockGap = 0.4;
+  /// 보조 블록 앞 틈 = 본문 글자 크기 × 이 값(발표 창·PPTX 와 같다). 성경은 고정, 찬양은 리본 '언어 간격'.
+  static double _blockGap(SlidePageData data) =>
+      data.isBible ? 0.4 : data.style.songBlockGap;
 
   static final Map<Record, double> _overflowCache = {};
 
@@ -475,7 +523,8 @@ class SlideTextLayout {
       style.extraFontSizeFor(isBible: data.isBible),
       style.includeEnglishLyrics,
       style.includeExtraLyrics,
-      data.isBible ? style.bibleLineSpacing : 1.0,
+      _lineSpacing(data),
+      _blockGap(data),
       // '역본 나란히'만 이름표·제목 크기가 본문 높이를 바꾼다.
       isPanel(data),
       isPanel(data) ? data.bibleHeader : null,

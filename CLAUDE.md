@@ -23,6 +23,7 @@ flutter test test/db_backup_test.dart # 스키마 올리기 전 DB 자동 백업
 flutter test test/bible_search_test.dart # 성경 본문 검색(띄어쓰기 무시·범위·강조·페이지 나누기)
 flutter test test/song_search_test.dart  # 찬양 검색(searchSongs) 띄어쓰기·줄바꿈 무시·% 글자 그대로·제목만/가사만
 flutter test test/bible_line_spacing_test.dart # 성경 줄 간격(bible_line_spacing) 저장·미리보기 줄 높이·넘침 + 찬양 낱말 단위 줄바꿈
+flutter test test/song_line_spacing_test.dart # 찬양 줄 간격(song_line_spacing)·언어 간격(song_block_gap): 저장·미리보기 틈·넘침
 flutter test test/bible_panel_layout_test.dart test/bible_display_title_test.dart # 성경 '역본 나란히': 넘침·제목 크기·절 사이 틈·굵기·제목·보조·추가 색·리본 제목 크기·색 칸·보조 색 칸 + 제목(`이사야 19장 1~2절`·시편 `편`·`Isaiah 19:1-2`)·bible_layout/bible_accent_color JSON·PPTX payload 이름표
 flutter test test/bible_voice_parse_test.dart # 성경 음성 검색: 말 → 역본·책·장·절 (한글 수사·범위·이어 말하기·SRGS 문법)
 flutter test test/move_pages_test.dart # 발표 보기 페이지 옮기기·나누기
@@ -420,8 +421,10 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
   결과 줄의 '이 장 보기' = 장절 모드로 그 장을 열고 그 절을 골라 둔다. 본문 모드에선 여러 책·장을 같이 고를 수 있어서
   페이지는 (책, 장)마다 따로 만든다(`bibleVersePages`) — 장절 모드는 묶음이 하나라 예전과 같다
 - **성경 줄 간격** (기획 `.claude-office/work/20261125-2345-bible-line-spacing/`): `ExportStyle.bibleLineSpacing`(JSON `bible_line_spacing`, 배율 기본 1.0, 0.8~2.0, `fromJson`·`ExportStyleStore` 두 곳) = 리본 성경 탭 '본문' 묶음 '줄 간격 %'.
-  성경 본문·보조·추가 줄의 지금 줄 높이(본문 1.25·보조 1.3)에 곱한다. 렌더러 네 곳(미리보기 `SlideTextLayout.bodySpan`·넘침 측정, macOS·Windows 발표 창, PPTX)이 같은 키를 읽고 찬양엔 안 쓴다.
+  성경 본문·보조·추가 줄의 지금 줄 높이(본문 1.25·보조 1.3)에 곱한다. 렌더러 네 곳(미리보기 `SlideTextLayout.bodySpan`·넘침 측정, macOS·Windows 발표 창, PPTX)이 같은 키를 읽고 찬양엔 안 쓴다(찬양은 아래 `song_line_spacing`).
   **줄바꿈은 낱말 단위**: Flutter 는 한글을 음절 사이에서 끊으므로 미리보기는 낱말 안에 word joiner(U+2060, `SlideTextLayout.keepWords`, 한글 음절 사이와 한글↔ASCII 숫자·영문 사이에만(`3천명`·`Jesus께서`) — 영문끼리·이모지·결합 문자·NFD 자모는 건드리지 않는다)를 넣는다 — 성경은 `_splitNum`, 찬양은 `bodySpan`(이중으로 넣지 않는다). 상자보다 긴 낱말만 억지로 끊는다
+- **찬양 줄 간격·언어 간격**: 리본 찬양 탭 '줄 간격 %' = `songLineSpacing`(JSON `song_line_spacing`, 성경과 같은 배율 규칙·0.8~2.0), '언어 간격 %' = `songBlockGap`(JSON `song_block_gap`, 원본·보조·추가 보조 블록 사이 틈 = **본문** 글자 크기 × 값, 기본 0.4, 0~2.0). `fromJson`·`ExportStyleStore` 두 곳.
+  렌더러 네 곳이 같은 키를 읽는다(미리보기 `SlideTextLayout.songBody`, macOS 는 블록 글자 기준 em 으로 바꿔 넣음, Windows `slide_.blockGap`, PPTX `space_before` — 키가 없으면 틈 없음). 예전엔 미리보기·PPTX 에 틈이 없었다. 성경은 이 두 값을 안 쓴다(틈 0.4 고정). 편집 페이지로 바꾸기(`page_to_free.dart`)엔 안 옮겨진다
 - **성경 '역본 나란히' 레이아웃** (기획 `.claude-office/work/20261202-1945-bible-layout/`): `ExportStyle.bibleLayout`(`enum BibleLayout { classic, panel }`, JSON `bible_layout`, 모르는 값 = classic)·`bibleAccentColor`(JSON `bible_accent_color`, 기본 `#D9C27A`) — `fromJson`·`ExportStyleStore` 두 곳. 전역 값이고 classic 은 예전 모양 그대로.
   panel = 왼쪽 위 제목(`bibleDisplayTitle`: `이사야 19장 1~2절`, 시편은 `편`, 한글 없는 책은 `Isaiah 19:1-2`) + 구분선 + 역본마다 이름표(강조색) 블록, 절 번호는 강조색·마침표 없음·내어쓰기, 보조·추가 블록은 본문 색 72% 를 배경에 섞은 색. **소제목(단락 제목)은 없다**(대표 결정 — DB·콘티 저장 형식 그대로).
   PPTX 는 `python_bridge` 가 성경 항목에 `display_title`·`version_label`·`sub_label`·`extra_label` 을 싣고(참조를 `exportPresentation(bibleVersions:)` 로 못 풀면 제목 = 참조, 이름표 없음) `ppt_tool.py` `_add_bible_panel_slide` 가 글 상자·선으로 그린다(자동 축소 없음). 배치 수치는 기획 폴더 `01-디자인.md`.

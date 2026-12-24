@@ -784,11 +784,19 @@ class PresentationWindowController: NSWindowController, NSWindowDelegate, WKNavi
     let bodyOffsetY = rawOffsetY.isNaN ? 0 : min(max(rawOffsetY, -2.0), 2.0)
     let bodyBoxTopPct  = (0.6 + bodyOffsetY) / 7.5 * 100
     let bodyBoxHeightPct = 5.4 / 7.5 * 100
-    // 성경 본문 줄 간격 배율(1.0 = 그대로). 찬양은 늘 1.0. 미리보기·PPTX 와 같은 범위.
-    let rawLineSpacing = isBible ? ((style["bible_line_spacing"] as? Double) ?? 1.0) : 1.0
+    // 줄 간격 배율(1.0 = 그대로). 찬양과 성경이 따로다. 미리보기·PPTX 와 같은 범위.
+    let rawLineSpacing =
+      (style[isBible ? "bible_line_spacing" : "song_line_spacing"] as? Double) ?? 1.0
     let lineSpacing = rawLineSpacing.isNaN ? 1.0 : min(max(rawLineSpacing, 0.8), 2.0)
     let mainLineHeight = String(format: "%.4f", 1.25 * lineSpacing)
     let subLineHeight = String(format: "%.4f", 1.3 * lineSpacing)
+    // 보조 블록 앞 틈. 찬양은 본문 글자 크기 × song_block_gap(미리보기·Windows·PPTX 와 같다), 성경은 0.4em 고정.
+    // 넘쳐서 글자를 줄일 때 틈도 같이 줄도록 그 블록 글자 크기 기준 em 으로 바꿔 쓴다.
+    let rawBlockGap = (style["song_block_gap"] as? Double) ?? 0.4
+    let blockGap = rawBlockGap.isNaN ? 0.4 : min(max(rawBlockGap, 0), 2.0)
+    func blockGapEm(_ size: Double) -> String {
+      String(format: "%.4f", isBible ? 0.4 : blockGap * fontSize / max(size, 1))
+    }
 
     let textPositionKey = isBible ? "bible_text_position" : "text_position"
     let justifyContent: String
@@ -897,10 +905,10 @@ class PresentationWindowController: NSWindowController, NSWindowDelegate, WKNavi
         white-space:pre-wrap;word-break:keep-all;overflow-wrap:break-word;width:100%;}
       .english-text{color:\(englishColor);font-size:calc(\(englishFontSize)/540*100vh);
         font-weight:700;line-height:\(subLineHeight);text-align:\(textAlign);
-        margin-top:0.4em;white-space:pre-wrap;word-break:keep-all;overflow-wrap:break-word;width:100%;}
+        margin-top:\(blockGapEm(englishFontSize))em;white-space:pre-wrap;word-break:keep-all;overflow-wrap:break-word;width:100%;}
       .extra-text{color:\(extraColor);font-size:calc(\(extraFontSize)/540*100vh);
         font-weight:700;line-height:\(subLineHeight);text-align:\(textAlign);
-        margin-top:0.4em;white-space:pre-wrap;word-break:keep-all;overflow-wrap:break-word;width:100%;}
+        margin-top:\(blockGapEm(extraFontSize))em;white-space:pre-wrap;word-break:keep-all;overflow-wrap:break-word;width:100%;}
       .v{display:flex;}.v .n{flex:none;white-space:pre;}.v .t{flex:1;min-width:0;word-break:keep-all;overflow-wrap:break-word;}
       \(Self.pointerCSS)
     </style></head><body>
@@ -921,7 +929,8 @@ class PresentationWindowController: NSWindowController, NSWindowDelegate, WKNavi
       var boxH = box.offsetHeight;
       var totalH = 0;
       for (var i = 0; i < box.children.length; i++) {
-        totalH += box.children[i].offsetHeight;
+        totalH += box.children[i].offsetHeight
+          + parseFloat(getComputedStyle(box.children[i]).marginTop);
       }
       if (totalH <= boxH * 1.01) return;
       // 상자째 scale 하면 폭까지 줄어 좌우가 빈다 — 글자만 줄여 상자 폭으로 다시 감는다.

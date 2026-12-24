@@ -12020,6 +12020,31 @@ class _DesignRibbonState extends State<_DesignRibbon> {
               (v) => _style.copyWith(extraFontRatio: v),
             ),
           ]),
+          _column([
+            _PropertyRow(
+              label: '줄 간격 %',
+              child: _ValueSlider(
+                value: _style.songLineSpacing * 100,
+                min: 80,
+                max: 200,
+                divisions: 24,
+                onChanged: (v) =>
+                    _update(_style.copyWith(songLineSpacing: v.round() / 100)),
+              ),
+            ),
+            _PropertyRow(
+              label: '언어 간격 %',
+              child: _ValueSlider(
+                value: _style.songBlockGap * 100,
+                min: 0,
+                max: kMaxSongBlockGap * 100,
+                divisions: 40,
+                onChanged: (v) =>
+                    _update(_style.copyWith(songBlockGap: v.round() / 100)),
+              ),
+            ),
+            const _HintText('언어 간격 = 한글과 영어 가사 사이'),
+          ]),
         ],
       ),
       _titleGroup(
