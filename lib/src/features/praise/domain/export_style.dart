@@ -258,7 +258,7 @@ class ExportStyle {
   final double bibleSubFontRatio;
   final double bibleExtraFontRatio;
 
-  /// 성경 본문·보조·추가 줄 간격 배율(0.8~2.0). 찬양엔 안 쓴다.
+  /// 성경 본문·보조·추가 줄 간격 배율(0.8~2.0). 찬양은 [songLineSpacing].
   final double bibleLineSpacing;
 
   /// 찬양 줄 간격 배율(0.8~2.0)과 언어 사이 틈(본문 글자 크기 × 0~2.0). 성경엔 안 쓴다.

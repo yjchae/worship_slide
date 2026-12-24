@@ -252,8 +252,6 @@ class SlideRenderView extends StatelessWidget {
       VerticalTextPosition.bottom => Alignment.bottomCenter,
     };
 
-    final textAlign = SlideTextLayout.textAlign(data);
-
     return LayoutBuilder(
       builder: (context, constraints) {
         final w = constraints.maxWidth;

@@ -45,7 +45,7 @@ class PresentationChannel {
     double   mainSz  = 30.0, engSz = 24.0, extraSz = 21.0, ttlSz = 14.0;
     // 본문 세로 미세 조정 (인치, + = 아래로). 고정 크기 상자를 통째로 민다.
     double   boxOffsetY = 0.0;
-    // 성경 본문 줄 간격 배율(1.0 = 그대로, 0.8~2.0). 찬양은 늘 1.0.
+    // 줄 간격 배율(1.0 = 그대로, 0.8~2.0). 찬양과 성경이 따로다.
     double   lineSpacing = 1.0;
     double   blockGap    = 0.4;  // 보조 블록 앞 틈 = 본문 글자 크기 × 이 값
     int      vAlign  = 1;     // 0=top 1=center 2=bottom
