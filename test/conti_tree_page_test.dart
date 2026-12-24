@@ -172,6 +172,19 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('design-group-song-0')));
     await settle(tester);
     expect(tester.widget<TextField>(input).controller!.text, '37');
+    // 찬양 줄 간격·언어 간격 칸: 끌면 값이 바뀐다(기본 100%·40%).
+    for (final (label, value) in [('줄 간격 %', '100'), ('언어 간격 %', '40')]) {
+      final row = find
+          .ancestor(of: find.text(label), matching: find.byType(Row))
+          .first;
+      final slider = find.descendant(of: row, matching: find.byType(Slider));
+      final badge = find.descendant(of: row, matching: find.text(value));
+      expect(badge, findsOneWidget, reason: label);
+      await tester.ensureVisible(slider);
+      await tester.drag(slider, const Offset(40, 0));
+      await tester.pump();
+      expect(badge, findsNothing, reason: label);
+    }
     await tester.enterText(input, '999');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump();

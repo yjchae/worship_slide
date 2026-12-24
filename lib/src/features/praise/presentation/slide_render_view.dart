@@ -252,8 +252,6 @@ class SlideRenderView extends StatelessWidget {
       VerticalTextPosition.bottom => Alignment.bottomCenter,
     };
 
-    final textAlign = SlideTextLayout.textAlign(data);
-
     return LayoutBuilder(
       builder: (context, constraints) {
         final w = constraints.maxWidth;
@@ -319,15 +317,11 @@ class SlideRenderView extends StatelessWidget {
                                     fontScale * SlideTextLayout.fitScale(data),
                                 originalOnly: data.originalOnly,
                               )
-                            : RichText(
-                                textAlign: textAlign,
-                                text: SlideTextLayout.bodySpan(
-                                  data,
-                                  fontScale:
-                                      fontScale *
-                                      SlideTextLayout.fitScale(data),
-                                  originalOnly: data.originalOnly,
-                                ),
+                            : SlideTextLayout.songBody(
+                                data,
+                                fontScale:
+                                    fontScale * SlideTextLayout.fitScale(data),
+                                originalOnly: data.originalOnly,
                               ),
                       ),
                     ),

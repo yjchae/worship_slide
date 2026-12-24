@@ -498,6 +498,7 @@ void PresentationChannel::Apply(const flutter::EncodableMap& data) {
     {
       const double ls = GetDbl(s, "bible_line_spacing", 1.0);
       slide_.lineSpacing = std::isnan(ls) ? 1.0 : std::min(std::max(ls, 0.8), 2.0);
+      slide_.blockGap = 0.4;
     }
     slide_.vAlign  = VOf(GetStr(s, "bible_text_position", "middle"));
     slide_.hAlign  = HOf(GetStr(s, "bible_text_align", "center"));
@@ -511,7 +512,12 @@ void PresentationChannel::Apply(const flutter::EncodableMap& data) {
     slide_.mainSz  = GetDbl(s, "font_size", 30.0);
     slide_.txt     = HexRgb(GetStr(s, "text_color", "#ffffff"), RGB(255,255,255));
     slide_.boxOffsetY = ClampOffsetY(GetDbl(s, "text_offset_y", 0.0));
-    slide_.lineSpacing = 1.0;
+    {
+      const double ls = GetDbl(s, "song_line_spacing", 1.0);
+      slide_.lineSpacing = std::isnan(ls) ? 1.0 : std::min(std::max(ls, 0.8), 2.0);
+      const double gap = GetDbl(s, "song_block_gap", 0.4);
+      slide_.blockGap = std::isnan(gap) ? 0.4 : std::min(std::max(gap, 0.0), 2.0);
+    }
     slide_.vAlign  = VOf(GetStr(s, "text_position", "middle"));
     slide_.hAlign  = HOf(GetStr(s, "lyrics_text_align", "center"));
     slide_.showTitle  = GetBool(s, "show_song_title");
@@ -717,7 +723,7 @@ void PresentationChannel::Paint(HDC hdc, RECT cli) const {
   HFONT engFont = nullptr;
   RECT  engCalc = {};
   if (slide_.inclEng && !slide_.english.empty()) {
-    engGap  = (int)(slide_.mainSz * H / 540.0 * 0.4 + 0.5);
+    engGap  = (int)(slide_.mainSz * H / 540.0 * slide_.blockGap + 0.5);
     engFont = makeFont(slide_.engSz, true);
     SelectObject(hdc, engFont);
     engH = blockPaint(slide_.english, bodyTop, false, (int)slide_.engSz);
@@ -727,7 +733,7 @@ void PresentationChannel::Paint(HDC hdc, RECT cli) const {
   int extraGap = 0, extraH = 0;
   HFONT extraFont = nullptr;
   if (slide_.inclExtra && !slide_.extra.empty()) {
-    extraGap  = (int)(slide_.mainSz * H / 540.0 * 0.4 + 0.5);
+    extraGap  = (int)(slide_.mainSz * H / 540.0 * slide_.blockGap + 0.5);
     extraFont = makeFont(slide_.extraSz, true);
     SelectObject(hdc, extraFont);
     extraH = blockPaint(slide_.extra, bodyTop, false, (int)slide_.extraSz);

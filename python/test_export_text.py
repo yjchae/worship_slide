@@ -222,6 +222,33 @@ def test_bible_line_spacing():
           [["200000"]] * 4)
     check("찬양엔 안 건다", spacings("song", dict(_STYLE, bible_line_spacing=1.5)),
           [[], [], []])
+    check("찬양은 song_line_spacing",
+          spacings("song", dict(_STYLE, song_line_spacing=1.5)), [["150000"]] * 3)
+    check("성경엔 안 건다", spacings("bible", dict(_STYLE, song_line_spacing=1.5)),
+          [[], [], [], []])
+
+
+def test_song_block_gap():
+    print("찬양 언어 사이 틈 (song_block_gap)")
+
+    def gaps(item_type, style):
+        prs = export([{
+            "type": item_type, "title": "찬양",
+            "lyrics": "주 은혜", "english_lyrics": "Grace", "extra_lyrics": "Kasih",
+            "background": None,
+        }], style=style)
+        return [
+            p.space_before.pt if p.space_before is not None else None
+            for p in body_paragraphs(prs.slides[0])
+        ]
+
+    check("키가 없으면 틈 없음", gaps("song", _STYLE), [None, None, None])
+    check("본문 40pt × 0.5", gaps("song", dict(_STYLE, song_block_gap=0.5)),
+          [None, 20.0, 20.0])
+    check("9 는 2.0 으로", gaps("song", dict(_STYLE, song_block_gap=9)),
+          [None, 80.0, 80.0])
+    check("성경엔 안 건다", gaps("bible", dict(_STYLE, song_block_gap=0.5)),
+          [None, None, None])
 
 
 def test_chord_keys_ignored():
@@ -255,6 +282,7 @@ if __name__ == "__main__":
     test_alignment_kept()
     test_bible_unchanged()
     test_bible_line_spacing()
+    test_song_block_gap()
     test_chord_keys_ignored()
     if _failures:
         print(f"\n{len(_failures)}개 실패: {_failures}")

@@ -155,6 +155,11 @@ class ExportStyleStore {
         json['bible_line_spacing'],
         kDefaultBibleLineSpacing,
       ),
+      songLineSpacing: parseLineSpacing(
+        json['song_line_spacing'],
+        kDefaultSongLineSpacing,
+      ),
+      songBlockGap: parseSongBlockGap(json['song_block_gap']),
       bibleLayout: parseBibleLayout(json['bible_layout']),
       bibleAccentColor: parseHexColor(
         json['bible_accent_color'] as String?,
