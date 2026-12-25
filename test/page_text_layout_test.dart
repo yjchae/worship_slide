@@ -150,7 +150,11 @@ void main() {
             },
             {
               'insert': ' 와 굵게',
-              'attributes': {'bold': true, 'color': '#FFF176'},
+              'attributes': {
+                'bold': true,
+                'color': '#FFF176',
+                'background': '#FF0000',
+              },
             },
             {'insert': '\n\n'},
             {

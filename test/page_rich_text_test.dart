@@ -129,6 +129,18 @@ void main() {
       isFalse,
     );
 
+    // 형광펜: 칠하기 → 모든 글자, 없음 → 지움, 그림에는 배경색으로.
+    final marked = applyBoxFormat(e, 'background', const Color(0xFFFFFF00));
+    expect(pageBoxFormat([marked]).highlight, const Color(0xFFFFFF00));
+    expect(
+      pageInlineStyle(
+        pageRichLines(marked).single.spans.last.attrs,
+        1,
+      )!.backgroundColor,
+      const Color(0xFFFFFF00),
+    );
+    expect(applyBoxFormat(marked, 'background', null).rich, e.rich);
+
     final listed = applyBoxFormat(e, 'list', 'bullet');
     expect(pageRichLines(listed).single.list, 'bullet');
 

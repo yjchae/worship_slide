@@ -666,6 +666,40 @@ def _next_id():
     return next(_ids)
 
 
+def check_word_wrap(tmp, picture_size=(40, 20)):
+    """문단 defRPr 서식, 사진 회전 표시(EXIF) 지우기, 한글 낱말째 줄바꿈."""
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    gold = textbox(slide, 1, 0.2, 6, 1, "금색", 20)
+    ppr = gold.text_frame.paragraphs[0]._p.get_or_add_pPr()
+    ppr.append(etree.fromstring(f'<a:defRPr xmlns:a="{A[1:-1]}" b="1"><a:solidFill><a:srgbClr val="F5B926"/></a:solidFill></a:defRPr>'))
+    # 200pt 상자(글 칸 185.6pt)에 40pt 글: 낱말 둘이 한 줄에 못 들어간다
+    wrapped = textbox(slide, 1, 2, 200 / 72, 1.5, "만날수있 있을까요", 40)
+    wrapped.text_frame.word_wrap = True
+    wrapped.text_frame.paragraphs[0].runs[0]._r.get_or_add_rPr().append(
+        etree.fromstring(f'<a:highlight xmlns:a="{A[1:-1]}"><a:srgbClr val="FFFF00"/></a:highlight>'))
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    for order in ("big", "little"):
+        photo = tmp / f"photo_{order}.jpg"
+        if order == "little":
+            exif.endian = "<"
+        Image.new("RGB", picture_size, "red").save(photo, exif=exif)
+        assert Image.open(photo).getexif().get(0x0112) == 6
+        slide.shapes.add_picture(str(photo), Inches(8), Inches(2), Inches(4), Inches(2)).rotation = 90
+    path = tmp / "wrap.pptx"
+    prs.save(path)
+    elements = pptx_layout.layout_presentation(path, tmp / "out_wrap")["slides"][0]["elements"]
+    assert (elements[0]["color"], elements[0]["bold"]) == ("#F5B926", True), elements[0]
+    assert elements[1]["text"] == "만날수있\n있을까요", elements[1]
+    assert json.loads(elements[1]["rich"])[0]["attributes"] == {"background": "#FFFF00"}, elements[1]
+    for e in elements[2:]:
+        with Image.open(e["path"]) as image:
+            assert e["rot"] == 90 and image.size == picture_size and image.getexif().get(0x0112, 1) == 1, e
+    assert len(elements) == 4
+
+
 def check_effects(tmp):
     """효과 속성: 동작(나누기·밝기·떠오르기·닦아내기) → anim_in/out, 같은 클릭 안 지연·이어서, 중간 자동 묶음 합치기, 강조는 셈."""
     prs = Presentation()
@@ -992,6 +1026,7 @@ def main():
         check_progress(sample, tmp)
         check_sigterm_kills_tree(tmp)
         check_effects(tmp)
+        check_word_wrap(tmp)
         check_motion_path(tmp)
         check_video(tmp, picture)
         check_table(tmp, bake)

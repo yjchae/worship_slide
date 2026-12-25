@@ -119,7 +119,9 @@ class FontLibrary {
     String path, {
     int index = 0,
   }) async {
-    if (isAppFont(family) || systemFamilies.contains(family)) return true;
+    // 같은 이름이라도 파일마다(심은 글꼴의 보통·굵게) 올린다.
+    final key = '$family|$path|$index';
+    if (isAppFont(family) || _loadedPaths.contains(key)) return true;
     try {
       final bytes = singleFontBytes(await File(path).readAsBytes(), index);
       if (bytes == null) return false;
@@ -127,6 +129,7 @@ class FontLibrary {
       // 글꼴 바뀜 알림('fontsChange')은 한 박자 뒤에 온다. 그 전에 화면 밖 굽기(renderWidgetToImage)가
       // 글자 상자를 붙였다 떼면 '알림 대기 중 떼어짐' assert 에 걸려서 알림이 지나간 뒤에 돌아간다.
       await Future<void>.delayed(Duration.zero);
+      _loadedPaths.add(key);
       systemFamilies.add(family);
       _missing.remove(family);
       return true;
@@ -153,10 +156,16 @@ class FontLibrary {
     ));
     for (final family in wanted) {
       final hit = index[family];
-      if (hit == null ||
-          !await loadSystemFont(family, hit.path, index: hit.index)) {
-        _missing.add(family);
+      if (hit != null &&
+          await loadSystemFont(family, hit.path, index: hit.index)) {
+        continue;
       }
+      // 이 PC 에 없으면 전에 가져온 PPT 가 심어 온 글꼴(파이썬이 풀어 둔 캐시)에서 — 보통·굵게 파일을 모두.
+      var loaded = false;
+      for (final path in await Isolate.run(() => embeddedFontFiles(family))) {
+        loaded = await loadSystemFont(family, path) || loaded;
+      }
+      if (!loaded) _missing.add(family);
     }
   }
 
@@ -240,6 +249,47 @@ List<String> systemFontDirs() {
     ];
   }
   return const [];
+}
+
+/// PPT 에 심은 글꼴을 풀어 둔 폴더(ppt_tool.py `unpack_embedded_font` 와 같은 곳).
+String? embeddedFontDir() {
+  final env = Platform.environment;
+  if (Platform.isWindows) {
+    final local = env['LOCALAPPDATA'];
+    return local == null
+        ? null
+        : p.join(local, 'worship_slides', 'embedded_fonts');
+  }
+  final home = env['HOME'];
+  return home == null
+      ? null
+      : p.join(home, 'Library', 'Caches', 'worship_slides', 'embedded_fonts');
+}
+
+/// [dir] 에서 이름이 [family] 인 글꼴 파일 모두.
+/// ponytail: PPT 마다 일부 글자만 심었을 수 있어 다시 켠 뒤엔 다른 PPT 의 글꼴이 섞일 수 있다 — 문제 되면 콘티에 파일을 적는다.
+List<String> embeddedFontFiles(String family, {String? dir}) {
+  final root = dir ?? embeddedFontDir();
+  if (root == null || !Directory(root).existsSync()) return const [];
+  final found = <String>[];
+  for (final file in Directory(root).listSync().whereType<File>()) {
+    if (p.extension(file.path) != '.ttf') continue;
+    RandomAccessFile? raf;
+    try {
+      raf = file.openSync();
+      final open = raf;
+      final names = fontFaceNames((offset, length) {
+        open.setPositionSync(offset);
+        return open.readSync(length);
+      });
+      if (names.containsKey(family)) found.add(file.path);
+    } catch (_) {
+      // 깨진 파일은 건너뛴다.
+    } finally {
+      raf?.closeSync();
+    }
+  }
+  return found..sort();
 }
 
 /// [dirs] 아래 ttf·otf·ttc 를 훑어 {이름(name ID 1·4·16, 모든 언어): (파일, TTC 안 번호)}. 처음 찾은 파일이 이긴다.

@@ -51,7 +51,7 @@ ppt_tool layout <pptx|ppt 경로> <작업 폴더>
   "slides": [ /* 슬라이드마다 하나, 원본 순서, 숨긴 장 포함 */ ],
   "fonts": ["맑은 고딕", "배달의민족 도현"],   // 요소가 쓰는 글꼴 전부(빈 글 상자 제외)
   "fonts_missing": ["맑은 고딕"],            // 그중 앱 목록에도 이 PC 에도 없는 것
-  "fonts_installed": [                       // 앱 목록엔 없지만 이 PC 에 깔린 것 — 앱이 이 파일을 읽어 그 이름으로 올린다(복사 안 함)
+  "fonts_installed": [                       // 앱 목록엔 없지만 이 PC 에 깔렸거나 PPT 에 심은 것 — 앱이 이 파일을 읽어 그 이름으로 올린다(복사 안 함). 심은 글꼴은 보통·굵게가 같은 family 로 두 줄일 수 있다
     {"family": "배달의민족 도현", "path": "/System/Library/AssetsV2/…/BMDoHyeon-Regular.otf", "index": 0}  // index = TTC 안 몇 번째
   ]
 }
@@ -67,7 +67,7 @@ ppt_tool layout <pptx|ppt 경로> <작업 폴더>
   "background_png": "/작업폴더/bg_003.png" | null,  // 1920x1080 PNG. 요소로 바꾼 도형을 지운 슬라이드(마스터·배경 등 포함)
   "elements": [ /* page_elements 그대로, 뒤가 위 */ ],
   "dropped": {"chart": 1, "vertical_text": 1},  // 요소로 못 바꿔 그림으로 떼어 낸 도형 수(까닭별). 3차부터 그룹은 못 바꾼 자식마다 센다
-  "effects_lost": 2,          // 요소로 받았지만 꾸밈(그림자·네온·윤곽선 글자·형광펜·그림 테두리)을 버린 요소 수
+  "effects_lost": 2,          // 요소로 받았지만 꾸밈(그림자·네온·윤곽선 글자·그림 테두리)을 버린 요소 수
   "steps": 3,                 // 클릭 단계 장 수(1 = 애니메이션 없음, 숨긴 장도 1). 요소 appear·disappear 의 최댓값 + 1
   "anim_lost": {"exit": 1}    // 살리지 못한 애니메이션(아래 표) — 0 이 아닌 것만, 하나도 없으면 키 없음
 }

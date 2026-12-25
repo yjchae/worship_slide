@@ -20,6 +20,7 @@ const pageInlineKeys = {
   'underline',
   'strike',
   'color',
+  'background', // 형광펜
   'size',
   'font',
 };
@@ -157,6 +158,7 @@ TextStyle? pageInlineStyle(Map<String, Object> a, double fontScale) {
         ? null
         : TextDecoration.combine(decorations),
     color: pageAttrColor(a),
+    backgroundColor: pageAttrColor(a, 'background'),
     fontSize: size == null ? null : size * fontScale,
     fontFamily: a['font'] is String ? a['font'] as String : null,
   );
@@ -171,8 +173,9 @@ double? pageAttrSize(Map a) {
 }
 
 /// Quill 색은 `#RRGGBB` 또는 `#AARRGGBB`(옛 색 선택기) — 앞의 알파는 무시하고 불투명으로.
-Color? pageAttrColor(Map a) {
-  final v = a['color'];
+/// [key] = 'color'(글자 색) | 'background'(형광펜).
+Color? pageAttrColor(Map a, [String key = 'color']) {
+  final v = a[key];
   if (v is! String) return null;
   final hex = v.trim().replaceFirst('#', '');
   return tryParseHexColor(hex.length == 8 ? hex.substring(2) : hex);
@@ -409,6 +412,7 @@ typedef PageTextFormat = ({
   String? font,
   double? size,
   Color? color,
+  Color? highlight,
   bool bold,
   bool italic,
   bool underline,
@@ -437,6 +441,7 @@ PageTextFormat pageTextFormatOf(
     font: same(r.map((x) => x.$2['font'] as String? ?? x.$1.fontFamily)),
     size: same(r.map((x) => pageAttrSize(x.$2) ?? x.$1.fontSize)),
     color: argb == null ? null : Color(argb),
+    highlight: same<Color?>(r.map((x) => pageAttrColor(x.$2, 'background'))),
     bold: all((e, a) => a['bold'] as bool? ?? e.bold),
     italic: all((_, a) => a['italic'] == true),
     underline: all((_, a) => a['underline'] == true),
@@ -495,6 +500,10 @@ PageTextElement applyBoxFormat(PageTextElement e, String key, Object? value) {
               'italic' ||
               'underline' ||
               'strike' when value == true => {...s.attrs, key: true},
+              'background' when value is Color => {
+                ...s.attrs,
+                key: colorToHex(value),
+              },
               'list' => s.attrs,
               'step' => {
                 ...s.attrs,

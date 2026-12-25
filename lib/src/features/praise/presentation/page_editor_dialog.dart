@@ -1589,6 +1589,10 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
         _quill.formatSelection(
           attr('color', c == e.color ? null : colorToHex(c)),
         );
+      case 'background':
+        _quill.formatSelection(
+          attr('background', value is Color ? colorToHex(value) : null),
+        );
       case 'font':
         _quill.formatSelection(
           attr('font', value == e.fontFamily ? null : value),

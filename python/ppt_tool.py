@@ -390,14 +390,32 @@ def _libreoffice_env():
     return {**os.environ, "FONTCONFIG_FILE": str(conf)}
 
 
+def unpack_embedded_font(data):
+    """심은 글꼴(.fntdata 바이트) → 캐시에 푼 TTF 경로. 포함 금지 글꼴이거나 못 풀면 None(나머지로 굽는다)."""
+    import eot_font
+
+    try:
+        if eot_font.eot_fs_type(data) & 0xF == 0x2:
+            return None
+        cache_dir = get_cache_root().parent / "embedded_fonts"
+        cached = cache_dir / f"{hashlib.sha1(data).hexdigest()}.ttf"
+        if not cached.exists():
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            tmp = cached.with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_bytes(eot_font.eot_to_ttf(data))
+            os.replace(tmp, cached)
+        return cached
+    except Exception as error:
+        print(json.dumps({"warning": f"심은 글꼴을 건너뜁니다: {error}"}, ensure_ascii=True), file=sys.stderr)
+        return None
+
+
 def _embedded_font_dir(pptx_path, work_dir):
     """pptx 에 심은 글꼴을 TTF 로 풀어 work_dir/fonts 에 둔다. 없으면 None.
 
     LibreOffice 는 심은 글꼴(EOT+MTX)을 못 읽어 대체 글꼴로 그린다. 같은 글꼴이라도 PPT 마다 일부 글자만
     담겼을 수 있어서 이번 변환 전용 폴더에 둔다. 푸는 데 큰 글꼴은 10초 넘게 걸려 푼 결과는 캐시한다.
     """
-    import eot_font
-
     try:
         with zipfile.ZipFile(pptx_path) as archive:
             names = [n for n in archive.namelist() if n.startswith("ppt/fonts/") and n.endswith(".fntdata")]
@@ -405,20 +423,14 @@ def _embedded_font_dir(pptx_path, work_dir):
     except (OSError, zipfile.BadZipFile):
         return None
     font_dir = work_dir / "fonts"
-    cache_dir = get_cache_root().parent / "embedded_fonts"
     for data in fonts:
+        cached = unpack_embedded_font(data)
+        if cached is None:
+            continue
         try:
-            if eot_font.eot_fs_type(data) & 0xF == 0x2:  # 포함 금지 글꼴은 쓰지 않는다
-                continue
-            cached = cache_dir / f"{hashlib.sha1(data).hexdigest()}.ttf"
-            if not cached.exists():
-                cache_dir.mkdir(parents=True, exist_ok=True)
-                tmp = cached.with_suffix(f".{os.getpid()}.tmp")
-                tmp.write_bytes(eot_font.eot_to_ttf(data))
-                os.replace(tmp, cached)
             font_dir.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(cached, font_dir / cached.name)
-        except Exception as error:  # 글꼴 하나를 못 풀어도 나머지로 굽는다
+        except OSError as error:
             print(json.dumps({"warning": f"심은 글꼴을 건너뜁니다: {error}"}, ensure_ascii=True), file=sys.stderr)
     return font_dir if font_dir.is_dir() else None
 

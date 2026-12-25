@@ -330,7 +330,6 @@ def _has_text_effect(rpr):
         (effect is not None and len(effect) > 0)
         or (ln is not None and ln.find(f"{_A}noFill") is None and len(ln) > 0)
         or rpr.find(f"{_A}gradFill") is not None
-        or rpr.find(f"{_A}highlight") is not None
     )
 
 
@@ -346,7 +345,8 @@ def _read_text(ctx, el, font_scale, size_scale):
         level = min(_int(ppr.get("lvl") if ppr is not None else 0), 8)
         levels = ctx.level_styles(el, level)
         pnodes = [ppr, *levels]
-        defs = [lv.find(f"{_A}defRPr") for lv in levels]
+        # 문단에 바로 적힌 defRPr 도 PowerPoint 가 쓴다(python-pptx 로 만든 PPT 의 제목 색·굵기).
+        defs = [node.find(f"{_A}defRPr") for node in pnodes if node is not None]
         bullet = None
         for node in pnodes:
             if node is None:
@@ -403,6 +403,7 @@ def _read_text(ctx, el, font_scale, size_scale):
                 face = ctx.font(f"+{'mj' if ref == 'major' else 'mn'}-{'ea' if face_tag == 'ea' else 'lt'}")
             underline = _first_attr(nodes, "u")
             strike = _first_attr(nodes, "strike")
+            mark = rpr.find(f"{_A}highlight") if rpr is not None else None  # 형광펜
             segments[-1].append((text, {
                 "size": size,
                 "color": (color or ctx.colors.resolve(etree.Element(f"{_A}schemeClr", val="tx1")) or ("#000000", 1))[0],
@@ -410,6 +411,7 @@ def _read_text(ctx, el, font_scale, size_scale):
                 "italic": _first_attr(nodes, "i") in ("1", "true"),
                 "underline": underline not in (None, "none"),
                 "strike": strike not in (None, "noStrike"),
+                "background": (ctx.colors.first(mark) or (None,))[0] if mark is not None else None,
                 "font": face or "",
             }))
         has_text = any(t.strip() for seg in segments for t, _ in seg)
@@ -458,6 +460,8 @@ def _text_fields(lines, align):
             for key in ("italic", "underline", "strike"):
                 if a[key]:
                     attrs[key] = True
+            if a["background"]:
+                attrs["background"] = a["background"]
             if a["color"] != box["color"]:
                 attrs["color"] = a["color"]
             if round(clamp(a["size"]), 1) != box["size"]:
@@ -732,6 +736,7 @@ def _convert_sp(ctx, frame, el, tf, connector=False):
     # 안쪽 여백은 글자처럼 그룹 배율(tf)을 안 탄다(PowerPoint·LibreOffice 와 같게).
     insets = [_int(_first_attr(body_prs, k), d) for k, d in zip(("lIns", "tIns", "rIns", "bIns"), DEFAULT_INSETS)]
 
+    wraps = _first_attr(body_prs, "wrap") != "none"
     if fill is None and line is None:
         if not has_text:
             return [], False  # 안 보이는 도형·빈 자리표시자
@@ -741,7 +746,17 @@ def _convert_sp(ctx, frame, el, tf, connector=False):
             tx, tw = x, max(w, 1)
         if th <= 0:
             ty, th = y, max(h, 1)
-        if _first_attr(body_prs, "wrap") == "none":
+        if wraps:
+            _, _, ew, eh = _xywh(xfrm)
+            grow = _fit_grow(ctx, el, insets, ew, eh) if autofit is not None and _local(autofit.tag) == "spAutoFit" else 0
+            room = tw * (1 + grow) / EMU_PER_PT * frame.size_scale
+            tight = any(_wrap_breaks(spans, room * 0.95) for spans, _ in lines)
+            lines = _keep_words(lines, room)
+            # 빠듯한 줄이 글자 폭 오차로 또 감기지 않게 조금 더 넓힌다(글 자리는 정렬 기준으로 그대로).
+            grow = tw * (grow + (0.05 if tight else 0))
+            tx -= {"left": 0, "center": grow / 2, "right": grow}[align]
+            tw += grow
+        else:
             # 줄바꿈 없는 상자는 PowerPoint 글꼴 폭에 꼭 맞게 잡혀 있다 — 앱 글꼴이 조금만 넓어도 줄이 바뀌니 넓혀 둔다.
             # ponytail: 30% 고정 여유, 실제 글 폭을 재려면 글꼴 측정이 필요하다.
             grow = tw * 0.3
@@ -763,6 +778,8 @@ def _convert_sp(ctx, frame, el, tf, connector=False):
     line_decor = dict(dash=line[3] if line else None)
     if has_text:
         decor["inset"] = [round(max(v, 0) / EMU_PER_PT * frame.size_scale, 1) for v in insets]
+    if has_text and wraps and prst in ("rect", "roundRect"):  # 다른 모양은 글 영역 폭을 여기서 모른다
+        lines = _keep_words(lines, (w - insets[0] - insets[2]) / EMU_PER_PT * frame.size_scale)
     if prst not in _SHAPES:
         geom = _geometry_spec(el, prst)
         if geom is None:
@@ -846,6 +863,27 @@ def _as_geom(shape, geom):
     return out
 
 
+def _without_orientation(blob):
+    """사진의 회전 표시(EXIF Orientation)를 1(그대로)로. PowerPoint 는 이 표시를 무시하고 xfrm rot 로 돌리는데
+    Flutter 는 표시대로 한 번 더 돌린다. 화질이 안 떨어지게 다시 저장하지 않고 그 값만 고친다."""
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(blob)) as image:
+            if image.getexif().get(0x0112, 1) == 1:
+                return blob
+    except Exception:  # Pillow 가 못 읽는 그림은 그대로
+        return blob
+    out = bytearray(blob)
+    # 태그 0x0112 · SHORT · 1개 · 값 2~8 — IFD 항목 하나의 모양.
+    for order, head in (("little", b"\x12\x01\x03\x00\x01\x00\x00\x00"), ("big", b"\x01\x12\x00\x03\x00\x00\x00\x01")):
+        at = blob.find(head)
+        if at >= 0 and 2 <= int.from_bytes(blob[at + 8:at + 10], order) <= 8:
+            out[at + 8:at + 10] = (1).to_bytes(2, order)
+            break
+    return bytes(out)
+
+
 def _convert_pic(ctx, frame, el, tf, out_dir, name):
     """그림 → 그림 요소(파일은 out_dir 로 꺼낸다)."""
     from PIL import Image, ImageOps
@@ -896,7 +934,7 @@ def _convert_pic(ctx, frame, el, tf, out_dir, name):
             else:
                 image.save(path)
     else:
-        path.write_bytes(part.blob)
+        path.write_bytes(_without_orientation(part.blob))
     x, y, w, h = _apply(tf, *_xywh(xfrm))
     ln = el.find(f"{_P}spPr/{_A}ln")
     border = ln is not None and ln.find(f"{_A}noFill") is None and len(ln) > 0
@@ -1007,13 +1045,21 @@ def _cell_sp(tc, tc_pr, tbl_pr, style, parts):
     return sp
 
 
+_embedded = []  # 이번 PPT 에 심은 글꼴(_embedded_fonts 결과)
+
+
+def _embedded_face(family, bold):
+    paths = [(f["path"], f["index"]) for f in _embedded if f["family"] == family]
+    return paths[-1 if bold else 0] if paths else None
+
+
 @functools.lru_cache(maxsize=None)
 def _char_em(ch, family, bold):
     """글자 폭(em) — 이 PC 에 깔린 그 글꼴로, 없으면 앱에 실린 Pretendard 로 잰다."""
     import ppt_tool  # 늦은 import — ppt_tool 이 이 모듈을 부른다
 
     own = family == "Pretendard"
-    path, face = (not own and installed_fonts().get(family)) or (
+    path, face = (not own and (installed_fonts().get(family) or _embedded_face(family, bold))) or (
         ppt_tool._get_font_path(f"Pretendard-{'Bold' if bold else 'Regular'}.ttf"), None)
     width = _measure_font(path, face or 0).getlength(ch) / 100
     if _is_east_asian(ch):  # 없는 글꼴은 대개 맑은 고딕·나눔고딕(0.92~0.94em). 한글이 없는 글꼴이 준 빈칸 폭도 막는다
@@ -1028,26 +1074,63 @@ def _measure_font(path, face):
     return ImageFont.truetype(path, 100, index=face)
 
 
-def _wrapped_lines(spans, room):
-    """폭 room(pt)에 글이 감기는 줄 수. 한글도 낱말째 넘긴다(PowerPoint·LibreOffice). 하이픈·빗금 뒤, 여는 괄호 앞, 한자·가나 사이는 끊고,
-    상자보다 긴 낱말만 글자에서 끊는다."""
+def _wrap_breaks(spans, room):
+    """폭 room(pt)에 글이 감기는 자리(다음 줄 첫 글자 번호) 목록. 한글도 낱말째 넘긴다(PowerPoint·LibreOffice).
+    하이픈·빗금 뒤, 여는 괄호 앞, 한자·가나 사이는 끊고, 상자보다 긴 낱말만 글자에서 끊는다."""
     room -= 0.01  # 폭이 딱 맞으면 넘긴다(LibreOffice 와 같게)
-    lines, used, word = 1, 0, 0  # used = 이 줄에 확정된 폭, word = 아직 안 끝난 낱말 폭
-    for ch, attrs in ((ch, attrs) for text, attrs in spans for ch in text):
+    breaks, used, word, start = [], 0, 0, 0  # used = 이 줄에 확정된 폭, word = 아직 안 끝난 낱말 폭, start = 그 낱말 첫 글자
+    for i, (ch, attrs) in enumerate((ch, attrs) for text, attrs in spans for ch in text):
         width = _char_em(ch, attrs["font"], attrs["bold"]) * attrs["size"]
         if ch.isspace():
-            used, word = used + word + width, 0
+            used, word, start = used + word + width, 0, i + 1
             continue
         if ch == "(":
-            used, word = used + word, 0
+            used, word, start = used + word, 0, i
         if used and used + word + width > room:
-            lines, used = lines + 1, 0
+            breaks.append(start)
+            used = 0
         if word and word + width > room:
-            lines, word = lines + 1, 0
+            breaks.append(i)
+            word, start = 0, i
         word += width
         if ch in "-/" or 0x3040 <= ord(ch) <= 0x30FF or 0x4E00 <= ord(ch) <= 0x9FFF:
-            used, word = used + word, 0
-    return lines
+            used, word, start = used + word, 0, i + 1
+    return breaks
+
+
+def _wrapped_lines(spans, room):
+    return 1 + len(_wrap_breaks(spans, room))
+
+
+def _keep_words(lines, room):
+    """상자에서 감기는 한글 줄을 PowerPoint 가 감는 자리(낱말 앞)에서 미리 나눈다 — Flutter 는 한글을 음절 사이에서 끊는다.
+    목록 줄은 내어쓰기가 풀리므로, 영문만 있는 줄은 Flutter 도 낱말째 넘기므로 그대로 둔다."""
+    out = []
+    for spans, bullet in lines:
+        text = "".join(t for t, _ in spans)
+        breaks = [] if bullet or not _is_east_asian(text) else _wrap_breaks(spans, room)
+        for a, b in zip([0, *breaks], [*breaks, len(text)]):
+            part, at = [], 0
+            for t, attrs in spans:
+                piece = t[max(a - at, 0):max(b - at, 0)]
+                at += len(t)
+                if piece:
+                    part.append((piece, attrs))
+            if b < len(text) and part:  # 넘긴 자리의 빈칸은 뺀다(가운데 정렬이 밀리지 않게)
+                part[-1] = (part[-1][0].rstrip(), part[-1][1])
+            out.append((part, bullet))
+    return out
+
+
+def _fit_grow(ctx, el, insets, w, h):
+    """'글에 맞춘 상자'(spAutoFit)의 높이 h(EMU)에는 PowerPoint 가 감은 줄 수가 들어 있다. 우리 글자 폭으로 재면 줄이 더
+    생기는 상자를 얼마나 넓혀야 같은 줄 수가 되는지(비율, 0 = 그대로). 30% 로도 안 되면 높이를 믿지 않는다."""
+    margins = dict(zip(("marL", "marT", "marR", "marB"), insets))
+    for step in range(16):
+        grow = step * 0.02
+        if _cell_height(ctx, el, margins, w * (1 + grow)) <= h * 1.08:
+            return grow
+    return 0
 
 
 def _cell_height(ctx, sp, tc_pr, width):
@@ -1939,6 +2022,36 @@ def installed_fonts():
     return found
 
 
+def _embedded_fonts(pptx_path):
+    """PPT 에 심은 글꼴 → [{family, path, index}](보통·굵게 파일마다 하나). 큰 글꼴은 푸는 데 10초가 넘어 이 PC 에 있는 것은 안 푼다."""
+    import zipfile
+
+    import ppt_tool  # 늦은 import — ppt_tool 이 이 모듈을 부른다
+
+    found = []
+    rels = "{http://schemas.openxmlformats.org/package/2006/relationships}Relationship"
+    try:
+        with zipfile.ZipFile(pptx_path) as archive:
+            targets = {n.get("Id"): n.get("Target") for n in
+                       etree.fromstring(archive.read("ppt/_rels/presentation.xml.rels")).iter(rels)}
+            for font in etree.fromstring(archive.read("ppt/presentation.xml")).iter(f"{_P}embeddedFont"):
+                family = font.find(f"{_P}font").get("typeface")
+                if family in APP_FONTS or family in installed_fonts():
+                    continue
+                for style in ("regular", "bold"):  # 기울임은 앱이 기울여 그린다
+                    node = font.find(f"{_P}{style}")
+                    target = targets.get(node.get(f"{_R}id")) if node is not None else None
+                    if not target:
+                        continue
+                    name = target.lstrip("/") if target.startswith("/") else f"ppt/{target}"
+                    path = ppt_tool.unpack_embedded_font(archive.read(name))
+                    if path:
+                        found.append({"family": family, "path": str(path), "index": 0})
+    except (OSError, KeyError, AttributeError, zipfile.BadZipFile, etree.XMLSyntaxError) as error:
+        print(json.dumps({"warning": f"심은 글꼴 목록을 못 읽었습니다: {error}"}, ensure_ascii=True), file=sys.stderr)
+    return found
+
+
 def _used_fonts(slides):
     used = set()
     for s in slides:
@@ -2087,6 +2200,8 @@ def layout_presentation(pptx_path, out_dir, to_pdf=None, source_name=None, sourc
     width, height = prs.slide_width, prs.slide_height
     frame = _Frame(width, height)
     theme_cache, slides, removals = {}, [], []
+    _embedded[:] = _embedded_fonts(pptx_path)
+    _char_em.cache_clear()
     total = len(prs.slides)
     for index, slide in enumerate(prs.slides, start=1):
         _progress("read", n=index, total=total)
@@ -2112,6 +2227,7 @@ def layout_presentation(pptx_path, out_dir, to_pdf=None, source_name=None, sourc
     if used - APP_FONTS:
         _progress("fonts")
     installed = installed_fonts() if used - APP_FONTS else {}
+    embedded = [f for f in _embedded if f["family"] in used - APP_FONTS - installed.keys()]
     return {
         "source_name": source_name or Path(pptx_path).name,
         "slide_size": {"width": width, "height": height},
@@ -2119,10 +2235,10 @@ def layout_presentation(pptx_path, out_dir, to_pdf=None, source_name=None, sourc
         "letterboxed": abs(width / height - CANVAS_ASPECT) > 0.01,
         "slides": slides,
         "fonts": sorted(used),
-        "fonts_missing": sorted(used - APP_FONTS - installed.keys()),
-        # 앱 목록엔 없지만 이 PC 에 깔린 글꼴 — 앱이 이 파일을 읽어 그 이름으로 올린다(복사하지 않는다).
+        "fonts_missing": sorted(used - APP_FONTS - installed.keys() - {f["family"] for f in embedded}),
+        # 앱 목록엔 없지만 이 PC 에 깔렸거나 PPT 에 심은 글꼴 — 앱이 이 파일을 읽어 그 이름으로 올린다(복사하지 않는다).
         "fonts_installed": [
             {"family": f, "path": installed[f][0], "index": installed[f][1]}
             for f in sorted(used - APP_FONTS) if f in installed
-        ],
+        ] + embedded,
     }

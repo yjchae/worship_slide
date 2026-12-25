@@ -1293,6 +1293,16 @@ class _PageFormatRowState extends State<PageFormatRow> {
             colors: widget.colors,
             onSelected: (c) => send('color', c),
           ),
+          _ColorButton(
+            tooltip: '형광펜',
+            icon: Icons.border_color_rounded,
+            noneLabel: '형광펜 없음',
+            color: f.highlight,
+            enabled: true,
+            // 처음 고를 색은 노랑.
+            colors: {const Color(0xFFFFFF00), ...widget.colors}.toList(),
+            onSelected: (c) => send('background', c),
+          ),
           _divider(cs),
           for (final (align, icon, label) in const [
             (TextAlign.left, Icons.format_align_left_rounded, '왼쪽 정렬'),

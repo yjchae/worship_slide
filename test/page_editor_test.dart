@@ -571,6 +571,39 @@ void main() {
     },
   );
 
+  testWidgets('형광펜: 고른 글자에 칠하고 지운다', (tester) async {
+    const e = PageTextElement(id: 't', rect: start, text: '진짜 기쁨');
+    await _open(tester, elements: [e]);
+    final at = _at(tester, start);
+    await tester.tapAt(at);
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tapAt(at);
+    await tester.pumpAndSettle();
+    final quill = _quill(tester);
+    quill.updateSelection(
+      const TextSelection(baseOffset: 0, extentOffset: 2),
+      ChangeSource.local,
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('형광펜'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('색 고르기…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('적용'));
+    await tester.pumpAndSettle();
+    expect(quill.document.toDelta().toJson().first, {
+      'insert': '진짜',
+      'attributes': {'background': '#FFFF00'},
+    });
+
+    await tester.tap(find.byTooltip('형광펜'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('형광펜 없음'));
+    await tester.pumpAndSettle();
+    expect(quill.document.toDelta().toJson().first, {'insert': '진짜 기쁨'});
+  });
+
   testWidgets('아무것도 안 고르면 글자 서식 대신 안내가 보이고, 골라도 캔버스 위치는 그대로', (tester) async {
     final box = PageTextElement(
       id: 'a',
