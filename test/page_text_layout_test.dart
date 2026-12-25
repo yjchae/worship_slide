@@ -64,7 +64,12 @@ void main() {
     return out;
   }
 
-  Future<void> expectSameLayout(WidgetTester t, PageTextElement e) async {
+  /// [on] = 캔버스에 놓을 요소(표 칸이면 그 표), 기본 [e].
+  Future<void> expectSameLayout(
+    WidgetTester t,
+    PageTextElement e, {
+    PageElement? on,
+  }) async {
     t.view.physicalSize = const Size(1000, 600);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -76,7 +81,7 @@ void main() {
     );
 
     await t.pumpWidget(
-      host(PageCanvas(elements: [e], backgroundColor: Colors.black)),
+      host(PageCanvas(elements: [on ?? e], backgroundColor: Colors.black)),
     );
     final baked = paragraphs(t);
 
@@ -94,7 +99,7 @@ void main() {
     await t.pumpWidget(
       host(
         PageCanvas(
-          elements: [e],
+          elements: [on ?? e],
           backgroundColor: Colors.black,
           editingId: e.id,
           editor: PageTextEditor(
@@ -223,5 +228,31 @@ void main() {
         text: '$long\n\n셋째 줄',
       ),
     );
+  });
+
+  testWidgets('표 칸도 같다(칸 여백·합친 칸)', (t) async {
+    final table =
+        PageElement.fromJson({
+              'type': 'table',
+              'id': 't',
+              'rect': [0.1, 0.1, 0.5, 0.6],
+              'cols': [1, 1, 2],
+              'rows': [1, 2],
+              'cells': [
+                {'r': 0, 'c': 0, 'fill': '#FFFFFF', 'text': '다른 칸'},
+                {
+                  'r': 1,
+                  'c': 0,
+                  'cs': 2,
+                  'fill': null,
+                  'text': long,
+                  'font_size': 15.8,
+                  'align': 'left',
+                  'inset': [5, 2, 5, 2],
+                },
+              ],
+            })
+            as PageTableElement;
+    await expectSameLayout(t, table.cellShape(table.cellAt(1, 1)), on: table);
   });
 }

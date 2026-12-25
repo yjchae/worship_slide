@@ -22,6 +22,7 @@ class PageTextEditor extends StatelessWidget {
     required this.editorKey,
     required this.onExit,
     required this.onFormat,
+    this.onTab,
   });
 
   final PageTextElement element;
@@ -36,6 +37,9 @@ class PageTextEditor extends StatelessWidget {
 
   /// ⌘/Ctrl+B·I·U — 리본과 같은 길(상자 굵게를 아는 쪽이 정한다).
   final ValueChanged<String> onFormat;
+
+  /// Tab(true = Shift+Tab) — 표 칸 옮기기. null 이면 Quill 기본(글 상자·도형).
+  final ValueChanged<bool>? onTab;
 
   static bool get _mac => defaultTargetPlatform == TargetPlatform.macOS;
 
@@ -75,6 +79,16 @@ class PageTextEditor extends StatelessWidget {
             scrollable: false,
             padding: EdgeInsets.zero,
             enableSelectionToolbar: false,
+            // ignore: experimental_member_use — Tab 은 Quill 이 단축키보다 먼저 가로채 이 길뿐이다.
+            onKeyPressed: onTab == null
+                ? null
+                : (event, _) {
+                    if (event.logicalKey != LogicalKeyboardKey.tab) return null;
+                    if (event is KeyDownEvent) {
+                      onTab!(HardwareKeyboard.instance.isShiftPressed);
+                    }
+                    return KeyEventResult.handled;
+                  },
             // 커서는 글자 색(슬라이드 배경 위에서 글이 보이면 커서도 보인다).
             textSelectionThemeData: TextSelectionThemeData(
               cursorColor: e.color,

@@ -109,9 +109,9 @@ void main() {
         for (final k in PageShapeKind.values)
           PageShapeElement(id: k.name, rect: box, kind: k, text: '안 글'),
       ];
-      final json = jsonDecode(
-        jsonEncode([for (final e in elements) e.toJson()]),
-      ) as List;
+      final json =
+          jsonDecode(jsonEncode([for (final e in elements) e.toJson()]))
+              as List;
       final oldKept = json
           .where((e) => e['type'] == 'image' || e['type'] == 'text')
           .map((e) => e['id'])
@@ -462,9 +462,184 @@ void main() {
     });
   });
 
+  test('inset: 왕복·기본값이면 키 없음·틀린 값·복사와 모양 바꾸기에서 보존', () {
+    Map<String, dynamic> json(Object? inset, {bool geom = false}) => {
+      'type': geom ? 'geom' : 'shape',
+      'id': 's',
+      'rect': [0.1, 0.1, 0.2, 0.2],
+      if (geom) 'geom': {'preset': 'cloud'} else 'shape': 'rect',
+      'inset': ?inset,
+    };
+    PageShapeElement read(Object? inset, {bool geom = false}) =>
+        PageElement.fromJson(json(inset, geom: geom))! as PageShapeElement;
+    for (final geom in [false, true]) {
+      final e = read([30, 1.5, 0, 4], geom: geom);
+      expect(e.inset, const EdgeInsets.fromLTRB(30, 1.5, 0, 4));
+      expect(e.toJson()['inset'], [30.0, 1.5, 0.0, 4.0]);
+      expect(PageElement.fromJson(e.toJson()), e);
+      expect(e, isNot(read(null, geom: geom)));
+      expect(e.copyWith(id: 'x', text: '글').inset, e.inset);
+      expect(changeShape(e, PageShapeKind.ellipse).inset, e.inset);
+      expect(changeShape(e, 'star5').inset, e.inset);
+    }
+    for (final bad in [
+      null,
+      [7.2, 3.6, 7.2, 3.6],
+      [1, 2, 3],
+      ['1', 2, 3, 4],
+      '7',
+      [1, double.nan, 3, 4],
+    ]) {
+      expect(read(bad).inset, PageShapeElement.defaultInset);
+      expect(read(bad).toJson().containsKey('inset'), isFalse);
+    }
+    final huge = read([-5, 1e9, 1e9, 1e9]);
+    expect(huge.inset.left, 0);
+    const area = Size(100, 40);
+    final pad = huge.textPadding(area, 2);
+    expect(pad.horizontal, closeTo(area.width, 1e-6));
+    expect(pad.vertical, closeTo(area.height, 1e-6));
+  });
+
+  testWidgets('굽기: inset 만큼 글이 비키고, 3px 줄은 3px, 여백보다 작은 도형도 안 깨진다', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      const gold = Color(0xFFFFC000);
+      final json = [
+        {
+          'type': 'shape',
+          'id': 'bar',
+          'rect': [0.1, 0.9, 0.4, 3 / 1080],
+          'shape': 'rect',
+          'fill': '#FFC000',
+        },
+        {
+          'type': 'shape',
+          'id': 't',
+          'rect': [0.1, 0.1, 0.4, 0.2],
+          'shape': 'rect',
+          'fill': '#FFFFFF',
+          'text': '■',
+          'align': 'left',
+          'inset': [100, 0, 0, 0],
+        },
+        for (final (i, rich) in [
+          null,
+          '[{"insert":"가"},{"insert":"\\n","attributes":{"list":"bullet"}}]',
+        ].indexed)
+          {
+            'type': 'shape',
+            'id': 'tiny$i',
+            'rect': [0.7 + i * 0.1, 0.7, 0.001, 0.001],
+            'shape': 'rect',
+            'text': '가',
+            'rich': ?rich,
+          },
+      ];
+      final elements = PageElement.listFromJson(json);
+      expect(elements, hasLength(4));
+      expect(elements.first.rect.height, closeTo(3 / 1080, 1e-9));
+      final shot = await renderWidgetToImage(
+        PageCanvas(backgroundColor: Colors.black, elements: elements),
+        const Size(PageCanvas.width, PageCanvas.height),
+      );
+      expect(await _pixelAt(shot, 400, 973), gold);
+      expect(await _pixelAt(shot, 400, 970), Colors.black);
+      expect(await _pixelAt(shot, 400, 976), Colors.black);
+      // 글 상자는 x 192 부터, 글은 여백 200px 뒤에서 시작한다.
+      Future<int?> firstInk() async {
+        for (var x = 192; x < 960; x++) {
+          for (var y = 180; y < 260; y += 4) {
+            if ((await _pixelAt(shot, x, y)).r < 0.5) return x;
+          }
+        }
+        return null;
+      }
+
+      expect(await firstInk(), inInclusiveRange(392, 420));
+      shot.dispose();
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  testWidgets('3px 줄·작은 도형·짧은 선: 눌러 고르고, 고른 뒤 가운데를 끌면 크기 그대로 옮겨진다', (
+    tester,
+  ) async {
+    final elements = [
+      const PageShapeElement(
+        id: 'bar',
+        rect: Rect.fromLTWH(0.1, 0.2, 0.4, 3 / 1080),
+        kind: PageShapeKind.rect,
+      ),
+      PageShapeElement(
+        id: 'star',
+        rect: const Rect.fromLTWH(0.7, 0.2, 0.014, 0.025),
+        kind: PageShapeKind.rect,
+        geometry: PageGeometry.fromJson({'preset': 'star5'}),
+      ),
+      const PageShapeElement(
+        id: 'line',
+        rect: Rect.fromLTWH(0.7, 0.5, 0.01, 0),
+        kind: PageShapeKind.line,
+        stroke: Colors.white,
+      ),
+    ];
+    final h = await _open(tester, elements: elements);
+    for (final e in elements) {
+      // 화면에서 5px 비켜 눌러도 골라진다.
+      final at = _point(tester, e.rect.center) + const Offset(0, 5);
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text(e.shapeLabel), findsWidgets, reason: e.id);
+      final gesture = await tester.startGesture(_point(tester, e.rect.center));
+      for (var i = 0; i < 10; i++) {
+        await gesture.moveBy(const Offset(0, 10));
+        await tester.pump();
+      }
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+    await _confirm(tester);
+    final out = h.result!.elements;
+    for (final (i, e) in elements.indexed) {
+      expect(out[i].rect.top, greaterThan(e.rect.top + 0.05), reason: e.id);
+      expect(out[i].rect.left, closeTo(e.rect.left, 1e-9), reason: e.id);
+      expect(out[i].rect.width, closeTo(e.rect.width, 1e-9), reason: e.id);
+      expect(out[i].rect.height, closeTo(e.rect.height, 1e-9), reason: e.id);
+    }
+  });
+
+  testWidgets('작은 도형을 모서리 손잡이로 키워도 끄는 도중 손잡이가 바뀌지 않는다', (tester) async {
+    const star = Rect.fromLTWH(0.4, 0.4, 0.014, 0.025);
+    final h = await _open(
+      tester,
+      elements: const [
+        PageShapeElement(id: 's', rect: star, kind: PageShapeKind.rect),
+      ],
+    );
+    await tester.tapAt(_point(tester, star.center));
+    await tester.pump(const Duration(milliseconds: 400));
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(const ValueKey(PageHandle.bottomRight))),
+    );
+    for (var i = 0; i < 20; i++) {
+      await gesture.moveBy(const Offset(10, 10));
+      await tester.pump();
+    }
+    await gesture.up();
+    await tester.pump();
+    await _confirm(tester);
+    final r = h.result!.elements.single.rect;
+    expect(r.left, closeTo(star.left, 1e-9));
+    expect(r.top, closeTo(star.top, 1e-9));
+    expect(r.width, greaterThan(0.1));
+    expect(r.height, greaterThan(0.2));
+  });
+
   testWidgets('도형 메뉴로 넣기 → 도형 서식 줄 → 채우기 없음·두께 비활성 → 안에 글 쓰기', (tester) async {
     final h = await _open(tester, elements: const []);
-    expect(find.text('글 상자나 도형을 고르면 쓸 수 있습니다.'), findsOneWidget);
+    expect(find.text('글 상자·도형·표를 고르면 쓸 수 있습니다.'), findsOneWidget);
     await tester.tap(find.byTooltip('도형 넣기'));
     await tester.pumpAndSettle();
     for (final k in PageShapeKind.values) {

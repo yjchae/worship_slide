@@ -42,6 +42,7 @@ flutter test test/page_rich_text_test.dart # 글 상자 글 줄 모델(Delta →
 flutter test test/page_editor_test.dart # 슬라이드 편집 창: 손잡이·되돌리기·자동 이름·틀·캔버스 안 편집(더블클릭·Enter/F2·글자 키·Esc)·리본 서식·여러 개 고르기·순서
 flutter test test/shape_geometry_test.dart test/page_geom_test.dart # PPT 특수 모양(말풍선·구름·별·custGeom): 정의 수식 엔진(직접 그린 11종·꼬리·글 영역·호 각도·뒤집기·노란 손잡이 풀기 solveHandle) + geom 요소 JSON 왕복·모르는 프리셋 보존·굽기 픽셀(상자 밖 꼬리)·글 영역·편집 창 글 고치기·손잡이 끌기(되돌리기·Esc·슬라이드 가장자리)·꼬리 누르기
 flutter test test/page_shape_test.dart # 편집 페이지 도형: shape JSON 왕복·틀린 값·선 높이 0·끝점 flip·valign 없는 옛 JSON·굽기 픽셀·도형 넣기/서식/안 글·선 끝점 손잡이·범위 고르기·맞춤
+flutter test test/page_table_test.dart # 편집 페이지 표: JSON·깨진 표 보존·합친 칸·굽기 픽셀·열/행 경계 끌기·칸 편집(Tab)·리본·도형으로 나누기·'표 ▾' 새 표 넣기·칸 고르기·행/열 넣기·삭제·합치기·나누기
 flutter test test/page_shape3_test.dart # 3차 도형: 회전·그라데이션·점선·그림자·선 끝 JSON, bounds·맞춤·범위, 끌어서 그리기(drawnShape·Esc)·모양 바꾸기·회전 손잡이·회전 칸·돌린 크기 조절 기준점, custGeom 손잡이, 굽기 픽셀
 flutter test test/page_text_layout_test.dart # 캔버스 안 편집기(Quill)와 굽기(PageTextBlock) 줄 배치 일치: 24·40·96pt × Pretendard·나눔명조 × 정렬 × 목록
 flutter test test/page_template_test.dart # 페이지 틀: JSON 왕복·깨진 항목·기본 3개·그림 없으면 색만·틀 배경 입히기
@@ -69,7 +70,7 @@ python3 python/test_sheet_lyrics.py      # 악보 가사 추출 self-check (Tess
 python3 python/test_media.py             # PPT 안 동영상 꺼내기 self-check (LibreOffice 불필요)
 python3 python/test_clipboard.py         # 편집 페이지 클립보드 그림(`clipboard` 명령) self-check
 python3 python/test_eot_font.py [pptx]   # PPT 심은 글꼴(EOT/MTX) 풀기 self-check (pptx 를 주면 실제 글꼴까지 풀어 본다)
-python3 python/test_pptx_layout.py       # PPT → 편집 페이지 요소(layout 명령) self-check — 특수 모양(geom)·진행 줄·SIGTERM 자식 정리·애니메이션 클릭 단계(appear·steps·anim_lost)·A/B판 잘라 내기 포함 (LibreOffice 없으면 두 번 굽기만 skip)
+python3 python/test_pptx_layout.py       # PPT → 편집 페이지 요소(layout 명령) self-check — 특수 모양(geom)·진행 줄·SIGTERM 자식 정리·애니메이션 클릭 단계(appear·steps·anim_lost)·A/B판 잘라 내기·표(`table` 요소) 포함 (LibreOffice 없으면 두 번 굽기만 skip)
 
 # 배포용 전체 빌드 (PyInstaller + Flutter 릴리즈 + dist/ 구성)
 ./scripts/build.sh    # macOS
@@ -309,9 +310,11 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
   두 값을 합쳐 슬라이드 안 1..n 으로 다시 매기고 슬라이드 `steps` = n + 1(1 = 없음). `anim_lost`(paragraph·exit·group_child·overlap·too_many, 0 아닌 것만) —
   사라졌다 다시 나타나는 것은 `exit`, 문단 단위 사라짐은 `paragraph` 로 센다. 첫 묶음이 `withEffect`·`afterEffect` 면 처음부터 보임.
   쉬는 장에서 한 번도 안 보이는 도형(자동 시작 첫 묶음에서 사라짐, 같은 클릭에 나타났다 사라짐)은 요소에서 빼고 배경에서도 지운다.
-  **요소로 못 바꾼 도형(표·차트·세로 쓰기·모르는 프리셋…)은 배경이 아니라 겹침 순서 자리의 그림 요소로 떼어 낸다**(3차, `_detach` 자리):
+  **요소로 못 바꾼 도형(차트·세로 쓰기·모르는 프리셋…)은 배경이 아니라 겹침 순서 자리의 그림 요소로 떼어 낸다**(3차, `_detach` 자리):
   A판(그 도형 있음)·B판(지움, 배경) 두 번 구워 두 판이 다른 픽셀만 투명 PNG 로 잘라 낸다(`_detached_image`, 진행 줄 `render n=2`) — 애니메이션도 그 요소의 appear·disappear.
   겹치는 떼어 낸 도형은 한 장으로 묶어 가장 아래 자리에(단계가 다르면 처음부터 보임 = `overlap`), 두 판이 같으면 요소를 안 만든다. 동영상·소리는 배경(포스터)이고, 재생할 수 있는 동영상(mp4·m4v·mov·webm, 내장 또는 연결 파일)은 파일을 꺼내 `{type: video, rect, path}` 요소도 낸다(`_video_element`) — 앱은 이 요소를 그리지 않고(`PageUnknownElement` 로 보존) 발표 창이 그 자리에서 튼다(`pageVideoOf` → `_freePageVideo`, PPT 이미지 페이지 `_pptMedia` 와 같은 미디어 레이어, 같은 항목의 단계끼리 끊지 않음). `.wsconti`·클라우드에선 빼고(`mapBackgroundPaths`), 파일이 없으면 안 튼다. 이동 경로(`animMotion`, 시작점 → 끝점 직선, 곡선도 곧게)는 요소를 이동 전·후 조각으로 나누고(`_split_moves`) 뒤 조각에 `move` 효과를 단다 — 앞 조각은 그 클릭에 효과 없이 빠지고 뒤 조각이 옛 자리에서 미끄러져 온다. 떼어 낸 그림·문단·그룹 안 도형의 경로는 `anim_lost.path`. 굽지 않으면(테스트) 떼어 낸 자리는 빠진다.
+  **표는 `table` 요소 하나다**(`_convert_table`, 형식은 계약 문서 '표'): 열·행 크기 + 칸(채우기·글·여백, 합친 칸 `rs`·`cs`) + 테두리 `lines`(맞닿은 변은 하나, 이어지는 같은 선은 합침). 빈 칸도 글 서식을 싣는다. 돌리거나 뒤집은 그룹 안 표는 그림.
+  표 스타일은 파일의 `ppt/tableStyles.xml` 정의로 풀고, 정의 없음·세로 쓰기·300칸(`MAX_TABLE_CELLS`) 초과·그림/무늬 채우기·대각선 테두리면 표 전체를 그림으로 떼어 낸다(`dropped.table`). 클릭 단계·효과·이동 경로는 다른 도형처럼 표째 붙는다. 행 높이는 `h` 와 글이 감긴 높이 중 큰 값 — 낱말째 감기(`_wrapped_lines`)를 이 PC 에 깔린 그 글꼴 폭(없으면 Pretendard, 한글은 0.94em)으로 재고 줄 높이는 1.2 고정이라, 없는 글꼴은 한 줄 어긋날 수 있다.
   그룹은 자식마다 따로 바꾸고(못 바꾼 자식만 떼어 냄), 회전·뒤집은 그룹은 자식 자리를 캔버스 픽셀에서 돌리고 거울로 옮긴다(`_transform_group`). `_click_steps(with_kind=True)` 는 이 경로만 쓰고 render 경로는 그대로
 - `sheet-finish <job.json> <ocr.json>` — 2단계: 앱이 읽은 결과(`{경로: [{text, confidence, x, y, w, h}]}`)로 마무리
 
@@ -695,7 +698,7 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
   `_itemBackgrounds` 에 들어가 그 배경으로 굽는다(배경은 되돌리기에 안 넣는다). '글 상자 추가'는 고른(없으면 마지막) 글 상자의 글꼴·크기·색·굵기·정렬을 이어받는다(`newTextBox`).
   **요소 목록을 저장하고 화면에는 1920x1080 PNG 한 장으로 구워** 기존 PPT 이미지 길로 보낸다 — 렌더러 네 곳(미리보기·macOS·Windows·PPTX)·싱어·확대·포인터는 이 페이지를 모른다.
   - 요소 `PageElement`(`domain/page_element.dart`, sealed: `PageImageElement(path)` / `PageTextElement(text, fontSize(540pt 기준), color, bold, align, fontFamily)`),
-    `rect` 0~1(`clampRect` = w·h 0.02~2, 슬라이드 안 5% 이상), 뒤 요소가 위. 저장은 항목 배경 JSON `page_elements`(`SlideBackground.pageElements`, 마이그레이션 없음),
+    `rect` 0~1(`clampRect` = 읽기·저장은 아주 작은 w·h 도 그대로(PPT 의 얇은 선·작은 칸), 최대 2, 슬라이드 안 5% 이상. 편집 창에서 크기를 조절할 때만 2% 하한), 뒤 요소가 위. 저장은 항목 배경 JSON `page_elements`(`SlideBackground.pageElements`, 마이그레이션 없음),
     판별 `isFreePage`. '배경' 버튼으로 색을 바꿔도 `withPageElementsOf` 로 요소를 옮겨 붙이고 다시 굽는다. 틀린 요소는 읽을 때 버린다.
     글 상자는 `valign`(top|middle|bottom, 기본 top 이면 JSON 에 안 쓴다 — 옛 페이지 JSON·굽기 캐시 키 그대로).
     **이 판이 모르는 `type`(글자)은 `PageUnknownElement` 로 JSON 그대로 보존**한다 — 캔버스·굽기에 안 그리고 고를 수 없지만 저장·`.wsconti`·틀에 그대로 돌아간다(새 판이 만든 도형이 이 판에서 고쳐도 사라지지 않게. 이 판 이전 앱은 여전히 버린다)
@@ -715,12 +718,19 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
     그래서 '글 상자만' 세는 곳은 `is PageTextElement && is! PageShapeElement`, 글을 담는지는 `holdsText`(선·화살표만 false)로 가린다. `switch` 에서는 `PageShapeElement()` 를 `PageTextElement()` 보다 앞에 둔다.
     JSON 키(decisions.md 8): `shape`(rect|round_rect|ellipse|line|arrow, 모르면 rect)·`fill`(#RRGGBB, null = 없음, 키 없음 = 흰색)·`fill_alpha`(0~1)·`stroke`(null = 없음)·`stroke_width`(540pt 기준 0~40)·`radius`(짧은 변 대비 0~0.5, 기본 0.1667)·`flip_h`/`flip_v` + 글 칸·`valign`(도형 기본 middle, 늘 쓴다). 틀린 숫자는 범위 안으로, rect 가 틀리면 버린다.
     **선·화살표** = rect 의 대각선(시작 모서리 = flip, 화살표 머리 = 끝점, 길이·폭 = 두께 × 4), 글 없음, 너비·높이 0 허용 — `clampFlatRect`. 요소 자리는 늘 `e.fitRect(r)`(선만 flat)로 맞춘다(끌기·방향키·복제·위치 칸·맞춤 — `clampRect` 를 직접 쓰면 가로선이 비스듬해진다). 끝점 `linePoints`/`withLinePoints`.
-    그리기 `PageShapePainter`(page_canvas.dart, 채우기 → 테두리, 사각형·타원 테두리는 상자 안쪽으로) 위에 안쪽 여백(좌우 7.2pt·상하 3.6pt = 0.1in·0.05in) 안 같은 `PageTextBlock`/편집기, valign = `OverflowBox` 정렬. 옛 요소 모양은 안 바뀌어 `_renderVersion` 은 2 그대로.
+    그리기 `PageShapePainter`(page_canvas.dart, 채우기 → 테두리, 사각형·타원 테두리는 상자 안쪽으로) 위에 안쪽 여백(선택 키 `inset: [왼, 위, 오른, 아래]`, 540pt 기준 pt — 없으면 좌우 7.2·상하 3.6 = 0.1in·0.05in, PPT 도형 `bodyPr`·표 칸 여백에서 온다) 안 같은 `PageTextBlock`/편집기, valign = `OverflowBox` 정렬. 옛 요소 모양은 안 바뀌어 `_renderVersion` 은 2 그대로.
     편집 창: 리본 줄 1 '도형 ▾'(`newShape` — 가운데 화면 정사각형, 선은 가로선, 고른/마지막 도형 서식 이어받기, 처음은 흰 채우기·테두리 없음·검정 40pt 가운데·세로 가운데, 선은 흰 선)·'맞춤 ▾'(`alignPageElements`, 하나 = 슬라이드 기준·여럿 = 고른 범위 기준).
     도형(글 상자와 섞이지 않게)을 고르면 줄 2 '도형 서식' = 채우기(없음 메뉴)·투명도(끄는 동안 되돌리기 한 묶음)·테두리(없음)·두께(없음이면 비활성)·세로 맞춤 + 글자 묶음, 적용은 `applyShapeFormat`(선은 채우기·세로 맞춤·테두리 없음 무시). 글자 서식은 글을 담는 것에만.
     사각형·둥근 사각형·타원은 더블클릭·Enter·F2 로 안에 글, 선·화살표는 두 번 누름 인식기를 안 단다(달면 빠른 두 번 누름이 고르기를 푼다) — 양 끝 손잡이 2개(`_lineHandles`), 덮개는 16px 로 넓히고 선에서 8px 안만 누름(`_LineHitPainter`). 크기 손잡이는 도형이면 Shift = 비율 고정(그림은 반대).
     빈 곳 끌기 = 범위로 고르기(`PageCanvas` 를 감싼 GestureDetector, `DragStartBehavior.down`, 걸친 요소 `pageElementsInRange`, Shift/⌘·Ctrl = 더하기, 편집 중엔 꺼서 글자 고르기와 안 겹침). 콘티 목록 둘째 줄·틀 목록은 도형 수를 따로 센다.
     옛 앱(1단계 이전)은 도형을 버리고 1단계 앱은 `PageUnknownElement` 로 보존한다(편집 창엔 안 보임). 반지름 손잡이는 없다(회전·끌어서 그리기는 3차 — 아래)
+  - **표**: `PageTableElement`(type `table`, 형식 `planning/ppt-style-editor/shapes-contract.md`). 고르고 옮기는 단위는 표, 글·서식을 고치는 단위는 칸이다. `parts`(칸 = 사각형 도형, 테두리 = 선 도형)로 펼쳐 도형과 같은 길로 그리고 편집한다.
+    칸 id 는 `<표 id>/<r>/<c>`(저장 안 함), 칸 경계는 1920×1080 픽셀에 맞춘다. 깨진 표는 `PageUnknownElement` 로 원본 보존. 글이 넘치면 그 행과 표 높이가 는다(`fitTableRows`, 저절로 줄지 않음). 회전 없음.
+    더블클릭·Enter·F2 = 칸 편집, Tab·Shift+Tab = 다음·이전 칸, 고른 표의 안쪽 경계 끌기 = 열·행 크기(`dragTableEdge`). 리본은 고른 칸(없으면 편집 중인 칸), 표만 고르면 모든 칸(`_targetRange`). '도형으로 나누기'(`splitTable`).
+    **칸 고르기**: 고른 표를 한 번 더 누르면 그 칸, 그 뒤 끌기·Shift+클릭·Shift+방향키 = 범위(늘 네모, 걸친 합친 칸은 통째로 `tableRange`). 상태는 두 모서리 `_cellAnchor`·`_cellHead`. 고른 동안 Delete = 글만 지움, 방향키·Tab = 칸 이동, 표 옮기기는 바깥 띠, Esc = 표 → 해제.
+    글 편집 중 다른 칸까지 끌면 칸 고르기로 바뀐다(`Listener` 로 포인터를 직접 본다. 편집기는 한 프레임 뒤에 거둔다 — Quill 이 끌기 뒤처리를 다음 프레임에 해서 예외가 났다).
+    행·열 넣기/삭제·칸 합치기/나누기·고른 칸 테두리는 순수 함수 `page_table_ops.dart`(열 = 표를 뒤집어 행 함수, 테두리는 칸 변마다 풀었다가 다시 합침), 버튼은 오른쪽 속성 패널. 고른 행·열 수만큼 넣고, 넘치면 왼쪽·위로 당긴 뒤 줄인다. 칸 300개까지(`maxTableCells`), 모든 행·열을 지우면 표 삭제
+    새 표 = 리본 '표 ▾' 격자(10행×8열까지, `_TableMenuButton` → `newTable`: 흰 칸·검정 24pt·회색 1pt 테두리) → 첫 칸 편집. v1.2.51 이하 앱은 표를 보존하지만 안 그린다(다시 편집해 완료하면 화면에서 빠짐)
   - **특수 모양** (기획 `planning/ppt-element-import/`, 1차): PPT 의 말풍선·구름·별 프리셋(11종)과 자유 경로(custGeom)를 **모양 그대로 그리고 안의 글을 고칠 수 있는 요소**로 가져온다.
     같은 `PageShapeElement` 에 `geometry`(`PageGeometry`)만 더했고 JSON 은 **type `geom`**(`shape`·`radius` 대신 `geom: {preset, adj}` 또는 `{custom: 정의}`, 나머지 키는 도형과 같다) — 지금 배포판(2단계)은 모르는 `shape` 값을 사각형으로 굳히므로 새 type 으로 둬 `PageUnknownElement` 로 보존되게 했다.
     `geom` 은 읽은 JSON 그대로(`PageGeometry.raw`) 되돌려 써서 이 판이 모르는 프리셋 이름도 지우지 않는다(모양만 안 그림). `geom` 이 깨졌으면 `PageUnknownElement`.

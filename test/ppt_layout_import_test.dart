@@ -130,6 +130,38 @@ void main() {
     expect(pages[1].background.pageElements, isEmpty);
   });
 
+  test('표는 요소 하나로 들어가고 클릭 단계·효과가 표째 남는다', () {
+    final json = contract();
+    ((json['slides'] as List)[0]['elements'] as List).add({
+      'type': 'table',
+      'id': 'e' * 16,
+      'rect': [0.1, 0.2, 0.5, 0.2],
+      'cols': [480, 480],
+      'rows': [108, 108],
+      'cells': [
+        {'r': 0, 'c': 0, 'cs': 2, 'fill': '#145338', 'text': '1조'},
+        {'r': 1, 'c': 0, 'fill': null, 'font_size': 18.0},
+      ],
+      'appear': 1,
+      'anim_in': {
+        'start': 0,
+        'dur': 500,
+        'fx': [
+          {'t': 'fade'},
+        ],
+      },
+    });
+    final page = pptLayoutPages(PptLayout.fromJson(json), {}).first;
+    final table = page.background.pageElements!.last as PageTableElement;
+    expect((table.cols.length, table.rows.length), (2, 2));
+    expect(table.cellAt(0, 1).box.text, '1조');
+    expect(table.cellAt(1, 0).box.fontSize, 18);
+    expect((table.appear, table.animIn?.dur), (1, 500));
+    // 콘티·틀 저장을 거쳐도 같다.
+    final saved = SlideBackground.fromJson(page.background.toJson());
+    expect(saved!.pageElements!.last, table);
+  });
+
   test('steps·anim_lost 읽기(없으면 1·빈 맵, 0·틀린 값은 버림), 요소 appear 는 페이지까지 간다', () {
     final json = contract();
     final slides = json['slides'] as List;

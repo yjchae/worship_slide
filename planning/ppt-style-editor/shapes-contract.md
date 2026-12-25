@@ -64,9 +64,9 @@ ppt_tool layout <pptx|ppt 경로> <작업 폴더>
   "index": 3,                 // 원본 슬라이드 번호(1부터)
   "hidden": false,            // 숨긴 슬라이드면 true — elements [], background_png null. 결정 8 A: 앱은 건너뛰고 결과 창에 'n장 건너뜀'
   "title": "제목 자리표시자 첫 줄" | null,   // sourceName 후보(없으면 '파일 이름 N')
-  "background_png": "/작업폴더/bg_003.png" | null,  // 1920x1080 PNG. 요소로 바꾼 도형을 지운 슬라이드(마스터·배경·표·회전 도형 등 포함)
+  "background_png": "/작업폴더/bg_003.png" | null,  // 1920x1080 PNG. 요소로 바꾼 도형을 지운 슬라이드(마스터·배경 등 포함)
   "elements": [ /* page_elements 그대로, 뒤가 위 */ ],
-  "dropped": {"table": 1, "vertical_text": 1},  // 요소로 못 바꿔 그림으로 떼어 낸 도형 수(까닭별). 3차부터 그룹은 못 바꾼 자식마다 센다
+  "dropped": {"chart": 1, "vertical_text": 1},  // 요소로 못 바꿔 그림으로 떼어 낸 도형 수(까닭별). 3차부터 그룹은 못 바꾼 자식마다 센다
   "effects_lost": 2,          // 요소로 받았지만 꾸밈(그림자·네온·윤곽선 글자·형광펜·그림 테두리)을 버린 요소 수
   "steps": 3,                 // 클릭 단계 장 수(1 = 애니메이션 없음, 숨긴 장도 1). 요소 appear·disappear 의 최댓값 + 1
   "anim_lost": {"exit": 1}    // 살리지 못한 애니메이션(아래 표) — 0 이 아닌 것만, 하나도 없으면 키 없음
@@ -87,6 +87,7 @@ ppt_tool layout <pptx|ppt 경로> <작업 폴더>
   (자동 시작 첫 묶음에서 사라짐, 같은 클릭에 나타났다 사라짐)은 요소에서 빼고 배경에서도 지운다(세지 않음). 사라진 뒤 다시 나타나는 것은 `exit` 로 세고 사라진 채 둔다.
 - 첫 클릭 묶음이 클릭 없이 시작(첫 효과 `nodeType` 이 `withEffect`·`afterEffect`)하면 그 묶음은 처음부터 보인다(빈 첫 장이 생기지 않게). 긴 지연도 마찬가지.
 - 그룹째 나타나거나 사라지면 그 그룹에서 나온 요소 모두 같은 `appear`·`disappear`.
+- 표는 요소 하나라 단계·효과·이동 경로가 다른 도형처럼 표째 붙는다.
 - **배경으로 남는 도형**(`dropped`)에 걸린 애니메이션: 그 도형까지 있는 A 판과 지운 B 판을 두 번 굽는다. `background_png` = B 판,
   도형의 바깥 상자를 A 판에서 잘라 `type: "image"` 요소(`appear`·`disappear`, 파일 `s<장>_<도형 번호>.png`)로 **요소 목록 맨 앞**에 넣는다.
   회전 도형은 바깥 상자째, 1920x1080 해상도 그대로. 굽지 않으면(앱 밖 시험) 이 애니메이션은 없어진다.
@@ -120,7 +121,8 @@ ppt_tool layout <pptx|ppt 경로> <작업 폴더>
 | `picture_effect` | 투명도·흑백·색 바꾸기·예술 효과가 걸린 그림 |
 | `picture_crop` | 음수 자르기(그림 바깥 여백) 등 Pillow 로 못 자르는 자르기 |
 | `media` | 동영상·소리(포스터 그림은 배경에 남음) |
-| `table` · `chart` · `smartart` · `ole` | graphicFrame 종류 |
+| `table` | `table` 요소로 못 바꾼 표(표 전체가 그림): 표 스타일(`tableStyleId`) 정의가 파일에 없음, 세로 쓰기 칸, 300칸 초과, 그림·무늬 채우기 칸, 그라데이션 테두리, 대각선 테두리, 행·열 정보 이상, 오른쪽부터 쓰는 표, 돌리거나 뒤집은 그룹 안 표 |
+| `chart` · `smartart` · `ole` | graphicFrame 종류 |
 | `group` | 자식 하나라도 못 받는 그룹(그룹째 배경) |
 | `covered` | (3차부터 안 씀 — 못 바꾼 도형도 겹침 순서 자리의 그림 요소라 덮인 요소를 배경으로 보낼 일이 없다) |
 | `other` | 그 밖(AlternateContent·잉크 등) 또는 읽다 난 예외 |
@@ -131,6 +133,33 @@ ppt_tool layout <pptx|ppt 경로> <작업 폴더>
 
 공통: `id` = 16자리 hex, `rect` = `[x, y, w, h]` 16:9 캔버스 비율(소수 5자리). 16:9 가 아니면 가운데로 옮긴 좌표다.
 글자·두께 단위 = **540pt 기준 pt** = 원본 pt × 540 / 캔버스 높이(pt). 13.333×7.5in 는 ×1, 10×5.625in 는 ×1.333, 10×7.5in(4:3) 는 ×1.
+
+### 표 `type: "table"` — 표 하나가 요소 하나
+
+```jsonc
+{"type":"table","id":"16자리 hex","rect":[x,y,w,h],
+ "cols":[168,250,250],"rows":[62,62],
+ "cells":[{"r":0,"c":0,"rs":2,"cs":2,"fill":"#145338"|null,"fill_alpha":0.5,"fill_grad":{…},
+           "text":"1조","font_size":15.8,"color":"#F8E3A3","bold":true,"align":"left|center|right",
+           "font_family":"맑은 고딕","rich":"Delta ops JSON 문자열","valign":"top|middle|bottom","inset":[5,2,5,2]}],
+ "lines":[{"h":1,"from":0,"to":3,"stroke":"#FFFFFF","stroke_width":1,"dash":"dash"}]}
+```
+
+- `cols`·`rows`: 양수 비율(열 너비·행 높이). 실제 크기는 `rect` × 비율 / 합. 가져오기는 1920x1080 픽셀 정수로 내고 `rect` 도 픽셀에 맞춘다 —
+  **그릴 때도 칸 경계를 픽셀로 반올림**한다(맞닿은 칸 사이로 배경이 비치지 않게).
+- `cells`: 행 → 열 순서. `r`·`c` 는 0부터, `rs`·`cs`(덮는 행·열 수)는 1이면 키 없음. 합친 칸에 가려진 자리는 싣지 않는다. 읽을 때 없는 자리는 투명한 빈 칸.
+  - `fill` 은 늘 쓴다(`null` = 채우기 없음). 나머지는 아래 도형과 같은 키·단위이고 **도형 기본값이면 키 없음**:
+    `text` "" · `font_size` 40 · `color` "#000000" · `bold` false · `align` "center" · `font_family` "Pretendard" · `valign` "middle" · `fill_alpha` 1 · `inset` [7.2,3.6,7.2,3.6].
+    `rich`·`fill_grad` 는 있을 때만.
+  - 빈 칸도 글 서식·`inset` 을 싣는다(그 칸에 글을 쓰면 원본 서식). 크기는 `endParaRPr` → 표 스타일 → 프레젠테이션 기본, 없으면 18pt.
+  - 채우기 없는 칸의 여백도 `inset` 이다(글 상자처럼 `rect` 를 줄이지 않는다).
+- `lines`: 칸 위에 순서대로 그리는 테두리. 가로선은 `h`, 세로선은 `v` = 경계 번호(0 = 맨 위·왼쪽, 끝 = 행·열 수) 중 하나만. `from`~`to` = 지나는 칸 범위(`to` 는 안 듦).
+  선 두께의 가운데가 경계에 온다(도형 `line` 과 같다). `dash` 는 있을 때만. 선이 없으면 `lines` 키 없음.
+- 공통 키 `appear`·`disappear`·`anim_in`·`anim_out` 은 표째 붙는다. `rot` 은 없다.
+- 가져오기 규칙: 맞닿은 칸 사이 테두리는 하나(직접 서식 > 표 스타일, 같으면 보이는·굵은 쪽), 이어지는 같은 선은 합친다.
+  표 스타일 순서는 `wholeTbl` < 줄무늬 < 첫/끝 열 < 첫/끝 행 < 모서리 칸 < 칸 직접 서식(`tblPr` 스위치 `firstRow`·`bandRow` …를 따른다).
+- 행 높이 = `h` 와 '줄 수 × 글자 크기 × 1.2 + 위아래 여백' 중 큰 값. 감기는 줄은 낱말째(하이픈·빗금 뒤, 여는 괄호 앞에서도 끊음) 이 PC 에 깔린 그 글꼴 폭으로 세고, 없는 글꼴은 Pretendard 폭(한글 0.94em)이라 한 줄 어긋날 수 있다. 문단에 직접 정한 줄 간격(`lnSpc`)도 곱한다.
+- 그룹 배율은 열·행 크기에만 곱한다(글자·여백은 그대로). 돌리거나 뒤집은 그룹 안 표는 그림(`dropped.table`).
 
 ### 글 상자 `type: "text"` — 채우기·테두리가 없는 도형의 글(모양 상관없음)·자리표시자 글
 
@@ -161,7 +190,7 @@ ppt_tool layout <pptx|ppt 경로> <작업 폴더>
 - 선(`line`, `straightConnector1`): `rect` 의 대각선, **높이나 너비가 0** 일 수 있다(가로선) — Dart `clampFlatRect` 가 받는다. 끝(tailEnd)에 머리가 있으면 `arrow`,
   시작(headEnd)에만 있으면 `flip_h`·`flip_v` 를 뒤집은 `arrow`. 선의 글 칸은 기본값.
 - 글 없는 도형의 글 칸은 Dart 도형 기본값(검정 40 가운데 Pretendard).
-- 도형 안 글의 안쪽 여백은 앱 고정값(`textInsetH/V`)을 쓴다 — 원본 여백이 다르면 조금 어긋난다.
+- 선택 키 `"inset":[왼, 위, 오른, 아래]`(540pt 기준 pt, 소수 첫째 자리, 음수는 0, 그룹 배율은 안 탐) = 안쪽 여백(`bodyPr` `lIns`…). `geom` 도 같다. 글이 있고 앱 기본 `[7.2,3.6,7.2,3.6]` 과 다를 때만 쓴다. 글 상자(`text`)는 여백을 뺀 `rect` 로 낸다.
 
 ### 특수 모양 `type: "geom"` — 채우기나 테두리가 있는 그 밖의 프리셋(말풍선·구름·별 …)·custGeom (2026-12, `planning/ppt-element-import/`)
 
@@ -211,5 +240,5 @@ ppt_tool layout <pptx|ppt 경로> <작업 폴더>
 
 - 요소는 늘 배경 그림 **위**에 그려진다. 2차까지는 배경으로 남는 도형에 덮인 그림·도형을 `covered` 로 같이 배경에 넣었다.
   3차부터는 못 바꾼 도형을 A판·B판 차이로 잘라 낸 투명 그림 요소(`type: image`)로 그 겹침 자리에 둔다(`plan-phase3.md` 구현 메모). 배경에는 슬라이드 배경·레이아웃·동영상만 남는다.
-- `PageElement.fromJson` 이 `clampRect`(w·h 0.02~2, 5% 이상 보이게)로 자리를 고친다 — 아주 작은 글 상자는 0.02 로 커진다.
+- `PageElement.fromJson` 이 `clampRect`(최대 2, 5% 이상 보이게)로 자리를 고친다. 아주 작은 w·h 는 그대로 둔다 — 2% 하한은 편집 창에서 크기를 조절할 때만.
 - 배경 PNG 는 이미 검정 여백까지 그린 1920x1080 이라 `SlideBackground.color` 는 무엇이든 보이지 않는다.

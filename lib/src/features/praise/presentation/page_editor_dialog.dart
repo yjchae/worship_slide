@@ -24,6 +24,7 @@ import 'page_anim_preview.dart';
 import 'page_canvas.dart';
 import 'page_editor_ribbon.dart';
 import 'page_rich_text.dart';
+import 'page_table_ops.dart';
 import 'page_template_dialog.dart';
 import 'page_text_editor.dart';
 import 'style_fields.dart';
@@ -64,6 +65,30 @@ PageTextElement newTextBox(
           align: from.align,
           fontFamily: from.fontFamily,
         );
+}
+
+/// '표 ▾' 로 넣을 새 표: 가운데, 슬라이드 폭 80%. 어떤 배경에서도 보이게 흰 칸·검정 글·회색 1pt 테두리.
+@visibleForTesting
+PageTableElement newTable(int rows, int cols) {
+  const width = 0.8;
+  final height = math.min(0.1 * rows, 0.8);
+  const box = PageShapeElement(
+    id: '',
+    rect: Rect.fromLTWH(0, 0, 1, 1),
+    kind: PageShapeKind.rect,
+    fontSize: 24,
+  );
+  final table = PageTableElement(
+    id: PageElement.newId(),
+    rect: Rect.fromLTWH((1 - width) / 2, (1 - height) / 2, width, height),
+    cols: List.filled(cols, 1),
+    rows: List.filled(rows, 1),
+    cells: [
+      for (var r = 0; r < rows; r++)
+        for (var c = 0; c < cols; c++) (r: r, c: c, rs: 1, cs: 1, box: box),
+    ],
+  );
+  return table.copyWith(lines: table.gridLines(const Color(0xFF9E9E9E), 1));
 }
 
 /// '도형 ▾' 로 넣을 새 도형: 가운데 기본 크기(선·화살표는 가로선). 고른(없으면 마지막) 도형의
@@ -147,7 +172,10 @@ PageShapeElement drawnShape(
   final end = from + d;
   if (base.kind.isLine) return base.withLinePoints(from, end);
   return base.copyWith(
-    rect: base.fitRect(Rect.fromPoints(from, end)),
+    rect: PageElement.clampRect(
+      Rect.fromPoints(from, end),
+      min: PageElement.minDragSize,
+    ),
     // 연결선은 끈 방향대로(시작 = 누른 자리). 면 도형은 뒤집지 않는다.
     flipH: line ? from.dx > end.dx : base.flipH,
     flipV: line ? from.dy > end.dy : base.flipV,
@@ -211,7 +239,9 @@ PageShapeElement changeShape(PageShapeElement e, Object tool) {
   // 선은 높이 0 상자·회전 없음, 연결선은 최소 크기 상자 — 새 모양 규칙으로 다시 맞춘다
   // (가로선 → 연결선이 0 높이로 안 보이거나, 회전된 연결선 → 선이 저장 뒤 튀지 않게).
   return changed.copyWith(
-    rect: changed.fitRect(changed.rect),
+    rect: e.kind.isLine && !changed.kind.isLine
+        ? PageElement.clampRect(changed.rect, min: PageElement.minDragSize)
+        : changed.fitRect(changed.rect),
     rot: changed.kind.isLine ? 0 : null,
   );
 }
@@ -340,9 +370,9 @@ List<PageElement> alignPageElements(
   ];
 }
 
-/// 이름 칸을 비웠을 때 쓰는 이름: 첫 글 상자(도형 안 글 포함) 첫 줄 → '슬라이드 편집 페이지'.
+/// 이름 칸을 비웠을 때 쓰는 이름: 첫 글 상자(도형 안·표 칸 글 포함) 첫 줄 → '슬라이드 편집 페이지'.
 String pageAutoName(List<PageElement> elements) {
-  for (final e in elements) {
+  for (final e in flatElements(elements)) {
     if (e is PageTextElement) {
       final line = e.text
           .split('\n')
@@ -428,6 +458,7 @@ enum PageHandle {
 
 /// [start] 를 [handle] 로 [delta](슬라이드 비율)만큼 끈 결과. 반대쪽 변·모서리는 그대로다.
 /// [keepAspect] 면(모서리일 때만) [start] 의 비율을 지킨다. 마지막에 [PageElement.clampRect].
+/// 하한은 [PageElement.minDragSize], 이미 더 작으면 [start] 크기(잡는 순간 커지지 않게).
 @visibleForTesting
 Rect resizePageRect(
   Rect start,
@@ -435,12 +466,13 @@ Rect resizePageRect(
   Offset delta, {
   bool keepAspect = false,
 }) {
-  const min = PageElement.minSize;
+  final minW = math.min(PageElement.minDragSize, start.width);
+  final minH = math.min(PageElement.minDragSize, start.height);
   var l = start.left, t = start.top, r = start.right, b = start.bottom;
-  if (handle.movesLeft) l = math.min(l + delta.dx, r - min);
-  if (handle.movesRight) r = math.max(r + delta.dx, l + min);
-  if (handle.movesTop) t = math.min(t + delta.dy, b - min);
-  if (handle.movesBottom) b = math.max(b + delta.dy, t + min);
+  if (handle.movesLeft) l = math.min(l + delta.dx, r - minW);
+  if (handle.movesRight) r = math.max(r + delta.dx, l + minW);
+  if (handle.movesTop) t = math.min(t + delta.dy, b - minH);
+  if (handle.movesBottom) b = math.max(b + delta.dy, t + minH);
   if (keepAspect && handle.isCorner && start.height > 0) {
     final ratio = start.width / start.height;
     var w = r - l, h = b - t;
@@ -450,8 +482,8 @@ Rect resizePageRect(
     } else {
       w = h * ratio;
     }
-    if (w < min) (w, h) = (min, min / ratio);
-    if (h < min) (w, h) = (min * ratio, min);
+    if (w < minW) (w, h) = (minW, minW / ratio);
+    if (h < minH) (w, h) = (minH * ratio, minH);
     if (handle.movesLeft) {
       l = r - w;
     } else {
@@ -465,6 +497,163 @@ Rect resizePageRect(
   }
   return PageElement.clampRect(Rect.fromLTRB(l, t, r, b));
 }
+
+/// 손잡이(20px) 사이에 요소를 잡아 옮길 자리가 남는 가장 짧은 길이(화면 px).
+const double _handleRoom = 36;
+
+/// 표를 [rect] 크기로. 열·행 비율은 그대로, 글자 크기도 그대로라 글보다 낮아지는 행만 글 높이에서 멈춘다.
+/// [keepBottom] = 위 변을 끄는 중(아래 변 고정). 자리만 옮기면 행 높이를 건드리지 않는다.
+@visibleForTesting
+PageTableElement resizeTable(
+  PageTableElement t,
+  Rect rect, {
+  bool keepBottom = false,
+}) {
+  final next = t.copyWith(rect: rect);
+  final moved =
+      (rect.width - t.rect.width).abs() < 1e-6 &&
+      (rect.height - t.rect.height).abs() < 1e-6;
+  return moved ? next : fitTableRows(next, keepBottom: keepBottom);
+}
+
+/// 표의 칸 경계 하나. [row] = 행 경계(위 행의 높이), 아니면 열 경계(양옆 열). [at] = 경계 번호(1부터).
+typedef PageTableEdge = ({bool row, int at});
+
+/// [p](1920x1080 px)에서 잡히는 경계. [scale] = 화면 px / 1920 px. 화면에서 경계 양쪽 4px(좁은 칸은 2px 까지),
+/// 합친 칸 안쪽·맨 위·왼쪽·오른쪽 변은 안 잡힌다. 표가 아주 작으면 옮기기만 되게 경계를 끈다.
+@visibleForTesting
+PageTableEdge? tableEdgeAt(PageTableElement t, Offset p, double scale) {
+  PageTableEdge? best;
+  var nearest = double.infinity;
+  // 열을 먼저 봐서 거리가 같으면 열.
+  for (final row in [false, true]) {
+    final edges = row ? t.ys : t.xs;
+    if ((edges.last - edges.first) * scale < _handleRoom) continue;
+    final v = row ? p.dy : p.dx;
+    final k = row
+        ? PageTableElement.indexAt(t.xs, p.dx)
+        : PageTableElement.indexAt(t.ys, p.dy);
+    final last = edges.length - 1;
+    for (var at = 1; at <= (row ? last : last - 1); at++) {
+      final d = v - edges[at];
+      if (at == last && d > 0) continue;
+      final side = d <= 0 ? at - 1 : at;
+      final reach =
+          ((edges[side + 1] - edges[side]) * scale / 4).clamp(2.0, 4.0) / scale;
+      if (d.abs() > reach || d.abs() >= nearest) continue;
+      if (t.insideMerged(row: row, at: at, k: k)) continue;
+      nearest = d.abs();
+      best = (row: row, at: at);
+    }
+  }
+  return best;
+}
+
+/// 경계를 [delta](1920x1080 px)만큼 끈 표. 열 = 양옆 두 열만 나눠 갖고(표 폭 그대로) 좁아져 글이 넘치는 행은 늘린다.
+/// 행 = 그 행과 표 높이만, 글 높이에서 멈춘다. 끄는 동안 늘 시작한 표에서 다시 계산한다.
+@visibleForTesting
+PageTableElement dragTableEdge(
+  PageTableElement t,
+  PageTableEdge edge,
+  double delta,
+) {
+  final i = edge.at - 1;
+  if (delta == 0) return t;
+  if (edge.row) {
+    final heights = t.rowHeights;
+    var least = 1.0;
+    for (final cell in t.cells) {
+      if (i < cell.r || i >= cell.r + cell.rs) continue;
+      final others = [
+        for (var r = cell.r; r < cell.r + cell.rs; r++)
+          if (r != i) heights[r],
+      ].fold(0.0, (a, b) => a + b);
+      least = math.max(least, tableCellNeed(t, cell) - others);
+    }
+    heights[i] = math.max(least, (heights[i] + delta).roundToDouble());
+    return t.withSizes(heights: heights);
+  }
+  final widths = t.colWidths;
+  const floor = PageElement.minDragSize * PageTableElement.pxWidth;
+  double slack(double w) => w - math.min(w, floor.ceilToDouble());
+  final d = delta
+      .clamp(-slack(widths[i]), slack(widths[i + 1]))
+      .roundToDouble();
+  if (d == 0) return t;
+  widths[i] += d;
+  widths[i + 1] -= d;
+  bool covers(PageTableCell cell, int c) => cell.c <= c && c < cell.c + cell.cs;
+  return fitTableRows(
+    t.withSizes(widths: widths),
+    where: (cell) => covers(cell, i) != covers(cell, i + 1),
+  );
+}
+
+/// 리본 도형 서식 하나를 표에 적용한다. [range] 가 있으면 그 칸들만(테두리는 [strokeTableRange]), 없으면 모든 칸.
+/// 표 전체의 테두리 색은 있는 선만 바꾸고, 하나도 없으면 모든 경계·바깥 변에 1pt 로 만든다.
+@visibleForTesting
+PageTableElement applyTableFormat(
+  PageTableElement t,
+  String key,
+  Object? value, {
+  PageTableRange? range,
+}) {
+  PageTableLine line(PageTableLine l, {Color? stroke, double? width}) => (
+    row: l.row,
+    at: l.at,
+    from: l.from,
+    to: l.to,
+    stroke: stroke ?? l.stroke,
+    width: width ?? l.width,
+    dash: l.dash,
+  );
+  switch (key) {
+    case 'stroke' || 'stroke_width' when range != null:
+      return strokeTableRange(t, range, key, value);
+    case 'stroke' when value == null:
+      return t.copyWith(lines: const []);
+    case 'stroke':
+      final color = value as Color;
+      return t.copyWith(
+        lines: t.lines.isEmpty
+            ? t.gridLines(color, 1)
+            : [for (final l in t.lines) line(l, stroke: color)],
+      );
+    case 'stroke_width':
+      final width = (value as double).clamp(
+        0.0,
+        PageShapeElement.maxStrokeWidth,
+      );
+      return t.copyWith(
+        lines: [for (final l in t.lines) line(l, width: width)],
+      );
+    case 'fill' || 'fill_alpha' || 'gradient' || 'gradient_end' || 'valign':
+      return t.mapCells(
+        (box) => applyShapeFormat(box, key, value),
+        where: (c) =>
+            inTableRange(range, c) &&
+            (key != 'fill_alpha' || c.box.fill != null),
+      );
+    default:
+      return t;
+  }
+}
+
+/// 표를 칸·테두리 도형으로 나눈다(그림은 그대로). 글도 채우기도 없는 칸은 안 만든다.
+/// 클릭 순서는 도형마다 옮기고 움직이는 효과는 뺀다.
+@visibleForTesting
+List<PageShapeElement> splitTable(PageTableElement t) => [
+  for (final part in t.parts)
+    if (part.kind.isLine ||
+        part.fill != null ||
+        part.gradient != null ||
+        part.text.trim().isNotEmpty)
+      part.copyWith(
+        id: PageElement.newId(),
+        appear: t.appear,
+        disappear: t.disappear,
+      ),
+];
 
 /// 새 그림 자리: 원래 비율, 슬라이드의 60% 안(키우지는 않음), 가운데에서 [index]×3% 오른쪽 아래.
 @visibleForTesting
@@ -684,6 +873,27 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
   /// 끄는 요소들의 시작 자리와 누적 이동(px 이 아니라 비율).
   Map<String, Rect>? _dragStarts;
   Rect? _resizeStart;
+  PageTableElement? _resizeTable;
+
+  /// 표의 마지막으로 편집한 칸 id(Enter·F2 로 돌아갈 자리).
+  String? _lastCell;
+
+  /// 고른 칸들의 두 모서리(행, 열) — 처음 누른 칸과 마지막에 누르거나 끈 칸. null 이면 칸을 안 골랐다.
+  (int, int)? _cellAnchor;
+  (int, int)? _cellHead;
+
+  /// 칸 범위를 끌어서 고르는 중(고른 칸이 있을 때 표 안 끌기).
+  bool _cellDrag = false;
+
+  /// 칸 글 편집 중에 표를 누른 칸 — 다른 칸까지 끌면 칸 고르기가 된다.
+  (int, int)? _editPress;
+
+  /// 표를 누르기 전에 이미 그 표만 골라져 있었는지 — 그때만 칸 경계를 끈다.
+  bool _pressedSelected = false;
+
+  /// 마우스가 올라간 칸 경계(고른 표)와 끄는 중인 경계(시작한 표에서 늘 다시 계산).
+  PageTableEdge? _hoverEdge;
+  ({PageTableEdge edge, PageTableElement start})? _edgeDrag;
 
   /// 회전 손잡이를 누른 때 손잡이 칸의 왼쪽 위(캔버스 좌표) — 끄는 동안 포인터 자리 = 이것 + localPosition.
   Offset? _rotateOrigin;
@@ -821,8 +1031,135 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
   /// 이 판이 모르는 요소는 고를 수 없다(그리지도 않는다).
   static bool _selectable(PageElement e) => e is! PageUnknownElement;
 
-  PageElement? _byId(String? id) =>
-      id == null ? null : _elements.where((e) => e.id == id).firstOrNull;
+  /// 요소, 또는 표의 칸(편집 중인 칸은 제자리에 놓인 사각형 도형으로 — 글·서식이 도형과 같은 길을 쓴다).
+  PageElement? _byId(String? id) {
+    if (id == null) return null;
+    for (final e in _elements) {
+      if (e.id == id) return e;
+      if (e is PageTableElement) {
+        if (e.cellById(id) case final cell?) return e.cellShape(cell);
+      }
+    }
+    return null;
+  }
+
+  /// 칸을 편집 중인 표.
+  PageTableElement? get _editingTable => switch (_selected) {
+    final PageTableElement t when _editingId != null => t,
+    _ => null,
+  };
+
+  /// 고른 칸 범위. 표 하나만 골랐고 칸을 골랐을 때만(되돌리기로 표가 작아졌으면 없음).
+  PageTableRange? get _cellRange {
+    final a = _cellAnchor, b = _cellHead;
+    final t = _selected;
+    if (a == null || b == null || t is! PageTableElement) return null;
+    if (math.max(a.$1, b.$1) >= t.rows.length ||
+        math.max(a.$2, b.$2) >= t.cols.length) {
+      return null;
+    }
+    return tableRange(t, a, b);
+  }
+
+  /// 서식·행·열 버튼이 다루는 칸: 고른 칸, 없으면 편집 중인 칸. null 이면 표 전체.
+  PageTableRange? get _targetRange {
+    if (_cellRange case final range?) return range;
+    final t = _editingTable;
+    final cell = t?.cellById(_editingId);
+    return cell == null
+        ? null
+        : tableRange(t!, (cell.r, cell.c), (cell.r, cell.c));
+  }
+
+  void _pickCells((int, int)? anchor, [(int, int)? head]) => setState(() {
+    _cellAnchor = anchor;
+    _cellHead = head ?? anchor;
+  });
+
+  /// 표 안 자리 [p](1920x1080 px)의 칸.
+  static (int, int) _cellAt(PageTableElement t, Offset p) {
+    final cell = t.cellAtPoint(p);
+    return (cell.r, cell.c);
+  }
+
+  /// 방향키: 고른 칸을 옆 칸으로([extend] = Shift, 범위를 늘리거나 줄인다).
+  void _moveCell(PageTableElement t, int dr, int dc, {required bool extend}) {
+    final (r, c) = _cellHead!;
+    final cell = t.cellAt(r, c);
+    int step(int v, int start, int span, int d, int n) =>
+        (d > 0 ? start + span : (d < 0 ? start - 1 : v)).clamp(0, n - 1);
+    final head = (
+      step(r, cell.r, cell.rs, dr, t.rows.length),
+      step(c, cell.c, cell.cs, dc, t.cols.length),
+    );
+    _pickCells(extend ? _cellAnchor : head, head);
+  }
+
+  /// 고른 칸들의 글을 지운다(서식은 남는다).
+  void _clearCells(PageTableElement t, PageTableRange range) {
+    if (!t.cells.any((c) => inTableRange(range, c) && c.box.text.isNotEmpty)) {
+      return;
+    }
+    _editSession = false;
+    _replace(
+      t.mapCells(
+        (box) => box.copyWith(text: '', rich: null),
+        where: (c) => inTableRange(range, c),
+      ),
+    );
+  }
+
+  /// 표 모양 바꾸기(행·열·합치기) 하나 = 되돌리기 하나. 끝나면 [from]~[to] 칸을 골라 둔다.
+  void _changeTable(PageTableElement next, (int, int) from, (int, int) to) {
+    _exitEdit();
+    _editSession = false;
+    _replace(next);
+    (int, int) inside((int, int) v) => (
+      v.$1.clamp(0, next.rows.length - 1),
+      v.$2.clamp(0, next.cols.length - 1),
+    );
+    _pickCells(inside(from), inside(to));
+    _canvasFocus.requestFocus();
+  }
+
+  void _insertLines({required bool row, required bool after}) {
+    final t = _selected, g = _targetRange;
+    if (t is! PageTableElement || g == null) return;
+    final next = insertTableLines(t, g, row: row, after: after);
+    if (next == null) {
+      _showMessage('표는 칸 $maxTableCells개까지 만들 수 있습니다.', autoClear: true);
+      return;
+    }
+    // 새로 넣은 행·열 전체를 골라 둔다.
+    if (row) {
+      final at = after ? g.rEnd : g.r;
+      _changeTable(next, (at, 0), (at + g.rEnd - g.r - 1, t.cols.length - 1));
+    } else {
+      final at = after ? g.cEnd : g.c;
+      _changeTable(next, (0, at), (t.rows.length - 1, at + g.cEnd - g.c - 1));
+    }
+  }
+
+  void _deleteLines({required bool row}) {
+    final t = _selected, g = _targetRange;
+    if (t is! PageTableElement || g == null) return;
+    final next = deleteTableLines(t, g, row: row);
+    if (next == null) {
+      _delete(); // 모든 행·열을 지우면 표도 없다
+      return;
+    }
+    _changeTable(next, (g.r, g.c), (g.r, g.c));
+  }
+
+  void _mergeCells({required bool split}) {
+    final t = _selected, g = _targetRange;
+    if (t is! PageTableElement || g == null) return;
+    _changeTable(
+      split ? splitTableRange(t, g) : mergeTableRange(t, g),
+      (g.r, g.c),
+      (g.rEnd - 1, g.cEnd - 1),
+    );
+  }
 
   String? get _selectedId => _selection.length == 1 ? _selection.single : null;
 
@@ -853,9 +1190,22 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     setState(() => _elements = next);
   }
 
+  /// 요소를 바꾼다. 표의 칸([_byId] 가 준 것)이면 그 칸에 되돌려 넣고, 글이 넘치면 그 행을 늘린다.
   void _replace(PageElement element, {bool record = true}) => _commit([
-    for (final e in _elements) e.id == element.id ? element : e,
+    for (final e in _elements)
+      if (e.id == element.id)
+        element
+      else if (e is PageTableElement && element is PageShapeElement)
+        _withCell(e, element)
+      else
+        e,
   ], record: record);
+
+  static PageTableElement _withCell(PageTableElement t, PageShapeElement part) {
+    if (t.cellById(part.id) == null) return t;
+    bool same(PageTableCell c) => t.cellId(c) == part.id;
+    return fitTableRows(t.mapCells((_) => part, where: same), where: same);
+  }
 
   /// 글 편집·위치 칸처럼 연달아 바뀌는 값: 묶음 첫 변경에만 기록한다.
   void _replaceInSession(PageElement element) {
@@ -870,38 +1220,53 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
       _exitEdit(focusCanvas: false);
     }
     _editSession = false;
+    _cellAnchor = _cellHead = null;
     setState(() => _selection = next);
   }
 
   // ── 캔버스 안 글 편집 ───────────────────────────────────────────────
 
   /// 고른 글 상자 하나를 그 자리에서 편집한다. 커서는 [at](화면 좌표)이 있으면 그 자리, 아니면 글 끝.
-  void _startEdit({Offset? at, bool selectAll = false, bool inInit = false}) {
-    final e = _selected;
+  /// 표를 골랐으면 [cell](칸 id, 없으면 마지막에 편집한 칸, 그것도 없으면 첫 칸)을 편집한다.
+  void _startEdit({
+    String? cell,
+    Offset? at,
+    bool selectAll = false,
+    bool inInit = false,
+  }) {
+    var e = _selected;
+    if (e is PageTableElement) {
+      final picked = e.cellById(cell) ?? e.cellById(_lastCell) ?? e.cells.first;
+      _lastCell = e.cellId(picked);
+      e = e.cellShape(picked);
+    }
     if (e is! PageTextElement || !e.holdsText) return;
+    final id = e.id;
+    _cellAnchor = _cellHead = null;
     // 편집 하나(시작~끝) = 창 되돌리기 한 묶음. 편집 중 ⌘Z 는 Quill 의 글자 단위 되돌리기다.
     _editSession = false;
     _syncingQuill = true;
     try {
       // fromJson: insert 로 만들면 그 삽입이 Quill undo 기록에 남아 ⌘Z 가 글을 지운다.
       _quill.document = pageEditorDocument(e);
+      // 고르기까지 묶어 막는다: 칸에서 칸으로 옮길 때 _editingId 는 아직 앞 칸이라 새 칸 글이 앞 칸에 담긴다.
+      _quill.updateSelection(
+        TextSelection(
+          baseOffset: selectAll ? 0 : _quill.document.length - 1,
+          extentOffset: _quill.document.length - 1,
+        ),
+        ChangeSource.local,
+      );
     } finally {
       _syncingQuill = false;
     }
-    final end = _quill.document.length - 1;
-    _quill.updateSelection(
-      selectAll
-          ? TextSelection(baseOffset: 0, extentOffset: end)
-          : TextSelection.collapsed(offset: end),
-      ChangeSource.local,
-    );
     if (inInit) {
-      _editingId = e.id;
+      _editingId = id;
     } else {
-      setState(() => _editingId = e.id);
+      setState(() => _editingId = id);
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _editingId != e.id) return;
+      if (!mounted || _editingId != id) return;
       _textFocus.requestFocus();
       if (at != null) {
         _editorKey.currentState?.renderEditor.selectPositionAt(
@@ -910,6 +1275,16 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
         );
       }
     });
+  }
+
+  /// 칸 편집 중 Tab·Shift+Tab: 다음·이전 칸(합친 칸은 한 번만). 처음·마지막 칸에서는 그대로 있는다.
+  void _tabCell(bool back) {
+    final t = _editingTable;
+    if (t == null) return;
+    final i = t.cells.indexWhere((c) => t.cellId(c) == _editingId);
+    final next = i + (back ? -1 : 1);
+    if (i < 0 || next < 0 || next >= t.cells.length) return;
+    _startEdit(cell: t.cellId(t.cells[next]), selectAll: true);
   }
 
   /// 편집을 끝낸다(상자는 고른 채).
@@ -1006,18 +1381,31 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
         [list is String ? list : null],
       );
     }
-    final boxes = _selectedElements.whereType<PageTextElement>().where(
-      (e) => e.holdsText,
-    );
+    final range = _cellRange;
+    final boxes = flatElements([
+      for (final e in _selectedElements)
+        if (e is PageTableElement && range != null)
+          ...e.cells.where((c) => inTableRange(range, c)).map(e.cellShape)
+        else
+          e,
+    ]).whereType<PageTextElement>().where((e) => e.holdsText);
     return boxes.isEmpty ? null : pageBoxFormat(boxes);
   }
 
   /// 리본 줄 2 앞의 도형 서식: 고른 것 중 도형이 있고 글 상자가 없을 때(둘 다면 글자 서식만).
+  /// 표는 하나만 골랐을 때(편집 중이면 그 칸만).
   PageShapeFormat? get _shapeFormat {
+    if (_selected case final PageTableElement t) {
+      return _tableFormat(t, _targetRange);
+    }
     final picked = _selectedElements;
     final shapes = picked.whereType<PageShapeElement>();
     if (shapes.isEmpty ||
-        picked.any((e) => e is PageTextElement && e is! PageShapeElement)) {
+        picked.any(
+          (e) =>
+              e is PageTableElement ||
+              e is PageTextElement && e is! PageShapeElement,
+        )) {
       return null;
     }
     final s = shapes.first;
@@ -1034,6 +1422,52 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
       openLine: shapes.every((e) => e.isOpenLine),
       headEnd: s.headEnd,
       tailEnd: s.effectiveTail,
+      table: null,
+    );
+  }
+
+  /// 표(또는 고른 칸들 [range])의 서식. 칸마다 다른 값은 `mixed` 에 담는다.
+  static PageShapeFormat _tableFormat(
+    PageTableElement t,
+    PageTableRange? range,
+  ) {
+    final boxes = [
+      for (final c in t.cells)
+        if (inTableRange(range, c)) c.box,
+    ];
+    final strokes = range == null
+        ? [for (final l in t.lines) (stroke: l.stroke, width: l.width)]
+        : [
+            for (final s in tableRangeStrokes(t, range))
+              (stroke: s.stroke, width: s.width),
+          ];
+    final filled = boxes.where((b) => b.fill != null);
+    final first = filled.firstOrNull ?? boxes.first;
+    final line = strokes.firstOrNull;
+    bool differ<T>(Iterable<T> values) => values.toSet().length > 1;
+    return (
+      fill: first.fill,
+      fillAlpha: first.fillAlpha,
+      stroke: line?.stroke,
+      strokeWidth: line?.width ?? 1,
+      valign: boxes.first.valign,
+      holdsText: true,
+      gradient: boxes.map((b) => b.gradient).nonNulls.firstOrNull,
+      dash: null,
+      shadow: false,
+      openLine: false,
+      headEnd: PageLineEnd.none,
+      tailEnd: PageLineEnd.none,
+      table: (
+        cell: range != null,
+        mixed: {
+          if (differ(boxes.map((b) => b.fill))) 'fill',
+          if (differ(filled.map((b) => b.fillAlpha))) 'fill_alpha',
+          if (differ(boxes.map((b) => b.valign))) 'valign',
+          if (differ(strokes.map((l) => l.stroke))) 'stroke',
+          if (differ(strokes.map((l) => l.width))) 'stroke_width',
+        },
+      ),
     );
   }
 
@@ -1047,9 +1481,14 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     _editSession = key == 'fill_alpha';
     final next = [
       for (final e in _elements)
-        e is PageShapeElement && _selection.contains(e.id)
-            ? applyShapeFormat(e, key, value)
-            : e,
+        if (!_selection.contains(e.id))
+          e
+        else if (e is PageShapeElement)
+          applyShapeFormat(e, key, value)
+        else if (e is PageTableElement)
+          applyTableFormat(e, key, value, range: _targetRange)
+        else
+          e,
     ];
     if (!listEquals(next, _elements)) _commit(next, record: record);
   }
@@ -1060,15 +1499,25 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
       _formatInEditor(key, value);
       return;
     }
-    if (!_selectedElements.any((e) => e is PageTextElement && e.holdsText)) {
-      return;
-    }
+    if (_ribbonFormat == null) return;
     _editSession = false;
+    final range = _cellRange;
     _commit([
       for (final e in _elements)
-        e is PageTextElement && e.holdsText && _selection.contains(e.id)
-            ? applyBoxFormat(e, key, value)
-            : e,
+        if (!_selection.contains(e.id))
+          e
+        else if (e is PageTextElement && e.holdsText)
+          applyBoxFormat(e, key, value)
+        else if (e is PageTableElement)
+          fitTableRows(
+            e.mapCells(
+              (box) => applyBoxFormat(box, key, value) as PageShapeElement,
+              where: (c) => inTableRange(range, c),
+            ),
+            where: (c) => inTableRange(range, c),
+          )
+        else
+          e,
     ]);
   }
 
@@ -1267,6 +1716,14 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     _startEdit();
   }
 
+  /// 새 표를 넣고 첫 칸부터 바로 편집한다(Tab = 다음 칸).
+  void _addTable(int rows, int cols) {
+    final table = newTable(rows, cols);
+    _commit([..._elements, table]);
+    _select([table.id]);
+    _startEdit();
+  }
+
   /// 새 도형을 가운데에 넣고 고른다(글은 더블클릭·Enter 로).
   /// '도형 ▾' 에서 고름 → 끌어서 그리기. 끌면 그 크기로, 누르면 기본 크기로 그 자리에, Enter = 가운데, Esc = 취소.
   void _beginDraw(Object tool) {
@@ -1441,6 +1898,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     _editSession = false;
     // 손잡이를 끄는 중에 되돌리면 그 끌기는 끝낸다(남은 움직임이 되돌린 모양을 다시 덮지 않게).
     _adjust = null;
+    _edgeDrag = null;
     setState(() {
       _elements = elements;
       _selection = [
@@ -1455,8 +1913,9 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
       final e = _selected;
       // 선·화살표는 끝점 손잡이로만 크기를 바꾼다.
       if (e == null || (e is PageShapeElement && e.kind.isLine)) return;
+      final rect = resizePageRect(e.rect, PageHandle.bottomRight, delta);
       _replace(
-        e.copyWith(rect: resizePageRect(e.rect, PageHandle.bottomRight, delta)),
+        e is PageTableElement ? resizeTable(e, rect) : e.copyWith(rect: rect),
       );
       return;
     }
@@ -1505,6 +1964,136 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
         else
           e,
     ], record: false);
+  }
+
+  /// 표 덮개 안 자리 [local] → 1920x1080 px(덮개는 작은 표에서 [_grabBox] 만큼 넓다).
+  static Offset _tablePoint(PageTableElement t, Offset local, Size size) {
+    final box = _grabBox(
+      Rect.fromLTWH(
+        t.rect.left * size.width,
+        t.rect.top * size.height,
+        t.rect.width * size.width,
+        t.rect.height * size.height,
+      ),
+    );
+    return (box.topLeft + local) * (PageTableElement.pxWidth / size.width);
+  }
+
+  /// 표 덮개에서 끌기 시작: 미리 골라 둔 표의 칸 경계면 열·행 조절, 아니면 옮기기.
+  void _startTableDrag(PageTableElement t, Offset local, Size size) {
+    final edge = _pressedSelected
+        ? tableEdgeAt(
+            t,
+            _tablePoint(t, local, size),
+            size.width / PageTableElement.pxWidth,
+          )
+        : null;
+    if (edge == null && _cellRange != null) {
+      // 칸을 고른 뒤에는 안쪽 끌기가 칸 범위 고르기다(표 옮기기는 바깥 띠로).
+      _canvasFocus.requestFocus();
+      _cellDrag = true;
+      _pickCells(_cellAt(t, _tablePoint(t, local, size)));
+      return;
+    }
+    if (edge == null) {
+      _startDrag(t);
+      return;
+    }
+    _canvasFocus.requestFocus();
+    _history.record(_elements);
+    _editSession = false;
+    setState(() {
+      _edgeDrag = (edge: edge, start: t);
+      _dragTotal = Offset.zero;
+    });
+  }
+
+  void _updateTableDrag(DragUpdateDetails d, Size size) {
+    if (_cellDrag) {
+      if (_selected case final PageTableElement t) {
+        final head = _cellAt(t, _tablePoint(t, d.localPosition, size));
+        if (head != _cellHead) _pickCells(_cellAnchor, head);
+      }
+      return;
+    }
+    final drag = _edgeDrag;
+    if (drag == null) {
+      _updateDrag(d, size);
+      return;
+    }
+    _dragTotal += d.delta * (PageTableElement.pxWidth / size.width);
+    _replace(
+      dragTableEdge(
+        drag.start,
+        drag.edge,
+        drag.edge.row ? _dragTotal.dy : _dragTotal.dx,
+      ),
+      record: false,
+    );
+  }
+
+  // 칸 글 편집 중 끌기: 누른 칸에서 다른 칸까지 끌면 칸 범위 고르기로 바뀐다(손을 떼면 편집이 끝난다).
+  // 편집기가 끌기를 먼저 받으므로 포인터를 그대로 본다. [at] = 캔버스 px.
+  void _editPointerDown(Offset at, Size size) {
+    final t = _editingTable;
+    final p = at * (PageTableElement.pxWidth / size.width);
+    _editPress =
+        t != null &&
+            Rect.fromLTRB(
+              t.xs.first,
+              t.ys.first,
+              t.xs.last,
+              t.ys.last,
+            ).contains(p)
+        ? _cellAt(t, p)
+        : null;
+  }
+
+  void _editPointerMove(Offset at, Size size) {
+    final t = _editingTable, from = _editPress;
+    if (t == null || from == null) return;
+    final to = _cellAt(t, at * (PageTableElement.pxWidth / size.width));
+    // 다른 칸으로 나갔다가 돌아오면 그 칸 하나를 고른 것이다.
+    if (to == from && _cellAnchor == null) return;
+    if (_cellAnchor != from || _cellHead != to) _pickCells(from, to);
+  }
+
+  void _editPointerUp() {
+    if (_editPress == null) return;
+    _editPress = null;
+    if (_editingTable == null || _cellAnchor == null) return;
+    // Quill 이 끌기·포커스 뒤처리를 다음 프레임에 하므로(사라진 뒤면 예외) 한 프레임 살려 두고 거둔다.
+    final id = _editingId;
+    _canvasFocus.requestFocus();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _editingId == id && _cellAnchor != null) _exitEdit();
+    });
+    setState(() {});
+  }
+
+  void _endTableDrag() {
+    if (_cellDrag) {
+      _cellDrag = false;
+      return;
+    }
+    setState(() => _edgeDrag = null);
+    _endDrag();
+  }
+
+  /// 표를 칸·테두리 도형으로 나눈다(되돌리기 한 번에 표로).
+  void _splitTable(PageTableElement t) {
+    _exitEdit();
+    final shapes = splitTable(t);
+    _commit([
+      for (final e in _elements)
+        if (e.id == t.id) ...shapes else e,
+    ]);
+    _select(shapes.map((e) => e.id));
+    _canvasFocus.requestFocus();
+    _showMessage(
+      '표를 도형 ${shapes.length}개로 나눴습니다. ${_isMac ? '⌘Z' : 'Ctrl+Z'}로 되돌릴 수 있습니다.',
+      autoClear: true,
+    );
   }
 
   void _endDrag() => setState(() {
@@ -1609,10 +2198,16 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
           _replace(e.copyWith(geometry: adjust.start), record: false);
         }
         _history.dropLast();
+      } else if (_edgeDrag case final drag?) {
+        _edgeDrag = null;
+        _replace(drag.start, record: false);
+        _history.dropLast();
       } else if (_editingId != null) {
         _exitEdit();
       } else if (inText) {
         _canvasFocus.requestFocus();
+      } else if (_cellRange != null) {
+        _pickCells(null);
       } else if (_selection.isNotEmpty) {
         _select(const []);
         _canvasFocus.requestFocus();
@@ -1622,6 +2217,36 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
       return KeyEventResult.handled;
     }
     if (inText || !_canvasFocus.hasPrimaryFocus) return KeyEventResult.ignored;
+
+    // 칸을 골랐으면 지우기·방향키·Tab·Enter 는 칸 것이다(표째 지우거나 옮기지 않는다).
+    final range = _cellRange;
+    if (_selected case final PageTableElement t when range != null) {
+      final move = switch (key) {
+        LogicalKeyboardKey.arrowLeft => (0, -1),
+        LogicalKeyboardKey.arrowRight => (0, 1),
+        LogicalKeyboardKey.arrowUp => (-1, 0),
+        LogicalKeyboardKey.arrowDown => (1, 0),
+        _ => null,
+      };
+      if (move != null && !keyboard.isAltPressed) {
+        _moveCell(t, move.$1, move.$2, extend: shift);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.delete ||
+          key == LogicalKeyboardKey.backspace) {
+        if (event is KeyDownEvent) _clearCells(t, range);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.tab) {
+        final i = t.cells.indexOf(t.cellAt(range.r, range.c));
+        final next =
+            t.cells[(i + (shift ? -1 : 1)).clamp(0, t.cells.length - 1)];
+        _pickCells((next.r, next.c));
+        return KeyEventResult.handled;
+      }
+      // Enter·F2·글자 = 고른 첫 칸 편집.
+      _lastCell = t.cellId(t.cellAt(range.r, range.c));
+    }
 
     if (key == LogicalKeyboardKey.delete ||
         key == LogicalKeyboardKey.backspace) {
@@ -1648,7 +2273,9 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
       return KeyEventResult.handled;
     }
     final selected = _selected;
-    final textBox = selected is PageTextElement && selected.holdsText;
+    final textBox =
+        selected is PageTextElement && selected.holdsText ||
+        selected is PageTableElement;
     if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter ||
         key == LogicalKeyboardKey.f2) {
@@ -1812,6 +2439,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                       onPaste: _paste,
                       onAddText: _addTextBox,
                       onPickShape: _beginDraw,
+                      onAddTable: _addTable,
                       alignCount: _selection.length,
                       onAlign: _selection.isEmpty ? null : _align,
                       onDuplicate: _selection.isEmpty ? null : _duplicate,
@@ -1897,20 +2525,47 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
   /// 캔버스 아래 상태 줄.
   String get _statusText {
     final mod = _isMac ? '⌘' : 'Ctrl+';
-    ({int images, int texts, int shapes}) count(List<PageElement> list) => (
+    ({int images, int texts, int shapes, String tables}) count(
+      List<PageElement> list,
+    ) => (
       images: list.whereType<PageImageElement>().length,
       shapes: list.whereType<PageShapeElement>().length,
       texts: list
           .where((e) => e is PageTextElement && e is! PageShapeElement)
           .length,
+      // 표가 있을 때만 보인다.
+      tables: switch (list.whereType<PageTableElement>().length) {
+        0 => '',
+        final n => ' · 표 $n',
+      },
     );
+    if (_edgeDrag case final drag?) {
+      if (_byId(drag.start.id) case final PageTableElement now) {
+        final (:row, :at) = drag.edge;
+        List<double> sizes(PageTableElement t) =>
+            row ? t.rowHeights : t.colWidths;
+        return '${row ? '행 높이' : '열 너비'} ${sizes(drag.start)[at - 1].round()}'
+            ' → ${sizes(now)[at - 1].round()}   ESC: 취소';
+      }
+    }
+    if (_cellRange case final g?) {
+      final n = (_selected! as PageTableElement).cells
+          .where((c) => inTableRange(g, c))
+          .length;
+      return '${_rangeLabel(g)} 고름 (칸 $n개)   끌기·Shift+클릭: 여러 칸 · 더블클릭·Enter: 글 고치기 · '
+          'Delete: 글 지우기 · 테두리를 끌어 옮기기 · ESC: 표 고르기';
+    }
+    if (_editingTable case final t?) {
+      return '${_cellLabel(t)} 편집 중   Tab: 다음 칸 · Shift+Tab: 이전 칸 · '
+          'ESC: 편집 끝내기 · 테두리를 끌어 옮기기';
+    }
     if (_editingId != null) {
       return '글 편집 중   ESC: 편집 끝내기 · 테두리를 끌어 옮기기 · 리본 서식은 고른 글자에만';
     }
     if (_selection.length > 1) {
       final picked = _selectedElements;
       final c = count(picked);
-      return '요소 ${picked.length}개 고름 (글 상자 ${c.texts} · 도형 ${c.shapes} · 그림 ${c.images})   '
+      return '요소 ${picked.length}개 고름 (글 상자 ${c.texts} · 도형 ${c.shapes} · 그림 ${c.images}${c.tables})   '
           '함께 끌어 옮기기 · Delete: 모두 지우기 · ${mod}D: 모두 복제';
     }
     if (_selected case PageShapeElement(:final kind)) {
@@ -1918,9 +2573,31 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
           ? '${kind.label} 고름   양 끝 손잡이: 방향·길이 · 방향키: 옮기기(Shift = 크게)'
           : '도형 1개 고름   더블클릭·Enter: 안에 글 쓰기 · 방향키: 옮기기(Shift = 크게)';
     }
+    if (_selected case PageTableElement(:final rows, :final cols)) {
+      return '표 1개 고름 (${cols.length}열 × ${rows.length}행)   '
+          '한 번 더 클릭: 칸 고르기 · 더블클릭·Enter: 칸 글 고치기 · 칸 경계 끌기: 열 너비·행 높이 · 방향키: 옮기기(Shift = 크게)';
+    }
     final c = count(_elements);
-    return '그림 ${c.images} · 글 상자 ${c.texts} · 도형 ${c.shapes}   '
+    return '그림 ${c.images} · 글 상자 ${c.texts} · 도형 ${c.shapes}${c.tables}   '
         '더블클릭: 글 고치기 · Shift/$mod+클릭: 여러 개 고르기 · 빈 곳 끌기: 범위로 고르기';
+  }
+
+  /// 편집 중인 칸 이름: '3행 2열', 합친 칸은 '3~4행 1열'.
+  String _cellLabel(PageTableElement t) {
+    final cell = t.cellById(_editingId);
+    if (cell == null) return '';
+    return _rangeLabel((
+      r: cell.r,
+      c: cell.c,
+      rEnd: cell.r + cell.rs,
+      cEnd: cell.c + cell.cs,
+    ));
+  }
+
+  static String _rangeLabel(PageTableRange g) {
+    String span(int from, int end) =>
+        end - from > 1 ? '${from + 1}~$end' : '${from + 1}';
+    return '${span(g.r, g.rEnd)}행 ${span(g.c, g.cEnd)}열';
   }
 
   Widget _canvasArea(ColorScheme cs) {
@@ -1998,124 +2675,225 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
         child: Semantics(
           label: '슬라이드 편집 영역, 요소 ${_elements.length}개',
           container: true,
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Positioned.fill(
-                // 빈 곳(요소 덮개 밖) 끌기 = 범위로 고르기. 편집 중에는 글자 고르기와 겹치지 않게 끈다.
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  // 범위는 누른 자리부터(기본은 끌기 문턱을 넘은 자리).
-                  dragStartBehavior: DragStartBehavior.down,
-                  onPanStart: editing != null
-                      ? null
-                      : (d) => _startMarquee(ratio(d.localPosition)),
-                  onPanUpdate: editing != null
-                      ? null
-                      : (d) => _updateMarquee(ratio(d.localPosition)),
-                  onPanEnd: editing != null ? null : (_) => _endMarquee(),
-                  child: PageCanvas(
-                    elements: _elements,
-                    backgroundColor: _background.color,
-                    backgroundImage: _backgroundImage,
-                    images: _images,
-                    editingId: editing?.id,
-                    editor: editing is PageTextElement
-                        ? PageTextEditor(
-                            element: editing,
-                            fontScale: PageCanvas.fontScale,
-                            controller: _quill,
-                            focusNode: _textFocus,
-                            scrollController: _quillScroll,
-                            editorKey: _editorKey,
-                            onExit: _exitEdit,
-                            onFormat: _toggleFormat,
-                          )
-                        : null,
-                  ),
-                ),
-              ),
-              if (_elements.isEmpty)
-                Center(
-                  child: IgnorePointer(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.add_photo_alternate_outlined,
-                          size: 40,
-                          color: cs.onSurfaceVariant,
-                        ),
-                        const SizedBox(height: 8),
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: cs.surface.withValues(alpha: 0.85),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            child: Text(
-                              '그림을 추가하거나 ${_isMac ? '⌘V' : 'Ctrl+V'} 로 붙여 넣으세요',
-                              style: TextStyle(color: cs.onSurface),
-                            ),
-                          ),
-                        ),
-                      ],
+          child: Listener(
+            onPointerDown: (d) => _editPointerDown(d.localPosition, size),
+            onPointerMove: (d) => _editPointerMove(d.localPosition, size),
+            onPointerUp: (_) => _editPointerUp(),
+            onPointerCancel: (_) => _editPointerUp(),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned.fill(
+                  // 빈 곳(요소 덮개 밖) 끌기 = 범위로 고르기. 편집 중에는 글자 고르기와 겹치지 않게 끈다.
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    // 범위는 누른 자리부터(기본은 끌기 문턱을 넘은 자리).
+                    dragStartBehavior: DragStartBehavior.down,
+                    onPanStart: editing != null
+                        ? null
+                        : (d) => _startMarquee(ratio(d.localPosition)),
+                    onPanUpdate: editing != null
+                        ? null
+                        : (d) => _updateMarquee(ratio(d.localPosition)),
+                    onPanEnd: editing != null ? null : (_) => _endMarquee(),
+                    child: PageCanvas(
+                      elements: _elements,
+                      backgroundColor: _background.color,
+                      backgroundImage: _backgroundImage,
+                      images: _images,
+                      editingId: editing?.id,
+                      editor: editing is PageTextElement
+                          ? PageTextEditor(
+                              element: editing,
+                              fontScale: PageCanvas.fontScale,
+                              controller: _quill,
+                              focusNode: _textFocus,
+                              scrollController: _quillScroll,
+                              editorKey: _editorKey,
+                              onExit: _exitEdit,
+                              onFormat: _toggleFormat,
+                              onTab: _editingTable == null ? null : _tabCell,
+                            )
+                          : null,
                     ),
                   ),
                 ),
-              // 요소 위 누르기·끌기 자리. 뒤 요소가 위라 목록 순서대로 쌓으면 위 요소가 먼저 눌린다.
-              // 편집 중인 상자는 안쪽을 비워(편집기가 받는다) 테두리 띠만 둔다.
-              for (final e in _elements)
-                if (e.id == _editingId)
-                  _editingFrame(cs, e, px(e.rect), size)
-                else if (_selectable(e))
-                  _overlayFor(cs, e, px(e.rect), size),
-              if (picked.length > 1)
-                Positioned.fromRect(
-                  rect: px(
-                    picked
-                        .map((e) => e.bounds)
-                        .reduce((a, b) => a.expandToInclude(b)),
-                  ).inflate(6),
-                  child: IgnorePointer(
-                    child: CustomPaint(
-                      painter: _DashedBorderPainter(cs.secondary),
+                if (_elements.isEmpty)
+                  Center(
+                    child: IgnorePointer(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.add_photo_alternate_outlined,
+                            size: 40,
+                            color: cs.onSurfaceVariant,
+                          ),
+                          const SizedBox(height: 8),
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: cs.surface.withValues(alpha: 0.85),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              child: Text(
+                                '그림을 추가하거나 ${_isMac ? '⌘V' : 'Ctrl+V'} 로 붙여 넣으세요',
+                                style: TextStyle(color: cs.onSurface),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              if (selected is PageShapeElement && selected.kind.isLine)
-                ..._lineHandles(cs, selected, size)
-              else if (selected != null)
-                ..._handles(cs, selected, px(selected.rect), size),
-              // 노란 조절 손잡이는 크기 손잡이 위에(겹치면 노란 쪽이 잡힌다).
-              if (selected is PageShapeElement && _editingId == null)
-                ..._adjustHandles(cs, selected, px(selected.rect), size),
-              if (_drawTool != null) _drawOverlay(cs, size),
-              if (marquee != null)
-                Positioned.fromRect(
-                  rect: marquee,
-                  child: IgnorePointer(
-                    child: ColoredBox(
-                      color: cs.secondary.withValues(alpha: 0.08),
+                // 요소 위 누르기·끌기 자리. 뒤 요소가 위라 목록 순서대로 쌓으면 위 요소가 먼저 눌린다.
+                // 편집 중인 상자는 안쪽을 비워(편집기가 받는다) 테두리 띠만 둔다.
+                for (final e in _elements)
+                  if (e.id == _editingId)
+                    _editingFrame(cs, e, px(e.rect), size)
+                  else if (e is PageTableElement && e == _editingTable)
+                    ..._tableEditing(cs, e, px(e.rect), px(editing!.rect), size)
+                  else if (_selectable(e)) ...[
+                    _overlayFor(cs, e, px(e.rect), size),
+                    // 칸을 고른 표는 안쪽 끌기가 칸 고르기라 바깥 띠로 옮긴다.
+                    if (e.id == _selectedId && _cellRange != null)
+                      _editingFrame(
+                        cs,
+                        e,
+                        px(e.rect),
+                        size,
+                        label: '표 ${_rangeLabel(_cellRange!)} 고름',
+                      ),
+                  ],
+                if (_cellRange case final g?)
+                  if (_selected case final PageTableElement t)
+                    Positioned.fromRect(
+                      key: const ValueKey('page-picked-cells'),
+                      rect: px(
+                        Rect.fromLTRB(
+                          t.xs[g.c] / PageTableElement.pxWidth,
+                          t.ys[g.r] / PageTableElement.pxHeight,
+                          t.xs[g.cEnd] / PageTableElement.pxWidth,
+                          t.ys[g.rEnd] / PageTableElement.pxHeight,
+                        ),
+                      ),
+                      child: IgnorePointer(
+                        child: ColoredBox(
+                          color: cs.primary.withValues(alpha: 0.18),
+                          child: _selectedBorder(cs),
+                        ),
+                      ),
+                    ),
+                if (picked.length > 1)
+                  Positioned.fromRect(
+                    rect: px(
+                      picked
+                          .map((e) => e.bounds)
+                          .reduce((a, b) => a.expandToInclude(b)),
+                    ).inflate(6),
+                    child: IgnorePointer(
                       child: CustomPaint(
                         painter: _DashedBorderPainter(cs.secondary),
                       ),
                     ),
                   ),
-                ),
-            ],
+                if (selected is PageShapeElement && selected.kind.isLine)
+                  ..._lineHandles(cs, selected, size)
+                else if (selected != null)
+                  ..._handles(cs, selected, px(selected.rect), size),
+                // 노란 조절 손잡이는 크기 손잡이 위에(겹치면 노란 쪽이 잡힌다).
+                if (selected is PageShapeElement && _editingId == null)
+                  ..._adjustHandles(cs, selected, px(selected.rect), size),
+                if (_drawTool != null) _drawOverlay(cs, size),
+                if (marquee != null)
+                  Positioned.fromRect(
+                    rect: marquee,
+                    child: IgnorePointer(
+                      child: ColoredBox(
+                        color: cs.secondary.withValues(alpha: 0.08),
+                        child: CustomPaint(
+                          painter: _DashedBorderPainter(cs.secondary),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
+  /// 칸을 편집 중인 표: 표 = 점선과 띠, 그 칸 = 실선. 다른 칸을 누르면 그 칸으로 옮긴다(칸 [cell] 안은 편집기가 받는다).
+  List<Widget> _tableEditing(
+    ColorScheme cs,
+    PageTableElement t,
+    Rect box,
+    Rect cell,
+    Size size,
+  ) {
+    final area = _grabBox(box);
+    return [
+      Positioned.fromRect(
+        key: const ValueKey('page-table-cells'),
+        rect: area,
+        child: GestureDetector(
+          onTapUp: (d) {
+            final cell = t.cellAtPoint(_tablePoint(t, d.localPosition, size));
+            final from = t.cellById(_editingId);
+            if (HardwareKeyboard.instance.isShiftPressed && from != null) {
+              // Shift+클릭 = 편집하던 칸부터 여기까지 고르기.
+              _exitEdit();
+              _pickCells((from.r, from.c), (cell.r, cell.c));
+              return;
+            }
+            _startEdit(cell: t.cellId(cell), at: d.globalPosition);
+          },
+          child: CustomPaint(
+            painter: _OutsideHitPainter(cell.shift(-area.topLeft)),
+          ),
+        ),
+      ),
+      _editingFrame(cs, t, box, size, label: '${_cellLabel(t)} 편집 중'),
+      Positioned.fromRect(
+        key: const ValueKey('page-editing-cell'),
+        rect: cell,
+        child: _selectedBorder(cs),
+      ),
+    ];
+  }
+
+  /// 고른 요소 테두리. 흰·검정 배경 모두 보이게: 바깥 surface + 안쪽 primary.
+  static Widget _selectedBorder(ColorScheme cs) => IgnorePointer(
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border.all(
+          color: cs.surface,
+          width: 3,
+          strokeAlign: BorderSide.strokeAlignOutside,
+        ),
+      ),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border.all(color: cs.primary, width: 1.5),
+        ),
+      ),
+    ),
+  );
+
   /// 편집 중인 글 상자: 점선 + 바깥 옅은 띠. 띠를 끌면 상자를 옮긴다(안쪽 끌기는 글자 고르기).
-  Widget _editingFrame(ColorScheme cs, PageElement e, Rect box, Size size) {
+  Widget _editingFrame(
+    ColorScheme cs,
+    PageElement e,
+    Rect box,
+    Size size, {
+    String label = '글 상자 편집 중',
+  }) {
     const band = 6.0;
     Widget strip(Positioned Function(Widget child) place) => place(
       MouseRegion(
@@ -2135,7 +2913,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
         e,
         Offset.zero,
         Semantics(
-          label: '글 상자 편집 중',
+          label: label,
           child: Stack(
             children: [
               Positioned.fill(
@@ -2212,12 +2990,13 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
         );
 
   /// 요소 하나의 누르기·끌기 덮개 자리.
-  /// 선은 높이 0 일 수 있어 덮개를 누를 만큼 넓힌다(누름은 선 가까이만 — _LineHitPainter).
+  /// 선은 높이 0 일 수 있어 덮개를 누를 만큼 넓힌다(누름은 선 가까이만 — _LineHitPainter). 얇은 도형·작은 그림도 같다.
+  /// ponytail: 얇은 요소가 촘촘히 붙어 있으면 위 요소의 넓힌 자리가 먼저 눌린다 — 범위 고르기·Tab 으로 고른다.
   /// 특수 모양은 상자 밖으로 나간 꼬리까지 덮개를 넓히고, 누름은 상자 안 또는 모양 안만(_GeomHitPainter).
   Widget _overlayFor(ColorScheme cs, PageElement e, Rect box, Size size) {
     if (_isLine(e)) {
       return Positioned.fromRect(
-        rect: _lineBox(box),
+        rect: _grabBox(box),
         child: _elementOverlay(cs, e, size),
       );
     }
@@ -2226,12 +3005,12 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
         : null;
     if (outline == null) {
       return Positioned.fromRect(
-        rect: box,
+        rect: _grabBox(box),
         child: _rotatedAbout(e, Offset.zero, _elementOverlay(cs, e, size)),
       );
     }
     final slide = Offset.zero & size;
-    var area = box;
+    var area = _grabBox(box);
     final paths = [for (final p in outline.paths) p.path.shift(box.topLeft)];
     for (final p in paths) {
       final b = p.getBounds().intersect(slide);
@@ -2247,7 +3026,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
           cs,
           e,
           size,
-          inner: box.shift(shift),
+          inner: _grabBox(box).shift(shift),
           hitPaths: [for (final p in paths) p.shift(shift)],
         ),
       ),
@@ -2267,6 +3046,12 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     final emptyText =
         e is PageTextElement && e is! PageShapeElement && e.text.trim().isEmpty;
     final line = _isLine(e);
+    final table = e is PageTableElement ? e : null;
+    final scale = size.width / PageTableElement.pxWidth;
+    // 경계는 표 하나만 골랐을 때만.
+    final edge = table != null && _selectedId == e.id
+        ? _edgeDrag?.edge ?? _hoverEdge
+        : null;
     String head(String t) => t.length > 20 ? t.substring(0, 20) : t;
     final decorations = <Widget>[
       if (e is PageShapeElement && line)
@@ -2314,27 +3099,25 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
       if (line)
         const SizedBox.shrink()
       else if (isSelected)
-        // 흰·검정 배경 모두 보이게: 바깥 surface + 안쪽 primary.
-        IgnorePointer(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border.all(
-                color: cs.surface,
-                width: 3,
-                strokeAlign: BorderSide.strokeAlignOutside,
-              ),
-            ),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border.all(color: cs.primary, width: 1.5),
-              ),
-            ),
-          ),
-        )
+        _selectedBorder(cs)
       else if (_hoverId == e.id)
         IgnorePointer(
           child: DecoratedBox(
             decoration: BoxDecoration(border: Border.all(color: cs.primary)),
+          ),
+        ),
+      if (table != null && edge != null)
+        IgnorePointer(
+          child: CustomPaint(
+            key: const ValueKey('page-table-edge'),
+            painter: _TableEdgePainter(
+              table,
+              edge,
+              _tablePoint(table, Offset.zero, size),
+              scale,
+              cs.primary,
+              cs.surface,
+            ),
           ),
         ),
     ];
@@ -2345,6 +3128,14 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
         PageImageElement(:final path) =>
           '그림: ${BackgroundImageLibrary.displayName(path)}',
         PageTextElement(:final text) => '글 상자: ${head(text)}',
+        PageTableElement(:final cols, :final rows, :final cells) => [
+          '표: ${cols.length}열 ${rows.length}행',
+          ...cells
+              .map((c) => c.box.text.trim())
+              .where((t) => t.isNotEmpty)
+              .take(1)
+              .map(head),
+        ].join(', '),
         PageUnknownElement(:final type) => '알 수 없는 요소: $type',
       },
       selected: isSelected,
@@ -2354,21 +3145,58 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
             : null,
         cursor: _dragging && isSelected
             ? SystemMouseCursors.grabbing
+            : edge != null
+            ? (edge.row
+                  ? SystemMouseCursors.resizeRow
+                  : SystemMouseCursors.resizeColumn)
+            : table != null && _selectedId == e.id && _cellRange != null
+            ? SystemMouseCursors.cell
             : SystemMouseCursors.move,
         onEnter: (_) => setState(() => _hoverId = e.id),
         onExit: (_) {
-          if (_hoverId == e.id) setState(() => _hoverId = null);
+          if (_hoverId == e.id) {
+            setState(() {
+              _hoverId = null;
+              _hoverEdge = null;
+            });
+          }
         },
+        onHover: table == null
+            ? null
+            : (d) {
+                final next = tableEdgeAt(
+                  table,
+                  _tablePoint(table, d.localPosition, size),
+                  scale,
+                );
+                if (next != _hoverEdge) setState(() => _hoverEdge = next);
+              },
         child: GestureDetector(
           behavior: line || hitPaths != null
               ? HitTestBehavior.deferToChild
               : HitTestBehavior.opaque,
-          onTapDown: (_) {
+          // 표는 누른 자리로 경계인지 가른다(기본은 끌기 문턱을 넘은 자리).
+          dragStartBehavior: table != null
+              ? DragStartBehavior.down
+              : DragStartBehavior.start,
+          onPanDown: table == null
+              ? null
+              : (_) => _pressedSelected = _selectedId == e.id,
+          onTapDown: (d) {
             final kb = HardwareKeyboard.instance;
             _tapAdditive =
                 kb.isShiftPressed ||
                 (_isMac ? kb.isMetaPressed : kb.isControlPressed);
-            if (_tapAdditive) {
+            if (table != null &&
+                kb.isShiftPressed &&
+                _selectedId == e.id &&
+                _cellRange != null) {
+              // Shift+클릭 = 먼저 고른 칸부터 여기까지.
+              _pickCells(
+                _cellAnchor,
+                _cellAt(table, _tablePoint(table, d.localPosition, size)),
+              );
+            } else if (_tapAdditive) {
               _select(
                 isSelected
                     ? _selection.where((id) => id != e.id)
@@ -2380,22 +3208,43 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
             _canvasFocus.requestFocus();
           },
           // 여러 개 고른 중 하나를 (끌지 않고) 누르면 그것만 남긴다.
-          onTap: () {
-            if (!_tapAdditive && _selection.length > 1) _select([e.id]);
+          onTapUp: (d) {
+            if (_tapAdditive) return;
+            if (_selection.length > 1) {
+              _select([e.id]);
+            } else if (table != null && _pressedSelected) {
+              // 이미 고른 표를 한 번 더 누르면 그 칸을 고른다.
+              _pickCells(
+                _cellAt(table, _tablePoint(table, d.localPosition, size)),
+              );
+            }
           },
           // 글을 못 담는 요소(선)는 두 번 누름 인식기를 아예 안 단다 — 달면 빠른 두 번 누름이 고르기를 푼다.
-          onDoubleTapDown: e is PageTextElement && e.holdsText
-              ? (d) => _doubleTapAt = d.globalPosition
+          onDoubleTapDown: table != null || e is PageTextElement && e.holdsText
+              ? (d) {
+                  _doubleTapAt = d.globalPosition;
+                  if (table != null) {
+                    _lastCell = table.cellId(
+                      table.cellAtPoint(
+                        _tablePoint(table, d.localPosition, size),
+                      ),
+                    );
+                  }
+                }
               : null,
-          onDoubleTap: e is PageTextElement && e.holdsText
+          onDoubleTap: table != null || e is PageTextElement && e.holdsText
               ? () {
                   _select([e.id]);
                   _startEdit(at: _doubleTapAt);
                 }
               : null,
-          onPanStart: (_) => _startDrag(e),
-          onPanUpdate: (d) => _updateDrag(d, size, e.rot),
-          onPanEnd: (_) => _endDrag(),
+          onPanStart: (d) => table != null
+              ? _startTableDrag(table, d.localPosition, size)
+              : _startDrag(e),
+          onPanUpdate: (d) => table != null
+              ? _updateTableDrag(d, size)
+              : _updateDrag(d, size, e.rot),
+          onPanEnd: (_) => table != null ? _endTableDrag() : _endDrag(),
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -2426,9 +3275,11 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
   List<Widget> _handles(ColorScheme cs, PageElement e, Rect box, Size size) {
     const hit = 20.0, mark = 9.0;
     // 상자가 좁으면 변 손잡이는 모서리와 겹치니 숨긴다.
-    final showEdges = box.width >= 24 && box.height >= 24;
-    // 회전 손잡이: 위 변 가운데에서 24px 위(돌린 방향으로). 선은 돌리지 않는다.
-    final rotatable = !(e is PageShapeElement && e.kind.isLine);
+    final showEdges = box.width >= _handleRoom && box.height >= _handleRoom;
+    // 아주 작은 요소는 손잡이를 바깥으로 벌려 가운데를 끌어 옮길 자리로 남긴다(값 계산은 끈 거리만 쓴다).
+    if (box.longestSide < _handleRoom) box = _grabBox(box, _handleRoom);
+    // 회전 손잡이: 위 변 가운데에서 24px 위(돌린 방향으로). 선·표는 돌리지 않는다.
+    final rotatable = !_isLine(e) && e is! PageTableElement;
     final rotAt = _world(e, box, Offset(box.center.dx, box.top - 24));
     return [
       if (rotatable)
@@ -2501,6 +3352,8 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
               )
               case final at)
             Positioned(
+              // 끄는 중 변 손잡이가 생기거나 숨어도 잡은 손잡이가 바뀌지 않게.
+              key: ValueKey(h),
               left: at.dx - hit / 2,
               top: at.dy - hit / 2,
               width: hit,
@@ -2512,6 +3365,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                   onPanStart: (_) {
                     _history.record(_elements);
                     _resizeStart = e.rect;
+                    _resizeTable = e is PageTableElement ? e : null;
                     _dragTotal = Offset.zero;
                   },
                   onPanUpdate: (d) {
@@ -2533,6 +3387,13 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                           (current is PageImageElement) !=
                           HardwareKeyboard.instance.isShiftPressed,
                     );
+                    if (_resizeTable case final table?) {
+                      _replace(
+                        resizeTable(table, next, keepBottom: h.movesTop),
+                        record: false,
+                      );
+                      return;
+                    }
                     _replace(
                       current.copyWith(
                         rect: current.fitRect(
@@ -2571,6 +3432,8 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     final def = geom?.def;
     if (geom == null || def == null || geom.handles.isEmpty) return const [];
     if (_selection.length != 1) return const [];
+    // 너무 작으면 노란 손잡이가 요소를 덮어 옮길 수 없다. 끄는 중(_adjust)에는 상자가 안 바뀐다.
+    if (box.longestSide < _handleRoom) return const [];
     final outline = geom.outline(box.size, flipH: e.flipH, flipV: e.flipV);
     if (outline == null) return const [];
     const hit = 20.0, mark = 9.0;
@@ -2676,23 +3539,34 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
 
   static bool _isLine(PageElement e) => e is PageShapeElement && e.kind.isLine;
 
-  /// 선 덮개: 짧은 쪽을 화면 16px 까지 넓힌다(가운데 기준).
-  static Rect _lineBox(Rect r) => Rect.fromCenter(
-    center: r.center,
-    width: math.max(r.width, 16),
-    height: math.max(r.height, 16),
-  );
+  /// 누르는 자리: 짧은 쪽을 화면 [min]px 까지 넓힌다(가운데 기준).
+  static Rect _grabBox(Rect r, [double min = 16]) =>
+      r.width >= min && r.height >= min
+      ? r
+      : Rect.fromCenter(
+          center: r.center,
+          width: math.max(r.width, min),
+          height: math.max(r.height, min),
+        );
 
   /// 선·화살표 양 끝 손잡이 2개: 끌면 그 끝점만 옮겨 방향·길이를 바꾼다.
   List<Widget> _lineHandles(ColorScheme cs, PageShapeElement e, Size size) {
     const hit = 20.0, mark = 9.0;
-    final (a, b) = e.linePoints;
+    final (from, to) = e.linePoints;
+    var a = from.scale(size.width, size.height);
+    var b = to.scale(size.width, size.height);
+    // 짧은 선은 손잡이를 양쪽으로 벌려 가운데를 끌어 옮길 자리로 남긴다.
+    if ((b - a).distance case final length when length < _handleRoom) {
+      final out = (b - a) * ((_handleRoom / length - 1) / 2);
+      a -= out;
+      b += out;
+    }
     return [
       for (final (end, point) in [(0, a), (1, b)])
         Positioned(
           key: ValueKey('page-line-end-$end'),
-          left: point.dx * size.width - hit / 2,
-          top: point.dy * size.height - hit / 2,
+          left: point.dx - hit / 2,
+          top: point.dy - hit / 2,
           width: hit,
           height: hit,
           child: MouseRegion(
@@ -2763,11 +3637,19 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                 const SizedBox(height: 16),
                 _appearField(picked),
                 if (picked
-                        .where((e) => e is PageTextElement && e.holdsText)
+                        .where(
+                          (e) =>
+                              e is PageTableElement ||
+                              e is PageTextElement && e.holdsText,
+                        )
                         .length
                     case final n when n > 0) ...[
                   const SizedBox(height: 8),
-                  Text('리본 글자 서식은 고른 것 중 글 상자·도형 $n개에만 적용됩니다.', style: hint),
+                  Text(
+                    '리본 글자 서식은 고른 것 중 글 상자·도형'
+                    '${picked.any((e) => e is PageTableElement) ? '·표' : ''} $n개에만 적용됩니다.',
+                    style: hint,
+                  ),
                 ],
               ]
             : switch (e) {
@@ -2834,11 +3716,143 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                     ),
                   ],
                 ],
+                PageTableElement() => _tableProperties(cs, e, label, hint),
                 PageImageElement() => _imageProperties(cs, e, label),
               },
       ),
     );
   }
+
+  List<Widget> _tableProperties(
+    ColorScheme cs,
+    PageTableElement t,
+    TextStyle? label,
+    TextStyle hint,
+  ) {
+    final error = TextStyle(fontSize: 12, color: cs.error);
+    final editing = _editingTable != null;
+    final range = _targetRange;
+    return [
+      Text('표 (${t.cols.length}열 × ${t.rows.length}행)', style: label),
+      if (range != null) ...[
+        const SizedBox(height: 4),
+        Text(
+          editing ? '편집 중인 칸: ${_cellLabel(t)}' : '고른 칸: ${_rangeLabel(range)}',
+          style: hint,
+        ),
+      ],
+      const SizedBox(height: 12),
+      Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (final (icon, name, run) in <(IconData, String, VoidCallback?)>[
+            (
+              Icons.keyboard_arrow_up_rounded,
+              '위에 행',
+              () => _insertLines(row: true, after: false),
+            ),
+            (
+              Icons.keyboard_arrow_down_rounded,
+              '아래에 행',
+              () => _insertLines(row: true, after: true),
+            ),
+            (
+              Icons.keyboard_arrow_left_rounded,
+              '왼쪽에 열',
+              () => _insertLines(row: false, after: false),
+            ),
+            (
+              Icons.keyboard_arrow_right_rounded,
+              '오른쪽에 열',
+              () => _insertLines(row: false, after: true),
+            ),
+            (
+              Icons.delete_outline_rounded,
+              '행 삭제',
+              () => _deleteLines(row: true),
+            ),
+            (
+              Icons.delete_outline_rounded,
+              '열 삭제',
+              () => _deleteLines(row: false),
+            ),
+            (
+              Icons.call_merge_rounded,
+              '칸 합치기',
+              range != null && canMergeTableRange(t, range)
+                  ? () => _mergeCells(split: false)
+                  : null,
+            ),
+            (
+              Icons.call_split_rounded,
+              '칸 나누기',
+              range != null && canSplitTableRange(t, range)
+                  ? () => _mergeCells(split: true)
+                  : null,
+            ),
+          ])
+            SizedBox(
+              width: 120,
+              child: OutlinedButton.icon(
+                icon: Icon(icon, size: 18),
+                label: Text(name, maxLines: 1),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  alignment: Alignment.centerLeft,
+                ),
+                onPressed: range == null ? null : run,
+              ),
+            ),
+        ],
+      ),
+      const SizedBox(height: 4),
+      Text(
+        range == null
+            ? '표를 고른 채 칸을 한 번 더 누르면 칸을 고릅니다. 끌거나 Shift+클릭하면 여러 칸을 고릅니다.'
+            : '고른 행·열 수만큼 넣거나 지웁니다. 나누기는 합친 칸만 됩니다.',
+        style: hint,
+      ),
+      const SizedBox(height: 16),
+      ..._rectProperties(t, label),
+      const SizedBox(height: 12),
+      Text(
+        range != null
+            ? '채우기·테두리·맞춤·글자 서식은 위 리본에서 바꾸고, 고른 칸에만 적용됩니다.'
+            : '채우기·테두리·글자 서식은 위 리본에서 모든 칸에 한꺼번에 바꿉니다. '
+                  '일부만 바꾸려면 칸을 고르세요.',
+        style: hint,
+      ),
+      if (t.parts.any(_textOverflows)) ...[
+        const SizedBox(height: 12),
+        Text('글이 칸보다 긴 곳이 있습니다. 그 행의 아래 경계를 끌어 내리거나 글자를 줄여 주세요.', style: error),
+      ],
+      if (t.ys.last > PageTableElement.pxHeight) ...[
+        const SizedBox(height: 12),
+        Text('표가 슬라이드 아래로 나갔습니다. 표를 위로 옮기거나 글자를 줄여 주세요.', style: error),
+      ],
+      const SizedBox(height: 16),
+      Tooltip(
+        message: '칸과 테두리를 따로 옮길 수 있는 도형으로 바꿉니다',
+        child: OutlinedButton.icon(
+          icon: const Icon(Icons.grid_view_rounded, size: 18),
+          label: const Text('도형으로 나누기'),
+          onPressed: () => _splitTable(t),
+        ),
+      ),
+      const SizedBox(height: 4),
+      Text(
+        '칸을 하나씩 옮길 수 있게 됩니다. 다시 표로 합칠 수는 없고, 바로 되돌리기만 됩니다.'
+        '${t.animIn != null || t.animOut != null ? ' 나타나는 순서는 남고 움직이는 효과는 없어집니다.' : ''}',
+        style: hint,
+      ),
+    ];
+  }
+
+  /// [e] 를 [r] 자리로(요소 규칙대로 맞춰). 표는 글 높이보다 낮아지지 않는다.
+  static PageElement _placed(PageElement e, Rect r) => e is PageTableElement
+      ? resizeTable(e, e.fitRect(r))
+      : e.copyWith(rect: e.fitRect(r));
 
   /// 위치·크기 숫자 칸(1920x1080 기준) + 나타나는 순서.
   List<Widget> _rectProperties(PageElement e, TextStyle? label) => [
@@ -2847,12 +3861,9 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     PageRectFields(
       key: ValueKey('rect-${e.id}'),
       rect: e.rect,
-      clamp: e.fitRect,
-      onChanged: (r) {
-        final current = _byId(e.id);
-        if (current != null) _replace(current.copyWith(rect: r));
-      },
-      rot: e is PageShapeElement && e.kind.isLine ? null : e.rot,
+      place: (r) => _placed(_byId(e.id) ?? e, r),
+      onChanged: _replace,
+      rot: _isLine(e) || e is PageTableElement ? null : e.rot,
       onRotChanged: (rot) {
         final current = _byId(e.id);
         if (current != null) _replace(current.copyWith(rot: rot));
@@ -3258,10 +4269,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
   /// 굽기와 같은 글자 배치(1920x1080)로 재서 상자(도형은 안쪽 여백 뺀, 특수 모양은 글 영역) 높이를 넘는지.
   bool _textOverflows(PageTextElement e) {
     if (e.text.isEmpty || !e.holdsText) return false;
-    final shape = e is PageShapeElement;
     const k = PageCanvas.fontScale;
-    final insetH = shape ? PageShapeElement.textInsetH * k * 2 : 0.0;
-    final insetV = shape ? PageShapeElement.textInsetV * k * 2 : 0.0;
     var box = Size(
       e.rect.width * PageCanvas.width,
       e.rect.height * PageCanvas.height,
@@ -3269,8 +4277,8 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     if (e is PageShapeElement && e.geometry != null) {
       box = e.geometry!.outline(box)?.textRect.size ?? box;
     }
-    return measurePageText(e, k, box.width - insetH) >
-        box.height - insetV + 0.5;
+    if (e is PageShapeElement) box = e.textPadding(box, k).deflateSize(box);
+    return measurePageText(e, k, math.max(0, box.width)) > box.height + 0.5;
   }
 
   List<Widget> _imageProperties(
@@ -3386,6 +4394,64 @@ class _AppearBadge extends StatelessWidget {
       ),
     );
   }
+}
+
+/// [hole] 밖만 눌리는 투명 칠(편집 중인 칸 안은 아래 편집기가 받게).
+class _OutsideHitPainter extends CustomPainter {
+  const _OutsideHitPainter(this.hole);
+
+  final Rect hole;
+
+  @override
+  void paint(Canvas canvas, Size size) {}
+
+  @override
+  bool hitTest(Offset position) => !hole.contains(position);
+
+  @override
+  bool shouldRepaint(_OutsideHitPainter old) => old.hole != hole;
+}
+
+/// 잡을 수 있는 칸 경계 선. 합친 칸 안쪽 구간은 안 그린다. [origin] = 덮개 왼쪽 위(1920x1080 px).
+class _TableEdgePainter extends CustomPainter {
+  const _TableEdgePainter(
+    this.table,
+    this.edge,
+    this.origin,
+    this.scale,
+    this.color,
+    this.halo,
+  );
+
+  final PageTableElement table;
+  final PageTableEdge edge;
+  final Offset origin;
+  final double scale;
+  final Color color;
+  final Color halo;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final (:row, :at) = edge;
+    final along = row ? table.xs : table.ys;
+    final v = (row ? table.ys : table.xs)[at];
+    Offset point(double k) =>
+        ((row ? Offset(k, v) : Offset(v, k)) - origin) * scale;
+    // 밝은·어두운 칸 모두 보이게 선 양옆에 surface 1px.
+    for (final (c, width) in [(halo, 4.0), (color, 2.0)]) {
+      final paint = Paint()
+        ..color = c
+        ..strokeWidth = width;
+      for (var k = 0; k < along.length - 1; k++) {
+        if (table.insideMerged(row: row, at: at, k: k)) continue;
+        canvas.drawLine(point(along[k]), point(along[k + 1]), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TableEdgePainter old) =>
+      old.table != table || old.edge != edge || old.scale != scale;
 }
 
 /// 빈 글 상자 자리(편집 창에서만).

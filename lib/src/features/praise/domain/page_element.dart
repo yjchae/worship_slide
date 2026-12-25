@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import 'export_style.dart';
@@ -332,7 +333,7 @@ enum PageShapeKind {
   bool get isLine => this == line || this == arrow;
 }
 
-/// 슬라이드 편집 페이지에 올린 요소 하나(그림·글 상자·도형).
+/// 슬라이드 편집 페이지에 올린 요소 하나(그림·글 상자·도형·표).
 ///
 /// [rect] 는 슬라이드 비율(0~1, x·y·w·h). 목록에서 뒤 요소가 위에 그려진다.
 /// 저장은 `SlideBackground.pageElements` → 배경 JSON `page_elements`.
@@ -399,46 +400,49 @@ sealed class PageElement {
   /// 단계 [s] 에서 보이는지.
   bool visibleAt(int s) => appear <= s && (disappear == 0 || s < disappear);
 
-  /// 가장 작은 너비·높이(슬라이드 비율).
-  static const double minSize = 0.02;
+  /// 가장 작은 너비·높이(슬라이드 비율, 1920x1080 에서 약 1px). PPT 의 3px 줄·작은 아이콘을 키우지 않는다.
+  static const double minSize = 0.0005;
+
+  /// 새로 그리거나 손잡이로 줄일 때의 하한(이미 더 작은 요소는 그 크기까지).
+  static const double minDragSize = 0.02;
 
   /// 가장 큰 너비·높이. 슬라이드보다 크게 키워 일부만 보이게 하는 것까지는 둔다.
   static const double maxSize = 2.0;
 
-  /// 밖으로 끌어도 슬라이드 안에 남는 몫.
+  /// 밖으로 끌어도 슬라이드 안에 남는 몫(이보다 작은 요소는 전부).
   static const double minVisible = 0.05;
 
-  /// w·h 를 [minSize]~[maxSize] 로, 슬라이드 안에 [minVisible] 이상 남게 x·y 를 맞춘다.
-  static Rect clampRect(Rect r) {
+  /// w·h 를 [min]~[maxSize] 로, 슬라이드 안에 [minVisible] 이상 남게 x·y 를 맞춘다.
+  static Rect clampRect(Rect r, {double min = minSize}) {
     double fin(double v, double fallback) => v.isFinite ? v : fallback;
-    final w = fin(r.width, minSize).clamp(minSize, maxSize);
-    final h = fin(r.height, minSize).clamp(minSize, maxSize);
+    final w = fin(r.width, min).clamp(min, maxSize);
+    final h = fin(r.height, min).clamp(min, maxSize);
+    return _keepVisible(fin(r.left, 0), fin(r.top, 0), w, h);
+  }
+
+  static Rect _keepVisible(double x, double y, double w, double h) {
+    final vw = min(minVisible, w), vh = min(minVisible, h);
     return Rect.fromLTWH(
-      fin(r.left, 0).clamp(minVisible - w, 1 - minVisible),
-      fin(r.top, 0).clamp(minVisible - h, 1 - minVisible),
+      x.clamp(vw - w, 1 - vw),
+      y.clamp(vh - h, 1 - vh),
       w,
       h,
     );
   }
 
-  /// 선·화살표용: 너비·높이 0 을 허용하고 긴 쪽만 [minSize] 이상.
-  static Rect clampFlatRect(Rect r) {
+  /// 선·화살표용: 너비·높이 0 을 허용하고 긴 쪽만 [min] 이상.
+  static Rect clampFlatRect(Rect r, {double min = minSize}) {
     double fin(double v) => v.isFinite ? v : 0;
     var w = fin(r.width).clamp(0.0, maxSize);
     var h = fin(r.height).clamp(0.0, maxSize);
-    if (max(w, h) < minSize) {
+    if (max(w, h) < min) {
       if (w >= h) {
-        w = minSize;
+        w = min;
       } else {
-        h = minSize;
+        h = min;
       }
     }
-    return Rect.fromLTWH(
-      fin(r.left).clamp(minVisible - w, 1 - minVisible),
-      fin(r.top).clamp(minVisible - h, 1 - minVisible),
-      w,
-      h,
-    );
+    return _keepVisible(fin(r.left), fin(r.top), w, h);
   }
 
   /// 이 요소에 맞는 규칙으로 자리를 맞춘다(선·화살표만 [clampFlatRect]).
@@ -487,28 +491,20 @@ sealed class PageElement {
         ? raw['id'] as String
         : newId();
     final type = raw['type'];
+    // 새 판이 정한 rect 규칙을 모르니 rect 도 날 값 그대로 둔다.
+    PageUnknownElement unknown() => PageUnknownElement(
+      id: id,
+      rect: _parseRect(raw['rect']) ?? Rect.zero,
+      raw: {...raw.cast<String, dynamic>(), 'id': id},
+    );
     if (type is String &&
         type.isNotEmpty &&
-        type != 'image' &&
-        type != 'text' &&
-        type != 'shape' &&
-        type != 'geom') {
-      // 새 판이 정한 rect 규칙을 모르니 rect 도 날 값 그대로 둔다.
-      return PageUnknownElement(
-        id: id,
-        rect: _parseRect(raw['rect']) ?? Rect.zero,
-        raw: {...raw.cast<String, dynamic>(), 'id': id},
-      );
+        !const {'image', 'text', 'shape', 'geom', 'table'}.contains(type)) {
+      return unknown();
     }
-    // 특수 모양(`geom`)은 정의가 깨졌으면 모르는 요소로 보존한다.
+    // 특수 모양(`geom`)·표는 정의가 깨졌으면 모르는 요소로 보존한다.
     final geometry = type == 'geom' ? PageGeometry.fromJson(raw['geom']) : null;
-    if (type == 'geom' && geometry == null) {
-      return PageUnknownElement(
-        id: id,
-        rect: _parseRect(raw['rect']) ?? Rect.zero,
-        raw: {...raw.cast<String, dynamic>(), 'id': id},
-      );
-    }
+    if (type == 'geom' && geometry == null) return unknown();
     final kind = type == 'geom'
         ? PageShapeKind.rect
         : type == 'shape'
@@ -518,7 +514,7 @@ sealed class PageElement {
               PageShapeKind.rect
         : null;
     final rect = _parseRect(raw['rect'], flat: kind?.isLine ?? false);
-    if (rect == null) return null;
+    if (rect == null) return type == 'table' ? unknown() : null;
     int step(Object? v) =>
         v is num && v.isFinite ? v.toInt().clamp(0, maxAppear) : 0;
     final appear = step(raw['appear']);
@@ -527,6 +523,18 @@ sealed class PageElement {
     final rot = kind?.isLine ?? false ? 0.0 : normalizeRot(raw['rot']);
     final animIn = PageAnim.fromJson(raw['anim_in']);
     final animOut = PageAnim.fromJson(raw['anim_out']);
+    if (type == 'table') {
+      return PageTableElement._parse(
+            raw,
+            id: id,
+            rect: rect,
+            appear: appear,
+            disappear: disappear,
+            animIn: animIn,
+            animOut: animOut,
+          ) ??
+          unknown();
+    }
     if (type == 'image') {
       final path = raw['path'];
       if (path is! String || path.isEmpty) return null;
@@ -612,6 +620,7 @@ sealed class PageElement {
       shadow: PageShadow.fromJson(raw['shadow']),
       headEnd: PageLineEnd.parse(raw['head_end']),
       tailEnd: PageLineEnd.parse(raw['tail_end']),
+      inset: PageShapeElement._parseInset(raw['inset']),
     );
   }
 
@@ -852,7 +861,7 @@ base class PageTextElement extends PageElement {
 }
 
 /// 도형(사각형·둥근 사각형·타원·선·화살표). 채우기 → 테두리 위에 글 칸(글 상자와 같은 것)을
-/// 안쪽 여백([textInsetH]·[textInsetV]) 안에 [valign] 대로 놓는다. 선·화살표는 rect 의 대각선이고
+/// 안쪽 여백([inset]) 안에 [valign] 대로 놓는다. 선·화살표는 rect 의 대각선이고
 /// 글이 없다 — 시작 모서리는 [flipH](오른쪽)·[flipV](아래), 화살표 머리는 끝점이다.
 final class PageShapeElement extends PageTextElement {
   const PageShapeElement({
@@ -872,6 +881,7 @@ final class PageShapeElement extends PageTextElement {
     this.shadow,
     this.headEnd = PageLineEnd.none,
     this.tailEnd = PageLineEnd.none,
+    this.inset = defaultInset,
     super.text,
     super.fontSize,
     super.color = Colors.black,
@@ -904,6 +914,7 @@ final class PageShapeElement extends PageTextElement {
     this.shadow,
     this.headEnd = PageLineEnd.none,
     this.tailEnd = PageLineEnd.none,
+    this.inset = defaultInset,
   }) : super(
          id: t.id,
          rect: t.rect,
@@ -974,9 +985,40 @@ final class PageShapeElement extends PageTextElement {
   static const double maxStrokeWidth = 40;
   static const double defaultRadius = 0.1667;
 
-  /// 글 안쪽 여백(540pt 기준 pt) — PPTX 기본 좌우 0.1in·위아래 0.05in.
-  static const double textInsetH = 7.2;
-  static const double textInsetV = 3.6;
+  /// 글 안쪽 여백(540pt 기준 pt). JSON `inset` [왼, 위, 오른, 아래], 기본값이면 키 없음(옛 JSON·굽기 캐시 키 그대로).
+  final EdgeInsets inset;
+
+  /// PPTX 기본: 좌우 0.1in·위아래 0.05in.
+  static const defaultInset = EdgeInsets.symmetric(
+    horizontal: 7.2,
+    vertical: 3.6,
+  );
+
+  /// 숫자 4개가 아니면 기본값, 음수는 0, 슬라이드 폭(960pt)까지.
+  static EdgeInsets _parseInset(Object? raw) {
+    if (raw is! List ||
+        raw.length != 4 ||
+        raw.any((v) => v is! num || !v.isFinite)) {
+      return defaultInset;
+    }
+    final [l, t, r, b] = [
+      for (final v in raw) (v as num).toDouble().clamp(0.0, 960.0),
+    ];
+    return EdgeInsets.fromLTRB(l, t, r, b);
+  }
+
+  /// 글 영역 [area](px)에 넣을 여백([scale] = 540pt → px). 영역보다 크면 비율대로 줄여 글 자리가 음수가 되지 않게 한다.
+  EdgeInsets textPadding(Size area, double scale) {
+    final p = inset * scale;
+    final x = p.horizontal > area.width ? area.width / p.horizontal : 1.0;
+    final y = p.vertical > area.height ? area.height / p.vertical : 1.0;
+    return EdgeInsets.fromLTRB(
+      p.left * x,
+      p.top * y,
+      p.right * x,
+      p.bottom * y,
+    );
+  }
 
   @override
   bool get holdsText => !kind.isLine && !isOpenLine;
@@ -1000,7 +1042,11 @@ final class PageShapeElement extends PageTextElement {
 
   /// 두 점(시작 → 끝)을 잇는 선으로 자리·방향을 바꾼다.
   PageShapeElement withLinePoints(Offset a, Offset b) => copyWith(
-    rect: fitRect(Rect.fromPoints(a, b)),
+    // 끝점을 모아도 잡을 만큼은 남기되, 이미 더 짧은 선을 갑자기 늘이지 않는다.
+    rect: PageElement.clampFlatRect(
+      Rect.fromPoints(a, b),
+      min: min(PageElement.minDragSize, max(rect.width, rect.height)),
+    ),
     flipH: a.dx > b.dx,
     flipV: a.dy > b.dy,
   );
@@ -1033,6 +1079,7 @@ final class PageShapeElement extends PageTextElement {
     Object? shadow = PageTextElement._keep,
     PageLineEnd? headEnd,
     PageLineEnd? tailEnd,
+    EdgeInsets? inset,
     double? rot,
     PageAnim? animIn,
     PageAnim? animOut,
@@ -1076,6 +1123,7 @@ final class PageShapeElement extends PageTextElement {
         : shadow as PageShadow?,
     headEnd: headEnd ?? this.headEnd,
     tailEnd: tailEnd ?? this.tailEnd,
+    inset: inset ?? this.inset,
   );
 
   @override
@@ -1096,6 +1144,8 @@ final class PageShapeElement extends PageTextElement {
     if (shadow != null) 'shadow': shadow!.toJson(),
     if (headEnd != PageLineEnd.none) 'head_end': headEnd.name,
     if (tailEnd != PageLineEnd.none) 'tail_end': tailEnd.name,
+    if (inset != defaultInset)
+      'inset': [inset.left, inset.top, inset.right, inset.bottom],
     ..._textJson,
     'valign': valign.name,
     ..._appearJson,
@@ -1118,7 +1168,8 @@ final class PageShapeElement extends PageTextElement {
       other.dash == dash &&
       other.shadow == shadow &&
       other.headEnd == headEnd &&
-      other.tailEnd == tailEnd;
+      other.tailEnd == tailEnd &&
+      other.inset == inset;
 
   @override
   int get hashCode => Object.hash(
@@ -1132,9 +1183,470 @@ final class PageShapeElement extends PageTextElement {
     flipH,
     flipV,
     geometry,
-    Object.hash(gradient, dash, shadow, headEnd, tailEnd),
+    Object.hash(gradient, dash, shadow, headEnd, tailEnd, inset),
   );
 }
+
+/// 표의 칸 하나. [box] 는 채우기·글·여백만 뜻이 있다(id·rect 는 [PageTableElement.parts] 가 채운다).
+/// [rs]·[cs] = 덮는 행·열 수(합친 칸).
+typedef PageTableCell = ({int r, int c, int rs, int cs, PageShapeElement box});
+
+/// 표 테두리 하나. [row] 면 가로선. [at] = 경계 번호(0 = 맨 위·왼쪽), [from]~[to] = 지나는 칸 범위([to] 는 안 듦).
+typedef PageTableLine = ({
+  bool row,
+  int at,
+  int from,
+  int to,
+  Color stroke,
+  double width,
+  String? dash,
+});
+
+/// 표(PPT 에서 가져온 것). 고르고 옮기는 단위는 표, 글·서식을 고치는 단위는 칸.
+/// 그리기·글꼴·칸 편집은 [parts](칸 = 사각형 도형, 테두리 = 선 도형)로 펼쳐 도형과 같은 길을 쓴다.
+/// 회전은 없다. 저장 형식 `planning/ppt-style-editor/shapes-contract.md` '표'.
+final class PageTableElement extends PageElement {
+  PageTableElement({
+    required super.id,
+    required super.rect,
+    required this.cols,
+    required this.rows,
+    required this.cells,
+    this.lines = const [],
+    super.appear,
+    super.disappear,
+    super.animIn,
+    super.animOut,
+  });
+
+  /// 열 너비·행 높이 비율. 실제 크기는 [rect] × 비율 / 합.
+  final List<double> cols;
+  final List<double> rows;
+
+  /// 행 → 열 순서. 모든 자리가 어느 칸엔가 든다(JSON 에 없는 자리는 읽을 때 투명한 빈 칸으로 채운다).
+  final List<PageTableCell> cells;
+  final List<PageTableLine> lines;
+
+  /// 칸 경계를 맞추는 픽셀 크기(굽는 PNG).
+  static const double pxWidth = 1920;
+  static const double pxHeight = 1080;
+
+  static const _boxRect = Rect.fromLTWH(0, 0, 1, 1);
+  static const _blankBox = PageShapeElement(
+    id: '',
+    rect: _boxRect,
+    kind: PageShapeKind.rect,
+    fill: null,
+  );
+  static const _cellKeys = [
+    'fill_alpha',
+    'fill_grad',
+    'text',
+    'font_size',
+    'color',
+    'bold',
+    'align',
+    'font_family',
+    'rich',
+    'valign',
+    'inset',
+  ];
+
+  /// 열 경계 x·행 경계 y(px, 정수 — 맞닿은 칸 사이로 배경이 비치지 않게).
+  late final List<double> xs = _edges(
+    cols,
+    rect.left * pxWidth,
+    rect.width * pxWidth,
+  );
+  late final List<double> ys = _edges(
+    rows,
+    rect.top * pxHeight,
+    rect.height * pxHeight,
+  );
+
+  static List<double> _edges(List<double> sizes, double start, double length) {
+    final total = sizes.fold(0.0, (a, b) => a + b);
+    var sum = 0.0;
+    return [
+      start.roundToDouble(),
+      for (final s in sizes)
+        (start + length * (sum += s) / total).roundToDouble(),
+    ];
+  }
+
+  /// 열 너비·행 높이(px).
+  List<double> get colWidths => [
+    for (var i = 0; i < cols.length; i++) xs[i + 1] - xs[i],
+  ];
+  List<double> get rowHeights => [
+    for (var i = 0; i < rows.length; i++) ys[i + 1] - ys[i],
+  ];
+
+  late final Map<(int, int), int> _owner = {
+    for (final (i, cell) in cells.indexed)
+      for (var r = cell.r; r < cell.r + cell.rs; r++)
+        for (var c = cell.c; c < cell.c + cell.cs; c++) (r, c): i,
+  };
+
+  /// ([r], [c]) 자리를 덮는 칸(합친 칸이면 왼쪽 위 칸).
+  PageTableCell cellAt(int r, int c) => cells[_owner[(r, c)]!];
+
+  /// 점 [p](px)가 든 칸. 밖이면 가장 가까운 칸.
+  PageTableCell cellAtPoint(Offset p) =>
+      cellAt(indexAt(ys, p.dy), indexAt(xs, p.dx));
+
+  /// 경계 목록([xs]·[ys])에서 [v] 가 든 열·행 번호.
+  static int indexAt(List<double> edges, double v) {
+    var i = 0;
+    while (i < edges.length - 2 && edges[i + 1] <= v) {
+      i++;
+    }
+    return i;
+  }
+
+  /// 가로([row]) 또는 세로 경계 [at] 의 [k] 번째 구간이 합친 칸 안인지.
+  bool insideMerged({required bool row, required int at, required int k}) {
+    if (at <= 0 || at >= (row ? rows : cols).length) return false;
+    return row
+        ? _owner[(at - 1, k)] == _owner[(at, k)]
+        : _owner[(k, at - 1)] == _owner[(k, at)];
+  }
+
+  /// 아무것도 없는 투명한 칸(JSON 에 없던 자리). 저장하지 않고 행 높이도 차지하지 않는다.
+  static bool isBlank(PageTableCell cell) =>
+      cell.rs == 1 && cell.cs == 1 && cell.box == _blankBox;
+
+  /// 칸 id. 저장하지 않는다(편집 중인 칸을 가리킬 때만).
+  String cellId(PageTableCell cell) => '$id/${cell.r}/${cell.c}';
+
+  /// [cellId] 로 칸 찾기. 이 표의 칸이 아니면 null.
+  PageTableCell? cellById(String? cellId) => cellId == null
+      ? null
+      : cells.where((c) => this.cellId(c) == cellId).firstOrNull;
+
+  /// 칸 → 제자리에 놓인 사각형 도형.
+  PageShapeElement cellShape(PageTableCell cell) => cell.box.copyWith(
+    id: cellId(cell),
+    rect: _px(
+      xs[cell.c],
+      ys[cell.r],
+      xs[cell.c + cell.cs],
+      ys[cell.r + cell.rs],
+    ),
+  );
+
+  static Rect _px(double l, double t, double r, double b) =>
+      Rect.fromLTRB(l / pxWidth, t / pxHeight, r / pxWidth, b / pxHeight);
+
+  /// 그릴 도형들: 칸(행 → 열) 위에 테두리.
+  late final List<PageShapeElement> parts = [
+    for (final cell in cells) cellShape(cell),
+    for (final (i, line) in lines.indexed)
+      PageShapeElement(
+        id: '$id/line$i',
+        rect: line.row
+            ? _px(xs[line.from], ys[line.at], xs[line.to], ys[line.at])
+            : _px(xs[line.at], ys[line.from], xs[line.at], ys[line.to]),
+        kind: PageShapeKind.line,
+        stroke: line.stroke,
+        strokeWidth: line.width,
+        dash: line.dash,
+      ),
+  ];
+
+  /// [where] 에 드는 칸(기본 전부)의 채우기·글을 바꾼다.
+  PageTableElement mapCells(
+    PageShapeElement Function(PageShapeElement box) change, {
+    bool Function(PageTableCell cell)? where,
+  }) => copyWith(
+    cells: [
+      for (final cell in cells)
+        if (where == null || where(cell))
+          (
+            r: cell.r,
+            c: cell.c,
+            rs: cell.rs,
+            cs: cell.cs,
+            box: change(cell.box).copyWith(id: '', rect: _boxRect),
+          )
+        else
+          cell,
+    ],
+  );
+
+  /// 열 너비·행 높이(px)를 바꾼다. 왼쪽 위 고정, [keepBottom] 이면 아래 변 고정.
+  PageTableElement withSizes({
+    List<double>? widths,
+    List<double>? heights,
+    bool keepBottom = false,
+  }) {
+    double sum(List<double> v) => v.fold(0.0, (a, b) => a + b);
+    final w = widths == null ? xs.last - xs.first : sum(widths);
+    final h = heights == null ? ys.last - ys.first : sum(heights);
+    return copyWith(
+      cols: widths,
+      rows: heights,
+      rect: Rect.fromLTWH(
+        xs.first / pxWidth,
+        (keepBottom ? ys.last - h : ys.first) / pxHeight,
+        w / pxWidth,
+        h / pxHeight,
+      ),
+    );
+  }
+
+  /// 모든 경계와 바깥 변의 테두리(합친 칸 안은 빼고).
+  List<PageTableLine> gridLines(Color stroke, double width) => [
+    for (final row in [true, false])
+      for (var at = 0; at <= (row ? rows : cols).length; at++)
+        ..._runs(row, at, stroke, width),
+  ];
+
+  Iterable<PageTableLine> _runs(
+    bool row,
+    int at,
+    Color stroke,
+    double width,
+  ) sync* {
+    final n = (row ? cols : rows).length;
+    var from = 0;
+    for (var k = 0; k <= n; k++) {
+      if (k < n && !insideMerged(row: row, at: at, k: k)) continue;
+      if (k > from) {
+        yield (
+          row: row,
+          at: at,
+          from: from,
+          to: k,
+          stroke: stroke,
+          width: width,
+          dash: null,
+        );
+      }
+      from = k + 1;
+    }
+  }
+
+  /// 표가 깨졌으면(크기·칸 자리·겹침·선 범위) null — 부르는 쪽이 모르는 요소로 원본을 보존한다.
+  static PageTableElement? _parse(
+    Map raw, {
+    required String id,
+    required Rect rect,
+    required int appear,
+    required int disappear,
+    PageAnim? animIn,
+    PageAnim? animOut,
+  }) {
+    List<double>? sizes(Object? v) =>
+        v is List &&
+            v.isNotEmpty &&
+            v.every((n) => n is num && n.isFinite && n > 0)
+        ? [for (final n in v) (n as num).toDouble()]
+        : null;
+    final cols = sizes(raw['cols']), rows = sizes(raw['rows']);
+    final rawCells = raw['cells'], rawLines = raw['lines'] ?? const [];
+    if (cols == null ||
+        rows == null ||
+        // 빈자리를 채우니 터무니없는 크기는 막는다(가져오기 상한은 300칸).
+        cols.length * rows.length > 10000 ||
+        rawCells is! List ||
+        rawLines is! List) {
+      return null;
+    }
+    int? whole(Object? v) =>
+        v is num && v.isFinite && v == v.roundToDouble() ? v.toInt() : null;
+
+    final cells = <PageTableCell>[];
+    final taken = <(int, int)>{};
+    for (final m in rawCells) {
+      if (m is! Map) return null;
+      final r = whole(m['r']), c = whole(m['c']);
+      final rs = whole(m['rs'] ?? 1), cs = whole(m['cs'] ?? 1);
+      if (r == null || c == null || rs == null || cs == null) return null;
+      if (r < 0 || c < 0 || rs < 1 || cs < 1) return null;
+      if (r + rs > rows.length || c + cs > cols.length) return null;
+      for (var y = r; y < r + rs; y++) {
+        for (var x = c; x < c + cs; x++) {
+          if (!taken.add((y, x))) return null;
+        }
+      }
+      final box = PageElement.fromJson({
+        'type': 'shape',
+        'rect': const [0, 0, 1, 1],
+        for (final k in ['fill', ..._cellKeys])
+          if (m.containsKey(k)) k: m[k],
+      });
+      cells.add((
+        r: r,
+        c: c,
+        rs: rs,
+        cs: cs,
+        box: (box as PageShapeElement).copyWith(id: ''),
+      ));
+    }
+    for (var r = 0; r < rows.length; r++) {
+      for (var c = 0; c < cols.length; c++) {
+        if (!taken.contains((r, c))) {
+          cells.add((r: r, c: c, rs: 1, cs: 1, box: _blankBox));
+        }
+      }
+    }
+    cells.sort((a, b) => a.r != b.r ? a.r - b.r : a.c - b.c);
+
+    final lines = <PageTableLine>[];
+    for (final m in rawLines) {
+      if (m is! Map || m.containsKey('h') == m.containsKey('v')) return null;
+      final row = m.containsKey('h');
+      final at = whole(m['h'] ?? m['v']);
+      final from = whole(m['from']), to = whole(m['to']);
+      final stroke = tryParseHexColor(
+        m['stroke'] is String ? m['stroke'] as String : null,
+      );
+      if (at == null || from == null || to == null || stroke == null) {
+        return null;
+      }
+      final (across, along) = row ? (rows, cols) : (cols, rows);
+      if (at < 0 || at > across.length) return null;
+      if (from < 0 || from >= to || to > along.length) return null;
+      final width = m['stroke_width'];
+      lines.add((
+        row: row,
+        at: at,
+        from: from,
+        to: to,
+        stroke: stroke,
+        width: width is num && width.isFinite
+            ? width.toDouble().clamp(0.0, PageShapeElement.maxStrokeWidth)
+            : PageShapeElement.defaultStrokeWidth,
+        dash: pageDashPatterns.containsKey(m['dash'])
+            ? m['dash'] as String
+            : null,
+      ));
+    }
+    return PageTableElement(
+      id: id,
+      rect: rect,
+      cols: cols,
+      rows: rows,
+      cells: cells,
+      lines: lines,
+      appear: appear,
+      disappear: disappear,
+      animIn: animIn,
+      animOut: animOut,
+    );
+  }
+
+  /// 표는 돌리지 않는다([rot] 는 무시).
+  @override
+  PageTableElement copyWith({
+    String? id,
+    Rect? rect,
+    List<double>? cols,
+    List<double>? rows,
+    List<PageTableCell>? cells,
+    List<PageTableLine>? lines,
+    int? appear,
+    int? disappear,
+    double? rot,
+    PageAnim? animIn,
+    PageAnim? animOut,
+  }) => PageTableElement(
+    id: id ?? this.id,
+    rect: rect ?? this.rect,
+    cols: cols ?? this.cols,
+    rows: rows ?? this.rows,
+    cells: cells ?? this.cells,
+    lines: lines ?? this.lines,
+    appear: appear ?? this.appear,
+    disappear: disappear ?? this.disappear,
+    animIn: PageElement._anim(animIn, this.animIn),
+    animOut: PageElement._anim(animOut, this.animOut),
+  );
+
+  @override
+  Map<String, dynamic> toJson() {
+    List<num> sizes(List<double> v) => [
+      for (final n in v) n == n.roundToDouble() ? n.toInt() : n,
+    ];
+    final defaults = _blankBox.toJson();
+    return {
+      'type': 'table',
+      'id': id,
+      'rect': _rectJson,
+      'cols': sizes(cols),
+      'rows': sizes(rows),
+      'cells': [
+        for (final cell in cells)
+          if (!isBlank(cell)) _cellJson(cell, defaults),
+      ],
+      if (lines.isNotEmpty)
+        'lines': [
+          for (final l in lines)
+            {
+              l.row ? 'h' : 'v': l.at,
+              'from': l.from,
+              'to': l.to,
+              'stroke': colorToHex(l.stroke),
+              'stroke_width': l.width,
+              'dash': ?l.dash,
+            },
+        ],
+      ..._appearJson,
+    };
+  }
+
+  static Map<String, dynamic> _cellJson(
+    PageTableCell cell,
+    Map<String, dynamic> defaults,
+  ) {
+    final box = cell.box.toJson();
+    return {
+      'r': cell.r,
+      'c': cell.c,
+      if (cell.rs > 1) 'rs': cell.rs,
+      if (cell.cs > 1) 'cs': cell.cs,
+      'fill': box['fill'],
+      for (final k in _cellKeys)
+        if (box.containsKey(k) && box[k] != defaults[k]) k: box[k],
+    };
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PageTableElement &&
+          other.id == id &&
+          other.rect == rect &&
+          other.appear == appear &&
+          other.disappear == disappear &&
+          other.animIn == animIn &&
+          other.animOut == animOut &&
+          listEquals(other.cols, cols) &&
+          listEquals(other.rows, rows) &&
+          listEquals(other.cells, cells) &&
+          listEquals(other.lines, lines);
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    rect,
+    appear,
+    disappear,
+    animIn,
+    animOut,
+    Object.hashAll(cols),
+    Object.hashAll(rows),
+    Object.hashAll(cells),
+    Object.hashAll(lines),
+  );
+}
+
+/// 그리기·글꼴·이름처럼 '보이는 조각'이 필요한 곳: 표를 칸·테두리 도형으로 펼친다. 표가 없으면 그대로.
+List<PageElement> flatElements(Iterable<PageElement> elements) => [
+  for (final e in elements)
+    if (e is PageTableElement) ...e.parts else e,
+];
 
 /// 이 판이 모르는 종류의 요소(새 판이 만든 도형 등). 캔버스·굽기에 그리지 않고 고를 수도 없지만
 /// JSON 을 [raw] 그대로 들고 있다가 저장할 때 되돌려 놓는다(옛 판에서 고쳐도 사라지지 않게).

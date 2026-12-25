@@ -101,10 +101,15 @@ void main() {
   });
 
   test('clampRect: 최소 크기·슬라이드 안에 5% 남김', () {
-    final r = PageElement.clampRect(const Rect.fromLTWH(2, -3, 0.001, 0.5));
+    final r = PageElement.clampRect(const Rect.fromLTWH(2, -3, 0.0001, 0.5));
     expect(r.width, closeTo(PageElement.minSize, 1e-9));
-    expect(r.left, closeTo(0.95, 1e-9));
+    expect(r.left, closeTo(1 - PageElement.minSize, 1e-9)); // 작은 요소는 전부 안에
     expect(r.top, closeTo(-0.45, 1e-9)); // 아래 5% 가 슬라이드 안
+    // PPT 의 3px 줄·가장자리 요소는 그대로.
+    const bar = Rect.fromLTWH(0.1, 0, 0.4, 0.00278);
+    final kept = PageElement.clampRect(bar);
+    expect(kept.top, closeTo(0, 1e-9));
+    expect(kept.height, closeTo(bar.height, 1e-9));
     final big = PageElement.clampRect(const Rect.fromLTWH(0, 0, 9, 1));
     expect(big.width, closeTo(PageElement.maxSize, 1e-9));
   });

@@ -136,7 +136,7 @@ class PptLayoutResultDialog extends StatelessWidget {
                   context,
                   Icons.image_outlined,
                   '그림으로 둔 요소',
-                  '표·차트·회전한 도형처럼 고칠 수 없는 것은 페이지 배경 그림에 들어갔습니다.\n'
+                  '차트·회전한 도형처럼 고칠 수 없는 것은 페이지 배경 그림에 들어갔습니다.\n'
                       '${_numbers(droppedSlides)}번째 장',
                   '$dropped개',
                 ),

@@ -9520,12 +9520,12 @@ class _StagingPanel extends StatelessWidget {
                         final isFreePage =
                             item is ImageStagingItem &&
                             background?.isFreePage == true;
-                        // 편집 페이지 둘째 줄 = 글 상자·도형 글, 없으면 그림·도형 수.
+                        // 편집 페이지 둘째 줄 = 글 상자·도형·표 칸 글, 없으면 그림·도형·표 수.
                         final elements = isFreePage
                             ? background!.pageElements!
                             : const <PageElement>[];
                         final texts = [
-                          for (final e in elements)
+                          for (final e in flatElements(elements))
                             if (e is PageTextElement &&
                                 e.text.trim().isNotEmpty)
                               e.text.trim().replaceAll('\n', ' '),
@@ -9541,6 +9541,11 @@ class _StagingPanel extends StatelessWidget {
                                         .length
                                     case final n when n > 0)
                                   '도형 $n개',
+                                if (elements
+                                        .whereType<PageTableElement>()
+                                        .length
+                                    case final n when n > 0)
+                                  '표 $n개',
                               ].join(' · ');
                         final target = ContiInsertTarget(
                           key: ValueKey(entry.uid),

@@ -1,7 +1,7 @@
 """layout 명령(PPTX → 편집 페이지 요소) self-check: python3 python/test_pptx_layout.py
 
 python-pptx 로 견본을 만들어 받음·떨어뜨림 분류, 좌표·글자 크기 환산, 상속(마스터 제목 크기·테마 색),
-Delta 서식, 그룹 풀기, 그림 자르기, 4:3 여백, 숨긴 슬라이드, 애니메이션 클릭 단계(appear·disappear·steps·anim_lost)를 확인한다.
+Delta 서식, 그룹 풀기, 그림 자르기, 4:3 여백, 숨긴 슬라이드, 애니메이션 클릭 단계(appear·disappear·steps·anim_lost), 표(`table` 요소 하나)를 확인한다.
 두 번 굽기(배경 PNG, 애니메이션 배경 도형 잘라 내기)는 LibreOffice·PowerPoint 가 없으면 skip.
 """
 import io
@@ -32,7 +32,7 @@ SHAPE_KEYS = TEXT_KEYS | {"shape", "fill", "fill_alpha", "stroke", "stroke_width
 IMAGE_KEYS = {"type", "id", "rect", "path"}
 GEOM_KEYS = (SHAPE_KEYS - {"shape", "radius"}) | {"geom"}  # 특수 모양(말풍선 등)
 # 있을 때만 쓰는 키(3차: 회전·그라데이션·점선·그림자·선 끝)
-OPTIONAL_KEYS = {"rich", "valign", "rot", "fill_grad", "dash", "shadow", "head_end", "tail_end"}
+OPTIONAL_KEYS = {"rich", "valign", "rot", "fill_grad", "dash", "shadow", "head_end", "tail_end", "inset"}
 
 
 def close(a, b, tol=0.002):
@@ -368,7 +368,7 @@ def check_main(result, tmp):
     assert by(s2, fill_grad=by(s2, shape="rect")[2].get("fill_grad"))[0]["fill_grad"]["stops"], s2["elements"]
     turned = by(s2, fill="#FFFF00")[0]
     assert turned["rot"] == 30 and close(turned["rect"][0], 8 / 13.333), turned
-    assert s2["dropped"] == {"table": 1}, s2["dropped"]
+    assert s2["dropped"] == {"table": 1}, s2["dropped"]  # 표 스타일 정의가 파일에 없는 표(python-pptx 기본)
 
     s3 = slides[2]
     group = [e for e in s3["elements"] if e["type"] == "shape"]
@@ -701,6 +701,17 @@ def check_effects(tmp):
     assert pptx_layout._fmla("0-#ppt_w/2", {"ppt_w": 0.4}) == -0.2 and pptx_layout._fmla("__import__('os')", {}) is None
 
 
+def motion_effect(spid):
+    """클릭하면 오른쪽 0.3·아래 0.1 로 가는 이동 경로."""
+    return (f'<p:par><p:cTn id="{_next_id()}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>'
+            f'<p:par><p:cTn id="{_next_id()}" presetID="42" presetClass="path" presetSubtype="0" accel="50000" '
+            f'decel="50000" fill="hold" nodeType="clickEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>'
+            f'<p:animMotion origin="layout" path="M -3.1E-6 7.4E-7 L 0.3 0.1 E" pathEditMode="relative">'
+            f'<p:cBhvr><p:cTn id="{_next_id()}" dur="2000" fill="hold"/><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl>'
+            f'<p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName></p:attrNameLst></p:cBhvr>'
+            f'</p:animMotion></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>')
+
+
 def check_motion_path(tmp):
     """이동 경로(animMotion): 2번째 클릭에 오른쪽으로 0.3 — 요소가 이동 전(1~2 사이 보임)·이동 뒤(2부터, move 효과) 둘로."""
     prs = Presentation()
@@ -708,14 +719,7 @@ def check_motion_path(tmp):
     slide = prs.slides.add_slide(prs.slide_layouts[6])
     a = textbox(slide, 1, 1, 4, 1, "가").shape_id
     b = textbox(slide, 1, 3, 4, 1, "나").shape_id
-    motion = (f'<p:par><p:cTn id="{_next_id()}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>'
-              f'<p:par><p:cTn id="{_next_id()}" presetID="42" presetClass="path" presetSubtype="0" accel="50000" '
-              f'decel="50000" fill="hold" nodeType="clickEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>'
-              f'<p:animMotion origin="layout" path="M -3.1E-6 7.4E-7 L 0.3 0.1 E" pathEditMode="relative">'
-              f'<p:cBhvr><p:cTn id="{_next_id()}" dur="2000" fill="hold"/><p:tgtEl><p:spTgt spid="{a}"/></p:tgtEl>'
-              f'<p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName></p:attrNameLst></p:cBhvr>'
-              f'</p:animMotion></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>')
-    animate(slide, [fx_effect(b, [("animEffect", 'transition="in" filter="fade"', "", 500)]), motion])
+    animate(slide, [fx_effect(b, [("animEffect", 'transition="in" filter="fade"', "", 500)]), motion_effect(a)])
     path = tmp / "motion.pptx"
     prs.save(str(path))
     s = pptx_layout.layout_presentation(path, tmp / "out_motion")["slides"][0]
@@ -727,6 +731,45 @@ def check_motion_path(tmp):
     assert after["anim_in"]["fx"] == [{"t": "move", "off": [-0.3, -0.1]}], after
     assert after["anim_in"]["dur"] == 2000 and after["anim_in"]["ease"] == [0.5, 0.5], after
     assert eb["appear"] == 1, eb
+
+
+def check_group_insets(tmp):
+    """그룹 배율은 자리·크기에만 — 안쪽 여백(도형 inset, 글 상자 rect, 표 칸)과 글자는 그대로."""
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    scales = (2, 0.25)
+    for scale in scales:
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        group = slide.shapes.add_group_shape()
+        for x, margin in ((0, None), (3, 20)):  # 기본 여백, 직접 정한 여백(왼쪽 20pt)
+            filled = solid_shape(group.shapes, MSO_SHAPE.RECTANGLE, x, 0, 2, 1, "FF0000")
+            filled.text_frame.text = "안"
+            box = group.shapes.add_textbox(Inches(x), Inches(1), Inches(2), Inches(1))
+            box.text_frame.text = "글"
+            box.text_frame.word_wrap = True
+            if margin:
+                filled.text_frame.margin_left = box.text_frame.margin_left = Pt(margin)
+        table = add_table(slide, 1, 1, x=0, y=2)
+        table.table.cell(0, 0).text = "칸"
+        table.table.cell(0, 0).margin_left = Pt(20)
+        cell_fill(table.table.cell(0, 0), "00FF00")
+        group._element.append(table._element)
+        xfrm = group._element.grpSpPr.find(qn("a:xfrm"))
+        for tag, x, y in (("a:off", 0, 0), ("a:chOff", 0, 0)):
+            xfrm.find(qn(tag)).set("x", str(x)), xfrm.find(qn(tag)).set("y", str(y))
+        for tag, k in (("a:chExt", 1), ("a:ext", scale)):
+            xfrm.find(qn(tag)).set("cx", str(int(Inches(5) * k))), xfrm.find(qn(tag)).set("cy", str(int(Inches(3) * k)))
+    path = tmp / "group_insets.pptx"
+    prs.save(str(path))
+    for scale, s in zip(scales, pptx_layout.layout_presentation(path, tmp / "out_group_insets")["slides"]):
+        plain, plain_box, own, own_box, table = s["elements"]
+        assert "inset" not in plain and own["inset"] == table["cells"][0]["inset"] == [20, 3.6, 7.2, 3.6], (scale, s["elements"])
+        assert close(own["rect"][2], 2 * scale / 13.333), own
+        for e, x, left in ((plain_box, 0, 0.1), (own_box, 3, 20 / 72)):
+            want = (x * scale + left) / 13.333, (scale + 0.05) / 7.5, (2 * scale - left - 0.1) / 13.333, (scale - 0.1) / 7.5
+            assert all(close(a, b, 0.0001) for a, b in zip(e["rect"], want)), (scale, e["rect"], want)
+        # 18pt 한 줄(21.6 + 7.2pt)보다 낮아진 행은 글만큼, 넉넉하면 배율만큼
+        assert close(table["rect"][3] * 540, max(36 * scale, 28.8), 0.5) and close(table["rect"][2], scale / 13.333), (scale, table)
 
 
 def check_video(tmp, picture):
@@ -745,6 +788,182 @@ def check_video(tmp, picture):
     assert Path(video["path"]).read_bytes() == movie.read_bytes() and video["path"].endswith(".mp4"), video
     assert close(video["rect"][0], 1 / 13.333) and close(video["rect"][2], 4 / 13.333), video
     assert "appear" not in video and s["dropped"] == {"media": 1}, s
+
+
+TABLE_STYLE = """<a:tblStyleLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" def="{T}">
+<a:tblStyle styleId="{T}" styleName="t">
+ <a:wholeTbl><a:tcTxStyle b="off"><a:srgbClr val="111111"/></a:tcTxStyle><a:tcStyle><a:tcBdr>
+  <a:insideH><!-- 주석 --><a:ln w="12700"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:ln></a:insideH>
+ </a:tcBdr><a:fill><a:solidFill><a:srgbClr val="4F81BD"><a:tint val="20000"/></a:srgbClr></a:solidFill></a:fill></a:tcStyle></a:wholeTbl>
+ <a:band1H><a:tcStyle><a:tcBdr/><a:fill><a:solidFill><a:srgbClr val="4F81BD"><a:tint val="40000"/></a:srgbClr></a:solidFill></a:fill></a:tcStyle></a:band1H>
+ <a:firstCol><a:tcTxStyle b="on"/><a:tcStyle><a:tcBdr/></a:tcStyle></a:firstCol>
+ <a:firstRow><a:tcTxStyle b="on"><a:schemeClr val="lt1"/></a:tcTxStyle><a:tcStyle><a:tcBdr>
+  <a:bottom><a:ln w="38100"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></a:bottom>
+ </a:tcBdr><a:fill><a:solidFill><a:srgbClr val="000080"/></a:solidFill></a:fill></a:tcStyle></a:firstRow>
+</a:tblStyle></a:tblStyleLst>"""
+
+
+def add_table(slide, rows, cols, style=None, x=1, y=1, h=0.5):
+    """1in 칸 표. 표 스타일은 style(없으면 직접 서식만)."""
+    shape = slide.shapes.add_table(rows, cols, Inches(x), Inches(y), Inches(cols), Inches(rows * h))
+    pr = shape.table._tbl.tblPr
+    pr.remove(pr.find(qn("a:tableStyleId")))
+    if style:
+        etree.SubElement(pr, qn("a:tableStyleId")).text = style
+    return shape
+
+
+def cell_fill(cell, hex_):
+    cell.fill.solid()
+    cell.fill.fore_color.rgb = RGBColor.from_string(hex_)
+
+
+def check_table(tmp, bake):
+    """표 → `table` 요소: 직접 서식·합친 칸·빈 칸·테두리 합치기·행 늘리기·표 스타일·애니메이션, 못 바꾸는 표는 그림."""
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    new = lambda: prs.slides.add_slide(prs.slide_layouts[6])
+    prs.part.part_related_by(pptx_layout._RT_TABLE_STYLES)._blob = TABLE_STYLE.encode()
+
+    # 1: 직접 서식 — 겹침 순서, 합친 칸(가로 2 · 세로 2), 빈 칸, 맞닿은 테두리, 글이 넘치는 행
+    s1 = new()
+    solid_shape(s1, MSO_SHAPE.RECTANGLE, 0, 0, 1, 1, "123456")
+    shape = add_table(s1, 3, 3)
+    solid_shape(s1, MSO_SHAPE.RECTANGLE, 9, 0, 1, 1, "654321")
+    table = shape.table
+    table.cell(0, 0).merge(table.cell(0, 1))
+    table.cell(1, 0).merge(table.cell(2, 0))
+    table.cell(0, 0).text = "가로"
+    cell_fill(table.cell(0, 0), "FF0000")
+    table.cell(1, 0).text = "세로"
+    cell_fill(table.cell(1, 0), "00FF00")
+    cell_fill(table.cell(0, 2), "0000FF")  # 글 없이 채우기만
+    table.cell(1, 1).text = "하나\n둘\n셋"  # 채우기 없음 = 글 상자, 세 줄이라 0.5in 행이 늘어난다
+    for c in range(3):  # 첫 행 아래: 칸 셋이 같은 선 → 하나로. 아래 칸들의 '없음'보다 보이는 선이 이긴다
+        for r, side in ((0, "a:lnB"), (1, "a:lnT")):
+            ln = etree.SubElement(table.cell(r, c)._tc.get_or_add_tcPr(), qn(side), w="25400")
+            if side == "a:lnB":
+                etree.SubElement(etree.SubElement(ln, qn("a:solidFill")), qn("a:srgbClr"), val="ABCDEF")
+            else:
+                etree.SubElement(ln, qn("a:noFill"))
+
+    # 2: 표 스타일 — 첫 행·첫 열·줄무늬
+    styled = add_table(new(), 3, 2, "{T}").table
+    styled.first_row = styled.first_col = styled.horz_banding = True
+    for r in range(3):
+        for c in range(2):
+            styled.cell(r, c).text = f"{r}{c}"
+    cell_fill(styled.cell(2, 1), "00FFFF")  # 직접 서식이 이긴다
+
+    # 3: 그림으로 두는 표 — 정의 없는 스타일·세로 쓰기·300칸 초과·대각선·무늬 채우기·돌린 그룹 안
+    s3 = new()
+    add_table(s3, 1, 1, "{X}", x=0)
+    add_table(s3, 1, 1, x=2).table.cell(0, 0)._tc.get_or_add_tcPr().set("vert", "vert")
+    add_table(s3, 31, 10, y=3, h=0.1)
+    diagonal = etree.SubElement(add_table(s3, 1, 1, x=4).table.cell(0, 0)._tc.get_or_add_tcPr(), qn("a:lnTlToBr"))
+    etree.SubElement(etree.SubElement(diagonal, qn("a:solidFill")), qn("a:srgbClr"), val="FF0000")
+    etree.SubElement(add_table(s3, 1, 1, x=6).table.cell(0, 0)._tc.get_or_add_tcPr(), qn("a:pattFill"), prst="pct5")
+
+    turned = s3.shapes.add_group_shape()
+    turned._element.append(add_table(s3, 1, 1, x=8)._element)
+    xfrm = turned._element.grpSpPr.get_or_add_xfrm()
+    xfrm.set("rot", "5400000")
+    for tag, x, y in (("a:off", 8, 1), ("a:chOff", 8, 1)):
+        xfrm.find(qn(tag)).set("x", str(Inches(x))), xfrm.find(qn(tag)).set("y", str(Inches(y)))
+    for tag in ("a:ext", "a:chExt"):
+        xfrm.find(qn(tag)).set("cx", str(Inches(1))), xfrm.find(qn(tag)).set("cy", str(Inches(0.5)))
+
+    # 4: 표가 1번째 클릭에 흐리게 나타나 2번째에 움직이고 3번째에 사라짐 — 다른 도형처럼 표째 두 조각
+    s4 = new()
+    moving = add_table(s4, 1, 2)
+    for c in range(2):
+        cell_fill(moving.table.cell(0, c), "FF00FF")
+    fade = [("animEffect", 'transition="in" filter="fade"', "", 500)]
+    animate(s4, [fx_effect(moving.shape_id, fade), motion_effect(moving.shape_id), fx_effect(moving.shape_id, fade, preset="exit")])
+
+    # 5: 자동으로 감기는 글 — 18pt 한글 5자는 안쪽 0.8in 에 두 줄, 합친 두 칸(안쪽 1.8in)엔 한 줄. 아래는 안쪽 여백이 다른 도형
+    s5 = new()
+    wrap = add_table(s5, 2, 2, h=0.4).table
+    wrap.cell(0, 0).merge(wrap.cell(0, 1))
+    for r in range(2):
+        cell_fill(wrap.cell(r, 0), "FF0000")
+        wrap.cell(r, 0).text = "가나다라마"
+    wrap.cell(1, 0)._tc.get_or_add_tcPr().set("marL", "25400")
+    wrap.cell(1, 0)._tc.get_or_add_tcPr().set("marT", "-100")
+    for x, kind, text in ((5, MSO_SHAPE.RECTANGLE, "안"), (7, MSO_SHAPE.CLOUD, "안"), (9, MSO_SHAPE.RECTANGLE, "")):
+        padded = solid_shape(s5, kind, x, 1, 1, 1, "00FF00")
+        padded.text_frame.text = text
+        padded.text_frame.margin_right = Pt(20)
+
+    # 6: 빈 칸 글자 크기 — endParaRPr, 없으면 18pt
+    blank = add_table(new(), 1, 2).table
+    p = blank.cell(0, 0)._tc.find(qn("a:txBody")).find(qn("a:p"))
+    etree.SubElement(p, qn("a:pPr"), algn="r")
+    end = etree.SubElement(p, qn("a:endParaRPr"), sz="1400", b="1")
+    etree.SubElement(etree.SubElement(end, qn("a:solidFill")), qn("a:srgbClr"), val="FF00FF")
+    path = tmp / "table.pptx"
+    prs.save(str(path))
+
+    slides = pptx_layout.layout_presentation(path, tmp / "out_table", bake)["slides"]
+    e1 = slides[0]["elements"]
+    assert slides[0]["dropped"] == {} and [e.get("fill") for e in (e1[0], e1[-1])] == ["#123456", "#654321"], e1
+    (t1,) = e1[1:-1]
+    px = lambda inches: round(inches * 144)
+    grown = (3 * 18 * 1.2 + 7.2) / 72  # 세 줄 18pt + 위아래 여백
+    assert t1["type"] == "table" and t1["cols"] == [144] * 3, t1
+    assert t1["rows"] == [72, px(1.5 + grown) - 216, px(2 + grown) - px(1.5 + grown)], t1
+    assert [round(v * d) for v, d in zip(t1["rect"], (1920, 1080) * 2)] == [144, 144, 432, sum(t1["rows"])], t1
+    cells = {(c["r"], c["c"]): c for c in t1["cells"]}
+    assert list(cells) == [(0, 0), (0, 2), (1, 0), (1, 1), (1, 2), (2, 1), (2, 2)], t1  # 가려진 자리 없음, 빈 칸 있음
+    wide, tall, text = cells[0, 0], cells[1, 0], cells[1, 1]
+    assert (wide["cs"], wide["text"], wide["fill"], wide["valign"], wide["align"]) == (2, "가로", "#FF0000", "top", "left") and "rs" not in wide, wide
+    assert (tall["rs"], tall["text"]) == (2, "세로") and "cs" not in tall, tall
+    assert text["fill"] is None and text["text"] == "하나\n둘\n셋" and "inset" not in text, text
+    assert cells[0, 2]["fill"] == "#0000FF" and cells[2, 2]["fill"] is None and not any("text" in cells[k] for k in ((0, 2), (2, 2))), t1
+    assert t1["lines"] == [{"h": 1, "from": 0, "to": 3, "stroke": "#ABCDEF", "stroke_width": 2}], t1
+
+    assert slides[1]["dropped"] == {}, slides[1]
+    (t2,) = slides[1]["elements"]
+    cells = t2["cells"]
+    assert [e["text"] for e in cells] == ["00", "01", "10", "11", "20", "21"], t2
+    assert [e["fill"] for e in cells] == ["#000080"] * 2 + ["#D0D8E8"] * 2 + ["#E9EDF4", "#00FFFF"], cells
+    assert [e["color"] for e in cells] == ["#FFFFFF"] * 2 + ["#111111"] * 4, cells
+    assert [e.get("bold", False) for e in cells] == [True, True, True, False, True, False], cells
+    assert [(e["h"], e["stroke"], e["stroke_width"]) for e in t2["lines"]] == [(1, "#FF0000", 3), (2, "#FFFFFF", 1)], t2
+
+    assert slides[2]["dropped"] == {"table": 6}, slides[2]["dropped"]
+    assert all(e["type"] == "image" for e in slides[2]["elements"]), slides[2]["elements"]
+    before, after = slides[3]["elements"]
+    assert slides[3]["steps"] == 4 and "anim_lost" not in slides[3], slides[3]
+    assert (before["appear"], before["disappear"], after["appear"], after["disappear"]) == (1, 2, 2, 3), slides[3]
+    assert before["anim_in"]["fx"] == [{"t": "fade"}] and after["anim_in"]["fx"][0]["t"] == "move" and "anim_out" in after, slides[3]
+    assert before["cells"] == after["cells"] and before["id"] != after["id"], slides[3]
+    t5, *shapes = slides[4]["elements"]
+    assert t5["rows"] == [58, px(1 + 0.4 + 0.65) - px(1.4)], t5  # 2줄 × 18 × 1.2 + 아래 여백 3.6pt
+    # 안쪽 여백은 앱 기본(7.2·3.6)과 다를 때만(도형은 글이 있을 때만), 음수는 0
+    assert [e.get("inset") for e in t5["cells"][:2] + shapes] == [None, [2, 0, 7.2, 3.6], [7.2, 3.6, 20, 3.6], [7.2, 3.6, 20, 3.6], None], slides[4]
+    own, plain = slides[5]["elements"][0]["cells"]
+    assert own == {"r": 0, "c": 0, "fill": None, "font_size": 14, "color": "#FF00FF", "bold": True, "align": "right",
+                   "font_family": own["font_family"], "valign": "top"}, own
+    assert plain["font_size"] == 18 and plain["align"] == "left", plain
+    # 줄 수: 낱말째 감기, 하이픈 뒤·긴 낱말 글자에서 끊기 (Pretendard 10pt: 한글 8.6pt, 빈칸 2.5pt)
+    count = lambda text, room: pptx_layout._wrapped_lines([(text, {"size": 10, "bold": False, "font": "Pretendard"})], room)
+    assert [count("가나 다라 마바", r) for r in (100, 45, 30, 10)] == [1, 2, 3, 6]
+    assert count("가나다 라마", 40) == 2 and count("010-1234", 30) == 2 and count("", 10) == 1 and count("가나 ", 18) == 1
+
+    exact = 4 * pptx_layout._char_em("가", "Pretendard", False) * 10  # 칸 폭과 딱 같으면 넘긴다
+    assert [count("가나다라", r) for r in (exact, exact + 0.1)] == [2, 1]
+
+    # 표 스타일 파일이 깨졌으면 표를 그림으로(까닭 table), shade 도 선형 RGB(강조 1 의 50% = PowerPoint 385D8A)
+    prs.part.part_related_by(pptx_layout._RT_TABLE_STYLES)._blob = b"<broken"
+    prs.save(str(path))
+    assert pptx_layout.layout_presentation(path, tmp / "out_broken")["slides"][1]["dropped"] == {"table": 1}
+    color = etree.fromstring(f'<a:srgbClr xmlns:a="{A[1:-1]}" val="4F81BD"><a:shade val="50000"/></a:srgbClr>')
+    assert pptx_layout._Colors(None, {}).resolve(color) == ("#385D8A", 1.0)
+    if bake:
+        assert slides[2]["elements"]  # 그림으로 둔 표는 사라지지 않는다
+        with Image.open(slides[0]["background_png"]) as bg:  # 요소로 바꾼 표가 배경에 남지 않는다
+            assert min(bg.convert("RGB").getpixel((round(1.2 * 144), round(1.4 * 144)))) > 250
 
 
 def main():
@@ -775,6 +994,8 @@ def main():
         check_effects(tmp)
         check_motion_path(tmp)
         check_video(tmp, picture)
+        check_table(tmp, bake)
+        check_group_insets(tmp)
         anim = tmp / "anim.pptx"
         make_anim(anim)
         s6, s8 = check_anim(pptx_layout.layout_presentation(anim, tmp / "out_anim_plain"))

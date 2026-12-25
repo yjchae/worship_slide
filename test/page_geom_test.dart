@@ -227,7 +227,7 @@ void main() {
     // 안쪽 여백(좌우 7.2pt) 만큼 글 영역보다 좁다.
     expect(
       text.width,
-      closeTo(area.width - 2 * PageShapeElement.textInsetH * canvas.height / 540, 1),
+      closeTo(area.width - PageShapeElement.defaultInset.horizontal * canvas.height / 540, 1),
     );
   });
 

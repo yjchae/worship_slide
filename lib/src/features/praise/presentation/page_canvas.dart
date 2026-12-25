@@ -78,7 +78,7 @@ class PageCanvas extends StatelessWidget {
                       filterQuality: FilterQuality.high,
                     ),
                   ),
-                for (final element in elements)
+                for (final element in flatElements(elements))
                   Positioned(
                     // 배경 그림이 늦게 읽혀 앞 칸이 늘어도 편집기 상태(커서·한글 조합)가 남게.
                     key: ValueKey(element.id),
@@ -94,6 +94,8 @@ class PageCanvas extends StatelessWidget {
                       ),
                       PageShapeElement() => _shape(element),
                       PageTextElement() => _text(element),
+                      // 표는 flatElements 가 칸·선 도형으로 펼쳤다.
+                      PageTableElement() ||
                       PageUnknownElement() => const SizedBox.shrink(),
                     }),
                   ),
@@ -132,10 +134,7 @@ class PageCanvas extends StatelessWidget {
               Positioned.fromRect(
                 rect: text,
                 child: Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: PageShapeElement.textInsetH * fontScale,
-                    vertical: PageShapeElement.textInsetV * fontScale,
-                  ),
+                  padding: e.textPadding(text.size, fontScale),
                   child: _text(e),
                 ),
               ),
@@ -153,9 +152,9 @@ class PageCanvas extends StatelessWidget {
       CustomPaint(painter: PageShapePainter(e, fontScale)),
       if (e.holdsText)
         Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: PageShapeElement.textInsetH * fontScale,
-            vertical: PageShapeElement.textInsetV * fontScale,
+          padding: e.textPadding(
+            Size(e.rect.width * width, e.rect.height * height),
+            fontScale,
           ),
           child: _text(e),
         ),

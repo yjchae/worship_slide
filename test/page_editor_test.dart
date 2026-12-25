@@ -198,8 +198,29 @@ void main() {
 
     test('반대쪽을 넘겨 끌어도 가장 작은 크기에서 멈춘다', () {
       final r = resizePageRect(start, PageHandle.right, const Offset(-1, 0));
-      expect(r.width, closeTo(PageElement.minSize, 1e-9));
+      expect(r.width, closeTo(PageElement.minDragSize, 1e-9));
       expect(r.left, closeTo(start.left, 1e-9));
+    });
+
+    test('이미 하한보다 작은 요소는 잡아도 커지지 않고, 키우는 것은 된다', () {
+      const bar = Rect.fromLTWH(0.2, 0.9, 0.4, 0.00278);
+      final wider = resizePageRect(bar, PageHandle.right, const Offset(0.1, 0));
+      expect(near(wider, const Rect.fromLTWH(0.2, 0.9, 0.5, 0.00278)), isTrue);
+      final shrink = resizePageRect(
+        bar,
+        PageHandle.bottom,
+        const Offset(0, -1),
+      );
+      expect(near(shrink, bar), isTrue);
+      const star = Rect.fromLTWH(0.2, 0.2, 0.014, 0.025);
+      final same = resizePageRect(
+        star,
+        PageHandle.bottomRight,
+        const Offset(-0.1, -0.1),
+        keepAspect: true,
+      );
+      expect(same.width, closeTo(star.width, 1e-9));
+      expect(same.height, lessThanOrEqualTo(star.height + 1e-9));
     });
   });
 
@@ -518,7 +539,7 @@ void main() {
       text: '광고',
     );
     await _open(tester, elements: [box]);
-    expect(find.text('글 상자나 도형을 고르면 쓸 수 있습니다.'), findsOneWidget);
+    expect(find.text('글 상자·도형·표를 고르면 쓸 수 있습니다.'), findsOneWidget);
     IconButton bold() => tester.widget<IconButton>(
       find.ancestor(
         of: find.byIcon(Icons.format_bold_rounded),
@@ -531,7 +552,7 @@ void main() {
     await tester.tapAt(_at(tester, box.rect));
     await tester.pump(const Duration(milliseconds: 500));
     expect(bold().onPressed, isNotNull);
-    expect(find.text('글 상자나 도형을 고르면 쓸 수 있습니다.'), findsNothing);
+    expect(find.text('글 상자·도형·표를 고르면 쓸 수 있습니다.'), findsNothing);
     expect(tester.getTopLeft(find.byType(PageCanvas)).dy, top);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();

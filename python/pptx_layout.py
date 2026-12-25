@@ -1,13 +1,16 @@
 """PPTX 슬라이드 → 슬라이드 편집 페이지 요소(page_elements) — `ppt_tool layout <pptx> <out_dir>`.
 
-받을 수 있는 것(글 상자·자리표시자 글·사각형·둥근 사각형·타원·선·화살표·png/jpg 그림, 그것만 든 그룹)은
-요소 JSON 으로 내고, 나머지(표·차트·SmartArt·회전·그라데이션·다른 모양·효과 그림 …)는 슬라이드에 남긴 채
+받을 수 있는 것(글 상자·자리표시자 글·사각형·둥근 사각형·타원·선·화살표·png/jpg 그림·표, 그것만 든 그룹)은
+요소 JSON 으로 내고, 나머지(차트·SmartArt·회전·그라데이션·다른 모양·효과 그림 …)는 슬라이드에 남긴 채
 "요소로 바꾼 것을 지운 사본"을 기존 굽기 경로로 구워 슬라이드마다 배경 PNG 로 쓴다(두 번 굽기).
 요소 JSON 키는 lib/src/features/praise/domain/page_element.dart, 글 서식은 page_rich_text.dart 와 같다.
 출력 계약: planning/ppt-style-editor/shapes-contract.md
 """
 import colorsys
+import copy
+import functools
 import io
+import itertools
 import json
 import os
 import struct
@@ -25,6 +28,7 @@ _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 _P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 _R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 _RT_THEME = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme"
+_RT_TABLE_STYLES = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/tableStyles"
 
 CANVAS_W, CANVAS_H = 1920, 1080
 CANVAS_ASPECT = CANVAS_W / CANVAS_H
@@ -33,6 +37,7 @@ EMU_PER_PT = 12700
 MIN_FONT, MAX_FONT = 8, 300  # PageTextElement.minFontSize·maxFontSize
 MAX_STROKE = 40  # PageShapeElement.maxStrokeWidth
 DEFAULT_INSETS = (91440, 45720, 91440, 45720)  # l, t, r, b (EMU) — PPT 기본
+APP_INSET = [7.2, 3.6, 7.2, 3.6]  # 앱 도형 안쪽 여백 기본값(540pt 기준 pt) — 같으면 `inset` 을 안 쓴다
 _SHAPES = {"rect": "rect", "roundRect": "round_rect", "ellipse": "ellipse"}
 # 그 밖의 프리셋(말풍선·구름·별 …)은 앱이 정의를 계산해 그리는 특수 모양(`geom`) — 앱 에셋에 있는 이름만.
 _PRESETS = preset_names()
@@ -105,6 +110,14 @@ def _hls_apply(rgb, fn):
     return colorsys.hls_to_rgb(h, min(max(l, 0), 1), min(max(s, 0), 1))
 
 
+def _to_linear(c):
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def _to_srgb(c):
+    return c * 12.92 if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055
+
+
 class _Colors:
     """schemeClr 를 이 슬라이드의 색 대응(clrMap)·테마로 푼다."""
 
@@ -131,10 +144,7 @@ class _Colors:
             else:
                 hex_ = self.theme.colors.get(self.map.get(val, val))
         elif kind == "scrgbClr":
-            def srgb(v):
-                c = _int(v) / 100000
-                return c * 12.92 if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055
-            hex_ = "".join(f"{round(min(max(srgb(node.get(k)), 0), 1) * 255):02X}" for k in "rgb")
+            hex_ = "".join(f"{round(min(max(_to_srgb(_int(node.get(k)) / 100000), 0), 1) * 255):02X}" for k in "rgb")
         elif kind == "hslClr":
             r, g, b = colorsys.hls_to_rgb(_int(node.get("hue")) / 21600000, _int(node.get("lum")) / 100000, _int(node.get("sat")) / 100000)
             hex_ = "".join(f"{round(c * 255):02X}" for c in (r, g, b))
@@ -151,10 +161,10 @@ class _Colors:
                 rgb = _hls_apply(rgb, lambda h, l, s: (h, l + v, s))
             elif m == "satMod":
                 rgb = _hls_apply(rgb, lambda h, l, s: (h, l, s * v))
-            elif m == "shade":
-                rgb = tuple(c * v for c in rgb)
+            elif m == "shade":  # 검정·흰색 섞기는 선형 RGB 에서(PowerPoint·LibreOffice 와 같게)
+                rgb = tuple(_to_srgb(_to_linear(c) * v) for c in rgb)
             elif m == "tint":
-                rgb = tuple(c + (1 - c) * (1 - v) for c in rgb)
+                rgb = tuple(_to_srgb(_to_linear(c) * v + 1 - v) for c in rgb)
             elif m == "alpha":
                 alpha = v
             elif m == "alphaMod":
@@ -218,6 +228,7 @@ class _Slide:
                 clr_map = dict(override.attrib)
         self.colors = _Colors(self.theme, clr_map)
         self.slide = slide
+        self.prs_part = prs.part
         self.source_dir = getattr(prs, "_ws_source_dir", None)
         self.layout_root = layout._element
         self.master_root = master._element
@@ -718,14 +729,18 @@ def _convert_sp(ctx, frame, el, tf, connector=False):
     effect = _shape_effect(el, shadow_ok=True) or text_effect
     valign = _VALIGN.get(_first_attr(body_prs, "anchor"), "top")
 
+    # 안쪽 여백은 글자처럼 그룹 배율(tf)을 안 탄다(PowerPoint·LibreOffice 와 같게).
+    insets = [_int(_first_attr(body_prs, k), d) for k, d in zip(("lIns", "tIns", "rIns", "bIns"), DEFAULT_INSETS)]
+
     if fill is None and line is None:
         if not has_text:
             return [], False  # 안 보이는 도형·빈 자리표시자
-        insets = [_int(_first_attr(body_prs, k), d) for k, d in zip(("lIns", "tIns", "rIns", "bIns"), DEFAULT_INSETS)]
-        ix, iy = insets[0] * tf[0], insets[1] * tf[2]
-        tx, ty = x + ix, y + iy
-        tw = max(w - ix - insets[2] * tf[0], 1)
-        th = max(h - iy - insets[3] * tf[2], 1)
+        tx, ty = x + insets[0], y + insets[1]
+        tw, th = w - insets[0] - insets[2], h - insets[1] - insets[3]
+        if tw <= 0:  # 줄인 그룹 안 작은 상자 — 여백이 상자보다 크면 그 방향 여백은 버린다
+            tx, tw = x, max(w, 1)
+        if th <= 0:
+            ty, th = y, max(h, 1)
         if _first_attr(body_prs, "wrap") == "none":
             # 줄바꿈 없는 상자는 PowerPoint 글꼴 폭에 꼭 맞게 잡혀 있다 — 앱 글꼴이 조금만 넓어도 줄이 바뀌니 넓혀 둔다.
             # ponytail: 30% 고정 여유, 실제 글 폭을 재려면 글꼴 측정이 필요하다.
@@ -746,6 +761,8 @@ def _convert_sp(ctx, frame, el, tf, connector=False):
 
     stroke = dict(stroke=line[0] if line else None, stroke_width=line[1] if line else 0)
     line_decor = dict(dash=line[3] if line else None)
+    if has_text:
+        decor["inset"] = [round(max(v, 0) / EMU_PER_PT * frame.size_scale, 1) for v in insets]
     if prst not in _SHAPES:
         geom = _geometry_spec(el, prst)
         if geom is None:
@@ -769,7 +786,7 @@ def _convert_sp(ctx, frame, el, tf, connector=False):
 
 def _shape_json(frame, x, y, w, h, kind, fill, stroke, stroke_width, flip_h=False, flip_v=False,
                 radius=0.1667, valign="middle", text=None, grad=None, dash=None, shadow=None,
-                head_end=None, tail_end=None, rot=0):
+                head_end=None, tail_end=None, rot=0, inset=None):
     """PageShapeElement.toJson 과 같은 키·순서(새 꾸밈 키는 있을 때만)."""
     text = text or {"text": "", "font_size": 40, "color": "#000000", "bold": False, "align": "center", "font_family": "Pretendard"}
     out = {
@@ -797,6 +814,8 @@ def _shape_json(frame, x, y, w, h, kind, fill, stroke, stroke_width, flip_h=Fals
         out["tail_end"] = tail_end
     out.update(text)
     out["valign"] = valign
+    if inset and inset != APP_INSET:
+        out["inset"] = inset
     if rot:
         out["rot"] = rot
     return out
@@ -887,6 +906,337 @@ def _convert_pic(ctx, frame, el, tf, out_dir, name):
     return [image], border or _shape_effect(el)
 
 
+# ── 표 ────────────────────────────────────────────────────────────────
+
+MAX_TABLE_CELLS = 300  # 넘으면 그림으로 둔다(편집 창이 무거워진다)
+# 표 스타일 부분, 뒤가 이긴다.
+_TABLE_PARTS = ("wholeTbl", "band2V", "band1V", "band2H", "band1H", "lastCol", "firstCol", "lastRow", "firstRow",
+                "seCell", "swCell", "neCell", "nwCell")
+_CELL_LINES = {"left": "lnL", "right": "lnR", "top": "lnT", "bottom": "lnB", "tl2br": "lnTlToBr", "tr2bl": "lnBlToTr"}
+_FILL_TAGS = ("noFill", "solidFill", "gradFill", "pattFill", "blipFill", "grpFill")
+
+
+def _fill_node(parent):
+    return next((c for c in parent if _local(c.tag) in _FILL_TAGS), None) if parent is not None else None
+
+
+def _table_style(ctx, tbl_pr):
+    """표 스타일 정의(없이 직접 서식만 쓰는 표는 빈 요소). 파일에 정의가 없으면 모양을 모르니 _Drop."""
+    inline = tbl_pr.find(f"{_A}tableStyle")
+    if inline is not None:
+        return inline
+    style_id = tbl_pr.findtext(f"{_A}tableStyleId")
+    if not style_id:
+        return etree.Element(f"{_A}tblStyle")
+    try:
+        blob = ctx.prs_part.part_related_by(_RT_TABLE_STYLES).blob
+        styles = etree.fromstring(blob, etree.XMLParser(remove_comments=True))
+    except (KeyError, etree.XMLSyntaxError):  # 표 스타일 파일이 없거나 깨짐
+        raise _Drop("table")
+    style = next((s for s in styles if s.get("styleId") == style_id), None)
+    if style is None:
+        raise _Drop("table")
+    return style
+
+
+def _table_parts(tbl_pr, r, c, rows, cols):
+    """칸 (r, c) 에 걸리는 표 스타일 부분 [(이름, 첫 행, 끝 행, 첫 열, 끝 열)] — 뒤가 이긴다."""
+    on = lambda flag: tbl_pr.get(flag) in ("1", "true")
+    first_r, last_r = on("firstRow") and r == 0, on("lastRow") and r == rows - 1
+    first_c, last_c = on("firstCol") and c == 0, on("lastCol") and c == cols - 1
+    row, col = (r, r, 0, cols - 1), (0, rows - 1, c, c)
+    hits = {
+        "wholeTbl": (0, rows - 1, 0, cols - 1),
+        f"band{1 + (c - on('firstCol')) % 2}V": on("bandCol") and not (first_c or last_c) and col,
+        f"band{1 + (r - on('firstRow')) % 2}H": on("bandRow") and not (first_r or last_r) and row,
+        "lastCol": last_c and col, "firstCol": first_c and col, "lastRow": last_r and row, "firstRow": first_r and row,
+        "seCell": last_r and last_c and (r, r, c, c), "swCell": last_r and first_c and (r, r, c, c),
+        "neCell": first_r and last_c and (r, r, c, c), "nwCell": first_r and first_c and (r, r, c, c),
+    }
+    return [(name, *hits[name]) for name in _TABLE_PARTS if hits.get(name)]
+
+
+def _cell_sp(tc, tc_pr, tbl_pr, style, parts):
+    """표 칸 → 임시 p:sp(표 스타일을 푼 채우기·글 서식) — 도형용 `_resolve_fill`·`_read_text` 를 그대로 쓰려고."""
+    sp = etree.Element(f"{_P}sp")
+    sp_pr = etree.SubElement(sp, f"{_P}spPr")
+
+    fills = [style.find(f"{_A}tblBg"), *(style.find(f"{_A}{name}/{_A}tcStyle") for name, *_ in parts)]
+    fill = _fill_node(tc_pr)
+    for owner in reversed(fills):
+        if fill is None and owner is not None:
+            fill = _fill_node(owner.find(f"{_A}fill"))
+            if fill is None:
+                fill = owner.find(f"{_A}fillRef")
+    if fill is None:
+        fill = _fill_node(tbl_pr)
+    if fill is not None:
+        owner = etree.SubElement(sp, f"{_P}style") if _local(fill.tag) == "fillRef" else sp_pr
+        owner.append(copy.deepcopy(fill))
+
+    body = etree.SubElement(sp, f"{_P}txBody")
+    for child in tc.find(f"{_A}txBody") if tc.find(f"{_A}txBody") is not None else ():
+        if _local(child.tag) != "bodyPr":
+            body.append(copy.deepcopy(child))
+
+    # 표 스타일의 글 서식은 칸 lstStyle 자리에 — run·칸 서식보다 약하고 프레젠테이션 기본보다 세다.
+    # ponytail: 표 스타일의 글꼴(fontRef·font)은 안 읽는다 — 내장 스타일은 모두 본문 글꼴이다.
+    attrs, color = {}, None
+    for name, *_ in parts:
+        text = style.find(f"{_A}{name}/{_A}tcTxStyle")
+        if text is None:
+            continue
+        attrs.update({k: "1" if text.get(k) == "on" else "0" for k in ("b", "i") if text.get(k) in ("on", "off")})
+        color = next((c for c in text if _local(c.tag).endswith("Clr")), color)
+    if attrs or color is not None:
+        lst = body.find(f"{_A}lstStyle")
+        if lst is None:
+            lst = etree.SubElement(body, f"{_A}lstStyle")
+        for n in range(1, 10):
+            level = lst.find(f"{_A}lvl{n}pPr")
+            if level is None:
+                level = etree.SubElement(lst, f"{_A}lvl{n}pPr")
+            rpr = level.find(f"{_A}defRPr")
+            if rpr is None:
+                rpr = etree.SubElement(level, f"{_A}defRPr")
+            for k, v in attrs.items():
+                if rpr.get(k) is None:
+                    rpr.set(k, v)
+            if color is not None and _fill_node(rpr) is None:
+                etree.SubElement(rpr, f"{_A}solidFill").append(copy.deepcopy(color))
+    return sp
+
+
+@functools.lru_cache(maxsize=None)
+def _char_em(ch, family, bold):
+    """글자 폭(em) — 이 PC 에 깔린 그 글꼴로, 없으면 앱에 실린 Pretendard 로 잰다."""
+    import ppt_tool  # 늦은 import — ppt_tool 이 이 모듈을 부른다
+
+    own = family == "Pretendard"
+    path, face = (not own and installed_fonts().get(family)) or (
+        ppt_tool._get_font_path(f"Pretendard-{'Bold' if bold else 'Regular'}.ttf"), None)
+    width = _measure_font(path, face or 0).getlength(ch) / 100
+    if _is_east_asian(ch):  # 없는 글꼴은 대개 맑은 고딕·나눔고딕(0.92~0.94em). 한글이 없는 글꼴이 준 빈칸 폭도 막는다
+        width = max(width, 0.94 if face is None and not own else 0.86)
+    return width
+
+
+@functools.lru_cache(maxsize=None)
+def _measure_font(path, face):
+    from PIL import ImageFont
+
+    return ImageFont.truetype(path, 100, index=face)
+
+
+def _wrapped_lines(spans, room):
+    """폭 room(pt)에 글이 감기는 줄 수. 한글도 낱말째 넘긴다(PowerPoint·LibreOffice). 하이픈·빗금 뒤, 여는 괄호 앞, 한자·가나 사이는 끊고,
+    상자보다 긴 낱말만 글자에서 끊는다."""
+    room -= 0.01  # 폭이 딱 맞으면 넘긴다(LibreOffice 와 같게)
+    lines, used, word = 1, 0, 0  # used = 이 줄에 확정된 폭, word = 아직 안 끝난 낱말 폭
+    for ch, attrs in ((ch, attrs) for text, attrs in spans for ch in text):
+        width = _char_em(ch, attrs["font"], attrs["bold"]) * attrs["size"]
+        if ch.isspace():
+            used, word = used + word + width, 0
+            continue
+        if ch == "(":
+            used, word = used + word, 0
+        if used and used + word + width > room:
+            lines, used = lines + 1, 0
+        if word and word + width > room:
+            lines, word = lines + 1, 0
+        word += width
+        if ch in "-/" or 0x3040 <= ord(ch) <= 0x30FF or 0x4E00 <= ord(ch) <= 0x9FFF:
+            used, word = used + word, 0
+    return lines
+
+
+def _cell_height(ctx, sp, tc_pr, width):
+    """칸 글이 다 들어가는 높이(EMU). PowerPoint 는 행이 모자라면 이만큼 늘려 그린다.
+    ponytail: 줄 높이는 1.2 고정, 이 PC 에 없는 글꼴은 Pretendard 폭 — 낱말이 칸 끝에 아슬아슬하면 한 줄 어긋날 수 있다."""
+    lines, _, _ = _read_text(ctx, sp, 1, 1)
+    defaults = [level.find(f"{_A}defRPr") for level in ctx.level_styles(sp, 0)]
+    empty = _int(_first_attr([*sp.iter(f"{_A}endParaRPr"), *defaults], "sz"), 1800) / 100
+    room = (width - _int(tc_pr.get("marL"), DEFAULT_INSETS[0]) - _int(tc_pr.get("marR"), DEFAULT_INSETS[2])) / EMU_PER_PT
+    # 줄마다 그 문단의 줄 간격(직접 정한 것만) — _read_text 는 문단을 <a:br> 마다 한 줄로 나눈다.
+    spacing = [para.find(f"{_A}pPr/{_A}lnSpc/*") for para in sp.iter(f"{_A}p") for _ in range(1 + len(para.findall(f"{_A}br")))]
+    text = 0
+    for (spans, _), space in zip(lines, spacing):
+        height = max((a["size"] for _, a in spans), default=empty) * 1.2
+        if space is not None:
+            value = _int(space.get("val"))
+            height = value / 100 if _local(space.tag) == "spcPts" else height * value / 100000
+        text += height * _wrapped_lines(spans, room)
+    return text * EMU_PER_PT + _int(tc_pr.get("marT"), DEFAULT_INSETS[1]) + _int(tc_pr.get("marB"), DEFAULT_INSETS[3])
+
+
+# 칸 글 칸의 기본값(도형과 같다) — 같으면 안 쓴다.
+_CELL_DEFAULTS = {"text": "", "font_size": 40, "color": "#000000", "bold": False, "align": "center",
+                  "font_family": "Pretendard", "valign": "middle", "fill_alpha": 1, "inset": APP_INSET}
+
+
+def _cell_json(ctx, frame, sp, tc_pr):
+    """임시 칸 도형 → (칸 JSON 의 채우기·글 칸, 효과 빠짐 여부). 못 바꾸면 _Drop."""
+    fill, grad = _resolve_fill(ctx, sp)
+    lines, align, effect = _read_text(ctx, sp, 1, frame.size_scale)
+    blank = not any(t.strip() for spans, _ in lines for t, _ in spans)
+    if blank:  # 빈 칸도 나중에 쓸 글 서식을 싣는다 — 글자 하나를 넣어 읽고 글만 비운다
+        body = sp.find(f"{_P}txBody")
+        style = next(body.iter(f"{_A}rPr", f"{_A}endParaRPr"), None)
+        paras = body.findall(f"{_A}p")
+        ppr = paras[0].find(f"{_A}pPr") if paras else None
+        _remove(paras)
+        para = etree.SubElement(body, f"{_A}p")
+        if ppr is not None:
+            para.append(ppr)
+        run = etree.SubElement(para, f"{_A}r")
+        if style is not None:
+            style.tag = f"{_A}rPr"
+            run.append(style)
+        etree.SubElement(run, f"{_A}t").text = "가"
+        lines, align, effect = *_read_text(ctx, sp, 1, frame.size_scale)[:2], False
+    cell = {
+        "fill_alpha": round(fill[1], 3) if fill else 1,
+        **_text_fields(lines, align),
+        "valign": _VALIGN.get(tc_pr.get("anchor"), "top"),
+        "inset": [round(max(_int(tc_pr.get(k), d), 0) / EMU_PER_PT * frame.size_scale, 1)
+                  for k, d in zip(("marL", "marT", "marR", "marB"), DEFAULT_INSETS)],
+    }
+    if blank:
+        cell["text"] = ""
+        cell.pop("rich", None)
+    cell = {k: v for k, v in cell.items() if k not in _CELL_DEFAULTS or v != _CELL_DEFAULTS[k]}
+    return {"fill": fill[0] if fill else None, **({"fill_grad": grad} if grad else {}), **cell}, effect
+
+
+def _convert_table(ctx, frame, el, tf):
+    """표 → (`table` 요소 하나, 효과 빠짐 수). 못 바꾸면 _Drop(표 전체가 그림). 형식은 shapes-contract.md."""
+    for group in el.iterancestors(f"{_P}grpSp"):  # 앱은 표를 못 돌린다
+        x = group.find(f"{_P}grpSpPr/{_A}xfrm")
+        if x is not None and (_rot(x) or "1" in (x.get("flipH"), x.get("flipV"))):
+            raise _Drop("table")
+    xfrm = ctx.xfrm(el)
+    tbl = el.find(f".//{_A}tbl")
+    if xfrm is None or tbl is None:
+        raise _Drop("table")
+    tbl_pr = tbl.find(f"{_A}tblPr")
+    if tbl_pr is None:
+        tbl_pr = etree.Element(f"{_A}tblPr")
+    widths = [_int(g.get("w")) for g in tbl.findall(f"{_A}tblGrid/{_A}gridCol")]
+    trs = tbl.findall(f"{_A}tr")
+    heights = [_int(tr.get("h")) for tr in trs]
+    grid = [tr.findall(f"{_A}tc") for tr in trs]
+    rows, cols = len(grid), len(widths)
+    if (not 0 < rows * cols <= MAX_TABLE_CELLS or min(widths) <= 0 or min(heights) < 0
+            or any(len(row) != cols for row in grid) or tbl_pr.get("rtl") in ("1", "true")):
+        raise _Drop("table")
+    style = _table_style(ctx, tbl_pr)
+
+    # 그룹 배율은 칸 크기에만 — 글자와 여백은 그대로라 행을 늘릴지는 배율을 곱한 폭·높이로 본다.
+    widths, heights = [w * tf[0] for w in widths], [h * tf[2] for h in heights]
+
+    # 합친 칸: owner[칸 자리] = 그 자리를 덮는 칸의 자리
+    owner, spans = {}, {}
+    for r, c in itertools.product(range(rows), range(cols)):
+        tc = grid[r][c]
+        merged = any(tc.get(k) in ("1", "true") for k in ("hMerge", "vMerge"))
+        if merged != ((r, c) in owner):
+            raise _Drop("table")
+        if merged:
+            continue
+        r1, c1 = r + max(_int(tc.get("rowSpan"), 1), 1), c + max(_int(tc.get("gridSpan"), 1), 1)
+        if r1 > rows or c1 > cols:
+            raise _Drop("table")
+        spans[r, c] = r1, c1
+        for spot in itertools.product(range(r, r1), range(c, c1)):
+            if spot in owner:
+                raise _Drop("table")
+            owner[spot] = r, c
+
+    def props(spot):
+        node = grid[spot[0]][spot[1]].find(f"{_A}tcPr")
+        return node if node is not None else etree.Element(f"{_A}tcPr")
+
+    def border(spot, side):
+        """칸 한 변(또는 대각선) → (우선순위, 선 | None). 직접 서식 > 표 스타일(뒤 부분이 이김)."""
+        r, c = spot
+        rank, node = -1, None
+        for pr in (props(spot), props(owner[spot])):
+            direct = pr.find(f"{_A}{_CELL_LINES[side]}")
+            if _fill_node(direct) is not None:
+                rank, node = len(_TABLE_PARTS), direct
+                break
+        else:
+            for name, r0, r1, c0, c1 in reversed(_table_parts(tbl_pr, r, c, rows, cols)):
+                outer = {"left": c == c0, "right": c == c1, "top": r == r0, "bottom": r == r1}.get(side, True)
+                key = side if outer else "insideV" if side in ("left", "right") else "insideH"
+                holder = style.find(f"{_A}{name}/{_A}tcStyle/{_A}tcBdr/{_A}{key}")
+                if holder is not None and len(holder):
+                    rank, node = _TABLE_PARTS.index(name), holder[0]
+                    break
+        if node is None:
+            return rank, None
+        node = copy.deepcopy(node)
+        holder = etree.Element(f"{_P}sp")
+        if _local(node.tag) == "lnRef":
+            etree.SubElement(holder, f"{_P}style").append(node)
+        else:
+            node.tag = f"{_A}ln"
+            etree.SubElement(holder, f"{_P}spPr").append(node)
+        return rank, _resolve_line(ctx, holder, frame.size_scale)
+
+    def shared(a, a_side, b, b_side):
+        """맞닿은 두 칸 사이 선 하나 — 센 서식이, 같으면 보이는·굵은 쪽이 이긴다. 합친 칸 안쪽은 없음."""
+        if a in owner and b in owner and owner[a] == owner[b]:
+            return None
+        found = [border(spot, side) for spot, side in ((a, a_side), (b, b_side)) if spot in owner]
+        return max(found, key=lambda f: (f[0], f[1] is not None, f[1][1] if f[1] else 0))[1]
+
+    cells = {}
+    for spot in spans:
+        tc_pr = props(spot)
+        if tc_pr.get("vert") not in (None, "horz") or any(border(spot, d)[1] for d in ("tl2br", "tr2bl")):
+            raise _Drop("table")
+        cells[spot] = _cell_sp(grid[spot[0]][spot[1]], tc_pr, tbl_pr, style, _table_parts(tbl_pr, *spot, rows, cols))
+    for (r, c), (r1, c1) in sorted(spans.items(), key=lambda s: s[1][0]):  # 여러 행 칸은 모자란 만큼 마지막 행을 늘린다
+        need = _cell_height(ctx, cells[r, c], props((r, c)), sum(widths[c:c1]))
+        heights[r1 - 1] += max(need - sum(heights[r:r1]), 0)
+
+    # 칸 경계는 캔버스 픽셀에 맞춘다 — 반 픽셀에서 맞닿은 칸 사이로 뒤 배경이 실선처럼 비친다.
+    def edges(start, sizes, pixel):
+        out = [round(start / pixel)]
+        for v in itertools.accumulate(sizes):
+            out.append(max(round((start + v) / pixel), out[-1] + 1))
+        return out
+
+    x0, y0, _, _ = _apply(tf, *_xywh(xfrm))
+    xs = edges(x0 + frame.off_x, widths, frame.canvas_w / CANVAS_W)
+    ys = edges(y0 + frame.off_y, heights, frame.canvas_h / CANVAS_H)
+
+    out, effects = [], int(tbl_pr.find(f"{_A}effectLst/*") is not None)
+    for (r, c), (r1, c1) in spans.items():
+        cell, effect = _cell_json(ctx, frame, cells[r, c], props((r, c)))
+        out.append({"r": r, "c": c, **({"rs": r1 - r} if r1 - r > 1 else {}), **({"cs": c1 - c} if c1 - c > 1 else {}), **cell})
+        effects += effect
+
+    lines = []
+
+    def add_lines(axis, edge_count, count, key):
+        for i in range(edge_count + 1):
+            for line, run in itertools.groupby(range(count), key=lambda j: key(i, j)):
+                run = list(run)
+                if line:
+                    lines.append({axis: i, "from": run[0], "to": run[-1] + 1, "stroke": line[0][0], "stroke_width": line[1],
+                                  **({"dash": line[3]} if line[3] else {})})
+
+    add_lines("h", rows, cols, lambda r, c: shared((r - 1, c), "bottom", (r, c), "top"))
+    add_lines("v", cols, rows, lambda c, r: shared((r, c - 1), "right", (r, c), "left"))
+    sizes = lambda marks: [b - a for a, b in itertools.pairwise(marks)]
+    return [{
+        "type": "table", "id": _new_id(), "rect": _ratio_rect(xs[0], ys[0], xs[-1] - xs[0], ys[-1] - ys[0]),
+        "cols": sizes(xs), "rows": sizes(ys), "cells": out, **({"lines": lines} if lines else {}),
+    }], effects
+
+
 def _convert(ctx, frame, el, tf, out_dir, name):
     """맨 위 도형 하나(그룹이면 자식 전부) → (요소 목록, 효과 빠짐 수). 못 바꾸면 _Drop.
 
@@ -905,7 +1255,16 @@ def _convert(ctx, frame, el, tf, out_dir, name):
     if kind == "graphicFrame":
         data = el.find(f".//{_A}graphicData")
         uri = (data.get("uri") or "") if data is not None else ""
-        raise _Drop(next((v for k, v in _GRAPHIC_KINDS.items() if uri.endswith(k) or f"/{k}" in uri), "other"))
+        reason = next((v for k, v in _GRAPHIC_KINDS.items() if uri.endswith(k) or f"/{k}" in uri), "other")
+        if reason != "table":
+            raise _Drop(reason)
+        try:
+            elements, effects = _convert_table(ctx, frame, el, tf)
+        except _Drop:  # 칸 하나라도 못 옮기면(무늬 채우기·그라데이션 선 …) 표 전체를 그림으로
+            raise _Drop(reason)
+        for e in elements:
+            e["_src"] = el
+        return elements, effects
     if kind == "grpSp":
         xfrm = el.find(f"{_P}grpSpPr/{_A}xfrm")
         if xfrm is None or xfrm.find(f"{_A}off") is None or xfrm.find(f"{_A}ext") is None:
@@ -1559,6 +1918,7 @@ def _font_names(f):
     return names
 
 
+@functools.lru_cache(maxsize=None)
 def installed_fonts():
     """이 PC 에 깔린 글꼴 {이름(한글·영문 모두): (파일 경로, TTC 안 번호)}. 처음 찾은 파일이 이긴다."""
     found = {}
@@ -1582,9 +1942,9 @@ def installed_fonts():
 def _used_fonts(slides):
     used = set()
     for s in slides:
-        for e in s["elements"]:
-            if "font_family" in e and e.get("text"):
-                used.add(e["font_family"])
+        for e in (part for e in s["elements"] for part in e.get("cells", [e])):
+            if e.get("text"):
+                used.add(e.get("font_family", "Pretendard"))
             for op in json.loads(e.get("rich") or "[]"):
                 font = op.get("attributes", {}).get("font")
                 if font:

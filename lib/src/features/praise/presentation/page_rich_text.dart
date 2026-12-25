@@ -333,6 +333,39 @@ double measurePageText(PageTextElement e, double fontScale, double width) {
   return height;
 }
 
+/// 표에서 [cell] 이 글을 다 담는 데 필요한 높이(px, 칸 여백 포함). 빈 칸도 한 줄로 센다(가져오기와 같은 규칙).
+double tableCellNeed(PageTableElement t, PageTableCell cell) {
+  if (PageTableElement.isBlank(cell)) return 0;
+  final k = PageTableElement.pxHeight / 540;
+  final width = t.xs[cell.c + cell.cs] - t.xs[cell.c];
+  final pad = cell.box.textPadding(Size(width, double.infinity), k);
+  final room = (width - pad.horizontal).clamp(0.0, double.infinity);
+  return (measurePageText(cell.box, k, room) + pad.vertical).ceilToDouble();
+}
+
+/// 글이 넘치는 행을 늘린 표(줄이지는 않는다). 합친 칸은 마지막 행을 늘린다. 표는 위쪽 고정([keepBottom] 이면 아래쪽).
+/// [where] = 살펴볼 칸 — 방금 바뀐 칸만 봐서 다른 행이 덩달아 움직이지 않게 한다.
+PageTableElement fitTableRows(
+  PageTableElement t, {
+  bool Function(PageTableCell cell)? where,
+  bool keepBottom = false,
+}) {
+  final heights = t.rowHeights;
+  var grew = false;
+  for (final cell in t.cells) {
+    if (where != null && !where(cell)) continue;
+    final have = heights
+        .sublist(cell.r, cell.r + cell.rs)
+        .fold(0.0, (a, b) => a + b);
+    final need = tableCellNeed(t, cell);
+    if (need > have) {
+      heights[cell.r + cell.rs - 1] += need - have;
+      grew = true;
+    }
+  }
+  return grew ? t.withSizes(heights: heights, keepBottom: keepBottom) : t;
+}
+
 // ── 상자째 서식(편집 중이 아닐 때 리본) ─────────────────────────────────
 
 /// 글자 크기 목록(pt, 540pt 기준).
@@ -478,7 +511,7 @@ PageTextElement applyBoxFormat(PageTextElement e, String key, Object? value) {
 
 /// 페이지 요소가 쓰는 글꼴 이름(상자 기본 글꼴 + 글자마다 지정한 글꼴). 시스템 글꼴을 올릴 때 쓴다.
 Set<String> pageFontFamilies(Iterable<PageElement> elements) => {
-  for (final e in elements.whereType<PageTextElement>())
+  for (final e in flatElements(elements).whereType<PageTextElement>())
     if (e.text.isNotEmpty) ...[
       e.fontFamily,
       for (final line in pageRichLines(e))

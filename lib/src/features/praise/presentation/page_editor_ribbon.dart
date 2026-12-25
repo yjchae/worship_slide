@@ -362,29 +362,138 @@ class _ShapeMenuButtonState extends State<_ShapeMenuButton> {
           ),
         ),
       ],
-      builder: (context, controller, _) => Tooltip(
-        message: widget.tooltip,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(6),
-          onTap: () =>
-              controller.isOpen ? controller.close() : controller.open(),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(widget.icon, size: 18, color: cs.onSurface),
-                const SizedBox(width: 8),
-                Text(widget.label, style: TextStyle(color: cs.onSurface)),
-                Icon(
-                  Icons.arrow_drop_down_rounded,
-                  size: 18,
-                  color: cs.onSurface,
-                ),
-              ],
+      builder: (context, controller, _) => _menuAnchorButton(
+        cs,
+        controller,
+        icon: widget.icon,
+        label: widget.label,
+        tooltip: widget.tooltip,
+      ),
+    );
+  }
+}
+
+/// [MenuAnchor] 를 여닫는 리본 버튼(도형 ▾ · 표 ▾).
+Widget _menuAnchorButton(
+  ColorScheme cs,
+  MenuController controller, {
+  required IconData icon,
+  required String label,
+  required String tooltip,
+}) => Tooltip(
+  message: tooltip,
+  child: InkWell(
+    borderRadius: BorderRadius.circular(6),
+    onTap: () => controller.isOpen ? controller.close() : controller.open(),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 18, color: cs.onSurface),
+          const SizedBox(width: 8),
+          Text(label, style: TextStyle(color: cs.onSurface)),
+          Icon(Icons.arrow_drop_down_rounded, size: 18, color: cs.onSurface),
+        ],
+      ),
+    ),
+  ),
+);
+
+/// '표 ▾': PowerPoint 처럼 격자에 마우스를 올려 크기를 정하고 누르면 그 행·열 수로 넣는다.
+class _TableMenuButton extends StatefulWidget {
+  const _TableMenuButton({required this.cs, required this.onPick});
+
+  final ColorScheme cs;
+  final void Function(int rows, int cols) onPick;
+
+  static const maxRows = 10;
+  static const maxCols = 8;
+
+  @override
+  State<_TableMenuButton> createState() => _TableMenuButtonState();
+}
+
+class _TableMenuButtonState extends State<_TableMenuButton> {
+  final _menu = MenuController();
+  int _rows = 0, _cols = 0;
+
+  void _show(int rows, int cols) => setState(() {
+    _rows = rows;
+    _cols = cols;
+  });
+
+  Widget _cell(int rows, int cols) {
+    final cs = widget.cs;
+    final on = rows <= _rows && cols <= _cols;
+    return Semantics(
+      label: '$rows행 $cols열 표',
+      button: true,
+      child: InkWell(
+        key: ValueKey('page-table-$rows-$cols'),
+        onHover: (over) => over ? _show(rows, cols) : null,
+        onFocusChange: (over) => over ? _show(rows, cols) : null,
+        onTap: () {
+          _menu.close();
+          widget.onPick(rows, cols);
+        },
+        // 칸 사이 틈도 누를 수 있게 틈은 칸 안쪽에 둔다.
+        child: Padding(
+          padding: const EdgeInsets.all(1.5),
+          child: Container(
+            width: 21,
+            height: 21,
+            decoration: BoxDecoration(
+              color: on ? cs.secondaryContainer : cs.surface,
+              border: Border.all(color: on ? cs.secondary : cs.outline),
+              borderRadius: BorderRadius.circular(2),
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = widget.cs;
+    return MenuAnchor(
+      controller: _menu,
+      onOpen: () => _show(0, 0),
+      menuChildren: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _rows == 0 ? '표 크기 고르기' : '$_rows행 × $_cols열',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 6),
+              for (var r = 1; r <= _TableMenuButton.maxRows; r++)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (var c = 1; c <= _TableMenuButton.maxCols; c++)
+                      _cell(r, c),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ],
+      builder: (context, controller, _) => _menuAnchorButton(
+        cs,
+        controller,
+        icon: Icons.table_chart_outlined,
+        label: '표',
+        tooltip: '표 넣기',
       ),
     );
   }
@@ -454,7 +563,7 @@ Widget _menuButton<T>({
   );
 }
 
-/// 줄 1 '삽입·정렬': 그림 · 붙여 넣기 · 글 상자 · 도형 ▾ | 복제 · 삭제 | 순서 4개 | 맞춤 ▾ | 되돌리기 · 다시 하기.
+/// 줄 1 '삽입·정렬': 그림 · 붙여 넣기 · 글 상자 · 도형 ▾ · 표 ▾ | 복제 · 삭제 | 순서 4개 | 맞춤 ▾ | 되돌리기 · 다시 하기.
 /// 누를 수 없으면 콜백이 null.
 class PageInsertRow extends StatelessWidget {
   const PageInsertRow({
@@ -465,6 +574,7 @@ class PageInsertRow extends StatelessWidget {
     required this.onPaste,
     required this.onAddText,
     required this.onPickShape,
+    required this.onAddTable,
     this.alignCount = 0,
     this.onAlign,
     this.onDuplicate,
@@ -485,6 +595,9 @@ class PageInsertRow extends StatelessWidget {
 
   /// '도형 ▾' 에서 고른 것 — [PageShapeKind](기본 도형) 또는 정의 이름(특수 모양). 편집 창은 끌어서 그리기로 들어간다.
   final ValueChanged<Object> onPickShape;
+
+  /// '표 ▾' 격자에서 고른 행·열 수.
+  final void Function(int rows, int cols) onAddTable;
 
   /// 고른 요소 수(맞춤 메뉴 머리 — 1 이면 '슬라이드 기준').
   final int alignCount;
@@ -562,6 +675,7 @@ class PageInsertRow extends StatelessWidget {
               onAddText,
             ),
             _ShapeMenuButton(cs: cs, onPick: onPickShape),
+            _TableMenuButton(cs: cs, onPick: onAddTable),
             _divider(cs),
             labeled(Icons.copy_all_outlined, '복제', '복제 (${mod}D)', onDuplicate),
             labeled(
@@ -621,6 +735,10 @@ typedef PageShapeFormat = ({
   bool openLine,
   PageLineEnd headEnd,
   PageLineEnd tailEnd,
+
+  /// 표를 골랐을 때만. cell = 칸 하나를 편집 중(테두리는 표 전체에만 있어 잠근다),
+  /// mixed = 칸·선마다 값이 다른 서식 키.
+  ({bool cell, Set<String> mixed})? table,
 });
 
 /// 그라데이션 방향 메뉴(키 → 이름·아이콘).
@@ -739,6 +857,10 @@ class _PageFormatRowState extends State<PageFormatRow> {
     void send(String key, Object? value) => widget.onFormat(key, value);
     void shape(String key, Object? value) => widget.onShape?.call(key, value);
     final body = sh != null && sh.holdsText;
+    final table = sh?.table;
+    bool mixed(String key) => table?.mixed.contains(key) ?? false;
+    String mixedTip(String tip, bool on) => on ? '$tip (여러 값)' : tip;
+    final cellOnly = table?.cell ?? false;
 
     Widget toggleOn(
       IconData icon,
@@ -771,7 +893,11 @@ class _PageFormatRowState extends State<PageFormatRow> {
         child: Row(
           children: [
             Text(
-              sh != null ? '도형 서식' : '글자 서식',
+              switch (sh) {
+                null => '글자 서식',
+                _ when table == null => '도형 서식',
+                _ => cellOnly ? '칸 서식' : '표 서식',
+              },
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
@@ -781,19 +907,20 @@ class _PageFormatRowState extends State<PageFormatRow> {
             const SizedBox(width: 12),
             if (sh != null) ...[
               // 모양 바꾸기: 자리·서식·글은 그대로(선 ↔ 면 도형은 안 바뀐다).
-              _ShapeMenuButton(
-                cs: cs,
-                label: '모양',
-                tooltip: '모양 바꾸기 (자리·서식·글 유지)',
-                icon: Icons.swap_horiz_rounded,
-                only: sh.openLine,
-                onPick: (v) => shape('shape', v),
-              ),
+              if (table == null)
+                _ShapeMenuButton(
+                  cs: cs,
+                  label: '모양',
+                  tooltip: '모양 바꾸기 (자리·서식·글 유지)',
+                  icon: Icons.swap_horiz_rounded,
+                  only: sh.openLine,
+                  onPick: (v) => shape('shape', v),
+                ),
               _ColorButton(
-                tooltip: '채우기 색',
+                tooltip: mixedTip('채우기 색', mixed('fill')),
                 icon: Icons.format_color_fill_rounded,
                 noneLabel: '채우기 없음',
-                color: sh.fill,
+                color: mixed('fill') ? null : sh.fill,
                 enabled: body,
                 colors: widget.colors,
                 onSelected: (c) => shape('fill', c),
@@ -802,7 +929,9 @@ class _PageFormatRowState extends State<PageFormatRow> {
                 message: '투명도',
                 child: Semantics(
                   label: '투명도',
-                  value: '${((1 - sh.fillAlpha) * 100).round()}%',
+                  value: mixed('fill_alpha')
+                      ? '여러 값'
+                      : '${((1 - sh.fillAlpha) * 100).round()}%',
                   child: SizedBox(
                     width: 96,
                     child: Slider(
@@ -820,7 +949,9 @@ class _PageFormatRowState extends State<PageFormatRow> {
               SizedBox(
                 width: 36,
                 child: Text(
-                  '${((1 - sh.fillAlpha) * 100).round()}%',
+                  mixed('fill_alpha')
+                      ? '–'
+                      : '${((1 - sh.fillAlpha) * 100).round()}%',
                   style: TextStyle(
                     fontSize: 12,
                     color: body ? cs.onSurface : cs.onSurfaceVariant,
@@ -871,10 +1002,10 @@ class _PageFormatRowState extends State<PageFormatRow> {
                 ),
               ),
               _ColorButton(
-                tooltip: '테두리 색',
+                tooltip: mixedTip('테두리 색', mixed('stroke')),
                 icon: Icons.border_color_outlined,
                 noneLabel: '테두리 없음',
-                color: sh.stroke,
+                color: mixed('stroke') ? null : sh.stroke,
                 enabled: true,
                 colors: widget.colors,
                 onSelected: (c) => shape('stroke', c),
@@ -890,7 +1021,9 @@ class _PageFormatRowState extends State<PageFormatRow> {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 6),
                   child: Text(
-                    '${_sizeText(sh.strokeWidth)}pt ▾',
+                    mixed('stroke_width')
+                        ? '– ▾'
+                        : '${_sizeText(sh.strokeWidth)}pt ▾',
                     style: TextStyle(
                       fontSize: 13,
                       color: sh.stroke != null
@@ -900,47 +1033,49 @@ class _PageFormatRowState extends State<PageFormatRow> {
                   ),
                 ),
               ),
-              PopupMenuButton<String>(
-                tooltip: '선 모양',
-                enabled: sh.stroke != null,
-                onSelected: (v) => shape('dash', v.isEmpty ? null : v),
-                itemBuilder: (_) => [
-                  for (final (key, label) in [
-                    ('', '실선'),
-                    for (final MapEntry(:key, :value) in pageDashLabels.entries)
-                      (key, value),
-                  ])
-                    PopupMenuItem(
-                      value: key,
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 48,
-                            height: 12,
-                            child: CustomPaint(
-                              painter: _DashSamplePainter(
-                                key.isEmpty ? null : key,
-                                cs.onSurface,
+              if (table == null)
+                PopupMenuButton<String>(
+                  tooltip: '선 모양',
+                  enabled: sh.stroke != null,
+                  onSelected: (v) => shape('dash', v.isEmpty ? null : v),
+                  itemBuilder: (_) => [
+                    for (final (key, label) in [
+                      ('', '실선'),
+                      for (final MapEntry(:key, :value)
+                          in pageDashLabels.entries)
+                        (key, value),
+                    ])
+                      PopupMenuItem(
+                        value: key,
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 48,
+                              height: 12,
+                              child: CustomPaint(
+                                painter: _DashSamplePainter(
+                                  key.isEmpty ? null : key,
+                                  cs.onSurface,
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                          Text(label),
-                        ],
+                            const SizedBox(width: 10),
+                            Text(label),
+                          ],
+                        ),
                       ),
+                  ],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Icon(
+                      Icons.line_style_rounded,
+                      size: 20,
+                      color: sh.stroke != null
+                          ? (sh.dash != null ? cs.primary : cs.onSurface)
+                          : cs.onSurface.withValues(alpha: 0.38),
                     ),
-                ],
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: Icon(
-                    Icons.line_style_rounded,
-                    size: 20,
-                    color: sh.stroke != null
-                        ? (sh.dash != null ? cs.primary : cs.onSurface)
-                        : cs.onSurface.withValues(alpha: 0.38),
                   ),
                 ),
-              ),
               if (sh.openLine) ...[
                 for (final (key, tip, value) in [
                   ('head_end', '시작 모양', sh.headEnd),
@@ -999,12 +1134,13 @@ class _PageFormatRowState extends State<PageFormatRow> {
                     ),
                   ),
               ],
-              toggleOn(
-                Icons.filter_none_rounded,
-                '그림자',
-                sh.shadow,
-                () => shape('shadow', !sh.shadow),
-              ),
+              if (table == null)
+                toggleOn(
+                  Icons.filter_none_rounded,
+                  '그림자',
+                  sh.shadow,
+                  () => shape('shadow', !sh.shadow),
+                ),
               _divider(cs),
               for (final (v, icon, label) in const [
                 (PageVAlign.top, Icons.vertical_align_top_rounded, '위에 맞춤'),
@@ -1022,7 +1158,7 @@ class _PageFormatRowState extends State<PageFormatRow> {
                 toggleOn(
                   icon,
                   label,
-                  body && sh.valign == v,
+                  body && !mixed('valign') && sh.valign == v,
                   body ? () => shape('valign', v) : null,
                 ),
               _divider(cs),
@@ -1109,7 +1245,7 @@ class _PageFormatRowState extends State<PageFormatRow> {
               on ? () => send('strike', !f.strike) : null,
             ),
             _ColorButton(
-              tooltip: '글자 색',
+              tooltip: mixedTip('글자 색', on && f.color == null),
               color: f?.color,
               enabled: on,
               colors: widget.colors,
@@ -1156,7 +1292,7 @@ class _PageFormatRowState extends State<PageFormatRow> {
             if (!on && sh == null) ...[
               const SizedBox(width: 8),
               Text(
-                '글 상자나 도형을 고르면 쓸 수 있습니다.',
+                '글 상자·도형·표를 고르면 쓸 수 있습니다.',
                 style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
               ),
             ],
@@ -1256,21 +1392,21 @@ class PageRectFields extends StatefulWidget {
   const PageRectFields({
     super.key,
     required this.rect,
+    required this.place,
     required this.onChanged,
-    this.clamp = PageElement.clampRect,
     this.rot,
     this.onRotChanged,
   });
 
   final Rect rect;
-  final ValueChanged<Rect> onChanged;
+
+  /// 친 자리로 옮긴 요소(요소 규칙대로 맞춘 것 — 선은 높이 0 허용, 표는 글 높이까지).
+  final PageElement Function(Rect) place;
+  final ValueChanged<PageElement> onChanged;
 
   /// 회전(도, 시계 방향). null 이면 회전 칸을 안 보인다(선·화살표).
   final double? rot;
   final ValueChanged<double>? onRotChanged;
-
-  /// 요소 규칙대로 맞추기(선·화살표는 높이 0 허용 — [PageElement.fitRect]).
-  final Rect Function(Rect) clamp;
 
   @override
   State<PageRectFields> createState() => _PageRectFieldsState();
@@ -1328,7 +1464,7 @@ class _PageRectFieldsState extends State<PageRectFields> {
     if (widget.rot != null && rot != widget.rot) {
       widget.onRotChanged?.call(rot);
     }
-    final next = widget.clamp(
+    final next = widget.place(
       Rect.fromLTWH(
         v[0] / PageCanvas.width,
         v[1] / PageCanvas.height,
@@ -1336,7 +1472,7 @@ class _PageRectFieldsState extends State<PageRectFields> {
         v[3] / PageCanvas.height,
       ),
     );
-    if (next != widget.rect) {
+    if (next.rect != widget.rect) {
       widget.onChanged(next);
     } else {
       _sync();
