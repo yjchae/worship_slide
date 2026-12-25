@@ -73,4 +73,12 @@ void main() {
     expect((await r.loadAutosave(0))!.linkedUid, uid);
     expect((await r.listContis()).single.name, '주일');
   });
+
+  test('곡 묶음이 되살아난다', () async {
+    final r = await repo();
+    await r.saveAutosave(items());
+    expect((await r.loadAutosave(10))!.result.songParts, isEmpty);
+    await r.saveAutosave(items(), songParts: {1: -1, 2: -1});
+    expect((await r.loadAutosave(10))!.result.songParts, {10: 10, 11: 10});
+  });
 }

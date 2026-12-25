@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -141,5 +142,113 @@ void main() {
     );
     loaded = await dst.loadConti(newId, 10);
     expect(loaded.itemGroups.values.toList(), ['찬양', '찬양/특송', '찬양/특송/솔로']);
+  });
+
+  test('곡 묶음: 저장·덮어쓰기·불러오기, 유효한 구간만 1부터', () async {
+    final db = await freshDb();
+    final repo = repoOn(db);
+    Future<List<Object?>> stored(int id) async => [
+      for (final r in await db.query(
+        'worship_conti_items',
+        where: 'conti_id = ?',
+        whereArgs: [id],
+        orderBy: 'position',
+      ))
+        r['song_part'],
+    ];
+    final id = await repo.saveConti('c', items(), songParts: {2: -7, 3: -7});
+    expect(await stored(id), [null, 1, 1]);
+    expect((await repo.loadConti(id, 10)).songParts, {11: 11, 12: 11});
+    // 두 번 뒤에 붙여도 번호가 안 겹친다.
+    expect((await repo.loadConti(id, 13)).songParts, {14: 14, 15: 14});
+
+    final uid = (await repo.listContis()).single.uid;
+    // 떨어진 것·그룹이 갈린 것은 저장하지 않는다.
+    await repo.saveConti('c', items(), songParts: {1: 1, 3: 1}, overwriteUid: uid);
+    expect(await stored(id), [null, null, null]);
+    await repo.saveConti(
+      'c',
+      items(),
+      itemGroups: {2: 'a'},
+      songParts: {1: 1, 2: 1},
+      overwriteUid: uid,
+    );
+    expect(await stored(id), [null, null, null]);
+  });
+
+  test('곡 묶음: 깨진 값이 있어도 열리고 묶음만 없다', () async {
+    final db = await freshDb();
+    final repo = repoOn(db);
+    final id = await repo.saveConti('c', items());
+    Future<Map<int, int>> with3(List<Object?> parts) async {
+      for (final (i, v) in parts.indexed) {
+        await db.update(
+          'worship_conti_items',
+          {'song_part': v},
+          where: 'conti_id = ? AND position = ?',
+          whereArgs: [id, i],
+        );
+      }
+      final loaded = await repo.loadConti(id, 10);
+      expect(loaded.items, hasLength(3));
+      return loaded.songParts;
+    }
+
+    expect(await with3(['글자', '글자', '글자']), isEmpty);
+    expect(await with3([0, 0, 0]), isEmpty);
+    expect(await with3([-1, -1, -1]), isEmpty);
+    expect(await with3([1.5, 1.5, 1.5]), isEmpty);
+    expect(await with3([1, null, 1]), isEmpty); // 떨어짐
+    expect(await with3([9, 9, 1]), {10: 10, 11: 10});
+  });
+
+  test('곡 묶음: .wsconti 왕복·깨진 값·키 없는 옛 파일', () async {
+    final tmp = await Directory.systemTemp.createTemp('conti_song_part');
+    addTearDown(() => tmp.delete(recursive: true));
+    final src = repoOn(await freshDb());
+    final id = await src.saveConti('c', items(), songParts: {1: 1, 2: 1});
+    final file = p.join(tmp.path, 'o.wsconti');
+    await src.exportContiFile(id, file);
+
+    final db = await freshDb();
+    final dst = repoOn(db);
+    var n = 0;
+    Future<Map<int, int>> import(void Function(Map item)? edit) async {
+      final json = jsonDecode(await File(file).readAsString()) as Map;
+      if (edit != null) (json['items'] as List).cast<Map>().forEach(edit);
+      final f = File(p.join(tmp.path, 'e${n++}.wsconti'));
+      await f.writeAsString(jsonEncode(json));
+      final newId = await dst.importContiFile(
+        f.path,
+        filesDir: Directory(p.join(tmp.path, 'imp$n')),
+      );
+      final loaded = await dst.loadConti(newId, 10);
+      expect(loaded.items, hasLength(3));
+      return loaded.songParts;
+    }
+
+    expect(await import(null), {10: 10, 11: 10});
+    expect(await import((e) => e.remove('song_part')), isEmpty);
+    for (final bad in ['1', 0, -3, 1.5, true, [1]]) {
+      expect(await import((e) => e['song_part'] = bad), isEmpty);
+    }
+    // 틀린 값은 DB 에도 안 남는다(맨 처음 가져온 콘티의 두 행만).
+    expect(
+      await db.query('worship_conti_items', where: 'song_part IS NOT NULL'),
+      hasLength(2),
+    );
+  });
+
+  test('곡 묶음 칸 없는 같은 버전 DB 도 멱등하게 추가된다', () async {
+    final db = await freshDb();
+    final repo = repoOn(db);
+    final id = await repo.saveConti('c', items());
+    await db.execute('ALTER TABLE worship_conti_items DROP COLUMN song_part');
+    await ensureSongPartColumn(db);
+    await ensureSongPartColumn(db);
+    final loaded = await repo.loadConti(id, 10);
+    expect(loaded.items, hasLength(3));
+    expect(loaded.songParts, isEmpty);
+    expect(PraiseDatabase.schemaVersion, 20);
   });
 }

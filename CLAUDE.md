@@ -35,6 +35,7 @@ flutter test test/conti_display_title_test.dart # 콘티 곡 표시 제목(conti
 flutter test test/conti_group_test.dart # 콘티 항목 그룹: item_group 칸 추가(옛 DB)·저장·불러오기·이름 정규화
 flutter test test/slide_group_test.dart # 발표 보기 격자 그룹 구간·머리줄 높이 계산(그룹 끝 '그룹 없음' 머리줄)
 flutter test test/conti_tree_test.dart test/conti_tree_page_test.dart # 콘티 폴더 트리: 순수 함수·불변식·끌어 넣기/빼기/그룹째/접기 위젯·실제 페이지
+flutter test test/song_parts_test.dart test/song_parts_page_test.dart # 곡 묶음(나뉜 곡을 한 곡으로 보기, `song_part`): 순수 함수·저장 / 실제 페이지(붙여 넣기·옮기기·음성·편집 변환·제거·묶기·풀기·좁은 폭)
 flutter test test/thumb_click_test.dart # 썸네일 원클릭=고르기·더블클릭=이동·끌기·빈 곳 클릭 제스처가 서로 안 막는지
 flutter test test/presenter_paste_target_test.dart # 발표 보기 ⌘/Ctrl+V: 클릭한 페이지 뒤(클릭 직후 0.3초 안에 눌러도)·고른 게 없으면 현재 페이지 뒤
 flutter test test/page_image_test.dart # 슬라이드 편집 페이지: 요소 JSON·clamp·배경 page_elements·.wsconti 경로·화면 밖 PNG 굽기
@@ -152,6 +153,7 @@ lib/
       lyrics_editor_dialog.dart      -- 가사 수정 창: 페이지 표(좌 원본·가운데 보조·우 추가 보조) / 통째로
       conti_insert_target.dart       -- 콘티 행 위에 찬양·성경 절·콘티 항목(ContiRowDrag)을 끌어 놓을 자리(위 절반 = 앞·아래 절반 = 뒤, 삽입 선) ContiInsertTarget + 순수 판정 dropAfterHalf·insertIndexFor + BibleVerseDrag
       conti_tree_widgets.dart        -- 콘티 폴더 트리 목록: ContiTreeList(자동 스크롤·맨 끝 놓기 칸)·ContiGroupHeader·ContiDragHandle + EdgeAutoScroll
+      conti_song_row.dart            -- 콘티 목록의 곡 묶음 줄·조각 줄 ContiSongLine(폭 400·240 에서 버튼을 ⋯ 로 접음)·화살표 ContiSongArrow·'섞임' 칩
       conti_group_widgets.dart       -- 그룹 이름 입력창 showGroupNameDialog
       conti_text_import_dialog.dart  -- 콘티 한번에 넣기: 콘티 글 붙여 넣기 → 줄마다 찾은 곡 확인(같은 제목 여럿이면 고르기) → 콘티 끝에 담기
       lyrics_page_grid.dart          -- 페이지 표 순수 모델(나누기·밀기·당기기·합치기) + 가사 페이지 형식 함수
@@ -508,7 +510,15 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
     - 이동·그룹 연산은 `_trackedEdit` 한 곳을 지난다: 보던 슬라이드를 키로 다시 찾고(발표 중 관객 화면 유지), `_moveUndo`/`_undoSeq` 에 올려 ⌘/Ctrl+Z·스낵바 '되돌리기'가 되돌린다(`_VoiceUndo` 가 `emptyGroups` 도 담는다). 옮기기는 `_mediaGroups` 를 잃지 않고 '여백 없음' 은 예전 순서 바꾸기와 같은 규칙(`moveBlock`).
       발표 중 그룹과 항목을 삭제해 보던 슬라이드가 사라지면 가까운 슬라이드로 간다. `test/conti_tree_test.dart`(순수 함수·불변식 무작위·목록 위젯 제스처), `test/conti_tree_page_test.dart`(실제 페이지)
   **썸네일 클릭 체계**: 원클릭 = 고르기(약 0.3초 뒤 확정 — 더블클릭과 가르려고), 더블클릭 = 고르기 해제 + 그 페이지로 이동, 빈 곳 클릭 = 해제. 선택 체크 배지는 좌상단(우상단은 hover 수정·삭제 버튼 자리)
-  **편집 탭 콘티 목록 다중 선택**: 클릭 = 하나(미리보기), Shift+클릭 = 앵커(마지막으로 클릭한 항목)~클릭 범위, ⌘/Ctrl+클릭 = 하나씩 더하기·빼기(Shift+⌘/Ctrl = 기존에 범위 더하기). 순수 함수 `applyContiSelect`(`conti_tree.dart`). 범위·선택은 **보이는 항목만** — 그룹 머리줄·접힌 그룹 안 항목은 안 들고(접힌 그룹을 가로지르는 범위는 건너뛴다), 앵커가 안 보이면 그 항목 하나. 상태는 `_stagingSelected`+`_stagingAnchor`이고 미리보기 항목이 그 안에 있을 때만 유효하다(다른 경로로 미리보기가 바뀌면 미리보기 하나로 돌아감, `_selectedUids`). 고른 항목은 끌면 한 덩어리로 이동(`ContiRowDrag.uids`·`moveItemsTo`: 목록 순서 유지, 이어진 것끼리는 '여백 없음' 표시까지 한 블록으로, 그룹 안·밖 포함), 편집 탭에서 Delete/Backspace = 확인 후 일괄 삭제(`_handleContiDeleteKey`, 입력칸 포커스면 글자로), '그룹 만들기' = 고른 전부 넣기(`createGroupWithItems`, 가장 앞 항목 자리). 이동·삭제는 `_trackedEdit` 되돌리기. 행의 X 버튼은 그 항목 하나만 지운다. `test/conti_multi_select_test.dart`
+  **편집 탭 콘티 목록 다중 선택**: 클릭 = 하나(미리보기), Shift+클릭 = 앵커(마지막으로 클릭한 항목)~클릭 범위, ⌘/Ctrl+클릭 = 하나씩 더하기·빼기(Shift+⌘/Ctrl = 기존에 범위 더하기). 순수 함수 `applyContiSelect`(`conti_tree.dart`). 범위·선택은 **보이는 항목만** — 그룹 머리줄·접힌 그룹 안 항목은 안 들고(접힌 그룹을 가로지르는 범위는 건너뛴다), 앵커가 안 보이면 그 항목 하나. 상태는 `_stagingSelected`+`_stagingAnchor`이고 미리보기 항목이 그 안에 있을 때만 유효하다(다른 경로로 미리보기가 바뀌면 미리보기 하나로 돌아감, `_selectedUids`). 고른 항목은 끌면 한 덩어리로 이동(`ContiRowDrag.uids`·`moveItemsTo`: 목록 순서 유지, 이어진 것끼리는 '여백 없음' 표시까지 한 블록으로, 그룹 안·밖 포함), 편집 탭에서 Delete/Backspace = 확인 후 일괄 삭제(`_handleContiDeleteKey`, 입력칸 포커스면 글자로), '그룹 만들기' = 고른 전부 넣기(`createGroupWithItems`, 가장 앞 항목 자리). 이동·삭제는 `_trackedEdit` 되돌리기. 행의 X 버튼은 그 줄 하나만(곡 묶음 줄이면 조각 전부) 확인 없이 지우고 되돌리기가 된다. `test/conti_multi_select_test.dart`
+- **곡 묶음 (나뉜 곡을 한 곡으로 보기)**: 곡 중간을 고치면 콘티 항목은 여전히 조각으로 나뉘지만 `_songParts`(uid → 묶음 번호)로 묶어 목록엔 한 줄로 보인다. 슬라이드·관객 화면·PPTX 는 묶음을 모른다(장 수·여백·순서 그대로).
+  묶음 = **이어져 있고 번호와 그룹 경로가 같은 항목 2개 이상**. 번호 맵을 직접 보지 말고 늘 `songRuns`·`songPartBetween`(`conti_tree.dart`)을 거친다 — 하나만 남거나 떨어지면 저절로 평범한 항목이 된다.
+  저장 칸 `worship_conti_items.song_part`(스키마 20 그대로, `ensureSongPartColumn`, NULL = 없음). 옛 앱·옛 콘티는 조각으로 보인다.
+  - 드는 규칙: 곡 가운데에 들어온 것은 종류·출처와 상관없이 그 곡(다른 묶음이면 흡수), 맨 앞·맨 끝 바깥은 별개. 단 그 곡에서 나온 페이지(옮기기, 일부 복사 = 후렴 반복)는 끝에 놓아도 그 곡이고, 곡 **전체** 복사는 늘 별개다.
+    `_rebuildItem`(나누기)·`_insertItemsAfterSlide`(붙여 넣기·옮기기·음성, `_copiedParts`)·`_insertNewItem`(새 페이지·PDF)·`_insertItemsAt`(끌어 넣기)이 번호를 단다. 묶음 밖 PPT 는 나뉘어도 안 묶는다.
+  - 번호·'N개'·그룹 배지·`n/m` 은 묶음을 1로 센다(`contiNumbers`·`_unitCount`). 줄을 펼치면(`_expandedSongs`, 실행 동안만) 조각마다 `1~2쪽` 줄이 나온다.
+  - 곡 줄의 고르기·끌기·제거·그룹은 조각 전부, 조·표시 제목·원래 조는 같은 곡 조각 전부(`_updateSameSong`), 배경·헌금송은 `songBackgroundUids`·`songOfferingUids`. 값이 섞여 있으면 바꾸기 전에 묻는다. 가사·서식·메모는 조각별.
+  - '한 곡으로 묶기'(머리줄 고리 버튼, 이어진 줄 2개 이상·같은 그룹·곡 1개 이상)·'묶음 풀기'(곡 줄 ⋯)는 번호만 바꾸고 ⌘/Ctrl+Z 로 되돌아간다.
 - **끌어 놓아 콘티 원하는 자리에 담기** (기획 `planning/conti-tree-dnd-version/` B 단계): 찬양 검색 결과(`Draggable<PraiseSong>`)와 성경 검색 절 앞의 끌기 손잡이(`BibleVerseDrag` — 체크 토글과 안 겹치게 별도 손잡이, 고른 절 중 하나를 끌면 고른 전부)를 콘티 행(`ContiInsertTarget`, 행 위 절반 = 앞·아래 절반 = 뒤, 선 표시)에 놓으면 `_dropOnConti` → `_insertItemsAt` 이 그 자리에 넣는다.
   행 위 DragTarget 오버레이이고 가장 안쪽 DragTarget 이 이겨서 패널 전체 '맨 끝에 놓기'·더블클릭·담기 버튼(맨 끝)은 행 밖·기존 길에서만 일한다(`test/conti_insert_target_test.dart`). 콘티 항목 순서 바꾸기·그룹 이동은 위 폴더 트리가 같은 `ContiInsertTarget` 으로 받는다.
   성경은 놓은 뒤 DB 를 읽는 동안 콘티가 바뀔 수 있어 **자리를 읽은 뒤 기준 uid 로 다시 찾고** 없으면 맨 끝. 그룹은 기준 항목의 것을 이어받고, 여백은 예전 순서 바꾸기처럼 앞 항목의 '여백 없음' 표시만 풀어 사이에 둔다(끝에 넣을 땐 안 건드림).

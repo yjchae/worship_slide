@@ -9,7 +9,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../domain/chord_lyrics.dart';
 import '../domain/song_form.dart';
-import '../domain/conti_tree.dart' show maxGroupDepth;
+import '../domain/conti_tree.dart' show maxGroupDepth, songRuns;
 import '../domain/page_element.dart' show pageVideoType;
 import '../domain/page_format.dart';
 import '../domain/praise_song.dart';
@@ -29,6 +29,7 @@ class LoadContiResult {
     this.noSpacerUids = const {},
     this.itemGroups = const {},
     this.pageFormats = const {},
+    this.songParts = const {},
   });
   final List<({int uid, StagingItem item})> items;
   final int missingCount;
@@ -42,6 +43,8 @@ class LoadContiResult {
   final Map<int, String> itemGroups;
   // 항목 uid → 페이지별 글자 서식. 서식 없는 항목은 없다.
   final Map<int, PageFormat> pageFormats;
+  // 항목 uid → 곡 묶음 번호(그 묶음 첫 항목의 uid). 유효한 묶음의 조각만 있다.
+  final Map<int, int> songParts;
 }
 
 /// 그룹 이름 정리: 앞뒤 공백 제거, 마디(글자 기준)마다 12자 초과는 자름, 빈 값 = null(그룹 없음).
@@ -112,6 +115,7 @@ class WorshipContiRepository {
     Set<int> noSpacerUids = const {},
     Map<int, String> itemGroups = const {},
     Map<int, PageFormat> pageFormats = const {},
+    Map<int, int> songParts = const {},
     String? overwriteUid,
   }) async {
     final db = await _db.database;
@@ -174,6 +178,15 @@ class WorshipContiRepository {
           whereArgs: [contiId],
         );
       }
+      final songs = songRuns(
+        [for (final e in stagingItems) e.uid],
+        itemGroups,
+        songParts,
+      );
+      final partNumbers = {
+        for (final (i, song) in songs.indexed)
+          for (final u in song.uids) u: i + 1,
+      };
       for (var i = 0; i < stagingItems.length; i++) {
         final item = stagingItems[i].item;
         final Map<String, Object?> row;
@@ -247,6 +260,7 @@ class WorshipContiRepository {
         row['page_format'] = PageFormat.encode(
           pageFormats[stagingItems[i].uid],
         );
+        row['song_part'] = partNumbers[stagingItems[i].uid];
         await txn.insert('worship_conti_items', row);
       }
       return contiId;
@@ -268,6 +282,7 @@ class WorshipContiRepository {
     Set<int> noSpacerUids = const {},
     Map<int, String> itemGroups = const {},
     Map<int, PageFormat> pageFormats = const {},
+    Map<int, int> songParts = const {},
     String? linkedUid,
   }) async {
     if (stagingItems.isEmpty) return clearAutosave();
@@ -293,6 +308,7 @@ class WorshipContiRepository {
       noSpacerUids: noSpacerUids,
       itemGroups: itemGroups,
       pageFormats: pageFormats,
+      songParts: songParts,
       overwriteUid: autosaveUid,
     );
   }
@@ -391,6 +407,7 @@ class WorshipContiRepository {
     final noSpacerUids = <int>{};
     final itemGroups = <int, String>{};
     final pageFormats = <int, PageFormat>{};
+    final storedParts = <int, int>{};
 
     for (final row in itemRows) {
       final addedBefore = result.length;
@@ -506,8 +523,15 @@ class WorshipContiRepository {
         if (group != null) itemGroups[result.last.uid] = group;
         final format = PageFormat.parse(row['page_format']);
         if (format != null) pageFormats[result.last.uid] = format;
+        final part = readSongPart(row['song_part']);
+        if (part != null) storedParts[result.last.uid] = part;
       }
     }
+    final songs = songRuns(
+      [for (final e in result) e.uid],
+      itemGroups,
+      storedParts,
+    );
 
     return LoadContiResult(
       items: result,
@@ -517,6 +541,10 @@ class WorshipContiRepository {
       noSpacerUids: noSpacerUids,
       itemGroups: itemGroups,
       pageFormats: pageFormats,
+      songParts: {
+        for (final song in songs)
+          for (final u in song.uids) u: song.uids.first,
+      },
     );
   }
 
@@ -752,6 +780,9 @@ class WorshipContiRepository {
             PageFormat.parse(row['page_format']),
           );
         }
+        if (row.containsKey('song_part')) {
+          row['song_part'] = readSongPart(row['song_part']);
+        }
         final songUid = row['song_uid'];
         if (songUid is String) row['song_id'] = songIdByUid(songUid);
         row['conti_id'] = contiId;
@@ -883,6 +914,10 @@ class WorshipContiRepository {
   /// 콘티 행의 조 바꾸기 값. −11..11 정수만, 그 밖(범위 밖·정수 아님·null)은 0.
   static int readTranspose(Object? value) =>
       value is int && value >= -11 && value <= 11 ? value : 0;
+
+  /// 콘티 행의 곡 묶음 번호. 1 이상 정수만, 그 밖은 null(묶음 없음).
+  static int? readSongPart(Object? value) =>
+      value is int && value >= 1 ? value : null;
 
   static String? _nonEmpty(Object? value) =>
       value is String && value.isNotEmpty ? value : null;
