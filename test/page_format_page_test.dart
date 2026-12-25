@@ -70,15 +70,14 @@ void main() {
           of: find.byWidgetPredicate(
             (w) => w is SlideRenderView && w.data.mainText == page,
           ),
-          matching: find.byType(MouseRegion),
+          matching: find.byWidgetPredicate(
+            (w) => w.runtimeType.toString() == '_SlideThumbnail',
+          ),
         )
         .first;
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await mouse.addPointer(location: Offset.zero);
-    addTearDown(mouse.removePointer);
-    await mouse.moveTo(tester.getCenter(thumb));
-    await tester.pump();
-    await tester.tap(find.byIcon(Icons.edit_rounded).first);
+    await tester.tap(thumb, buttons: kSecondaryButton);
+    await settle(tester);
+    await tester.tap(find.text('편집'));
     await settle(tester);
   }
 

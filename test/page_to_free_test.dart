@@ -140,21 +140,20 @@ void main() {
     int total() =>
         tester.widgetList<SlideRenderView>(find.byType(SlideRenderView)).length;
 
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await mouse.addPointer(location: Offset.zero);
-    addTearDown(mouse.removePointer);
     Future<void> openEdit(String page) async {
       final thumb = find
           .ancestor(
             of: find.byWidgetPredicate(
               (w) => w is SlideRenderView && w.data.mainText == page,
             ),
-            matching: find.byType(MouseRegion),
+            matching: find.byWidgetPredicate(
+              (w) => w.runtimeType.toString() == '_SlideThumbnail',
+            ),
           )
           .first;
-      await mouse.moveTo(tester.getCenter(thumb));
-      await tester.pump();
-      await tester.tap(find.byIcon(Icons.edit_rounded).first);
+      await tester.tap(thumb, buttons: kSecondaryButton);
+      await settle(tester);
+      await tester.tap(find.text('편집'));
       await settle(tester);
     }
 

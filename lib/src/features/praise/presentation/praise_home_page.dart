@@ -801,11 +801,13 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       final when =
           '${t.month}/${t.day} ${t.hour < 12 ? '오전' : '오후'} '
           '${(t.hour % 12 == 0 ? 12 : t.hour % 12)}:${t.minute.toString().padLeft(2, '0')}';
-      final count = contiNumbers(
-        [for (final e in saved.result.items) e.uid],
-        saved.result.itemGroups,
-        saved.result.songParts,
-      ).lastOrNull ?? 0;
+      final count =
+          contiNumbers(
+            [for (final e in saved.result.items) e.uid],
+            saved.result.itemGroups,
+            saved.result.songParts,
+          ).lastOrNull ??
+          0;
       final restore = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
@@ -1620,8 +1622,9 @@ class _PraiseHomePageState extends State<PraiseHomePage>
         // 편집 페이지는 구운 PNG 에 배경이 이미 들어 있다. 배경 그림을 또 보내면 화면 비율이 16:9 가 아닐 때
         // 남는 위아래 여백에 그 그림이 cover 로 크게 깔려 띠처럼 삐져나온다(동영상 포스터) — 색만 깐다.
         // 배경 영상 페이지는 투명 PNG 라 배경 그림이 있어야 한다.
-        _ when slide.background?.isFreePage == true &&
-            slide.background?.hasVideo != true =>
+        _
+            when slide.background?.isFreePage == true &&
+                slide.background?.hasVideo != true =>
           slide
               .styleOn(_style, formatted: formatted)
               .copyWith(backgroundImagePath: null),
@@ -3738,6 +3741,13 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     if (part != null) _songParts[uid] = part;
   }
 
+  /// [_insertNewItem] 을 새 uid 로 하고 그 uid 를 돌려준다. setState 안에서 부른다.
+  int _placeNewItem(int at, StagingItem item) {
+    final uid = _nextUid++;
+    _insertNewItem(at, uid, item);
+    return uid;
+  }
+
   void _addBlankItem() {
     setState(() {
       final uid = _nextUid++;
@@ -3760,6 +3770,44 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     );
     final index = _allSlides.indexWhere((s) => s.stagingUid == uid);
     if (index >= 0) await _editSlide(index);
+  }
+
+  /// 썸네일 우클릭 '이 다음에 새 페이지 추가': 툴바와 달리 항목 뒤가 아니라 그 페이지 바로 뒤에
+  /// 넣는다(곡·PPT 중간이면 붙여 넣기처럼 나눈다). 편집 창을 띄운 사이 번호가 바뀔 수 있어 키로 다시 찾는다.
+  Future<void> _addPageAfterSlide(_AddPage choice, int slideIndex) async {
+    final before = _allSlides;
+    if (slideIndex < 0 || slideIndex >= before.length) return;
+    final key = _slideInfoKey(before[slideIndex]);
+    int place(StagingItem item) {
+      final slides = _allSlides;
+      final found = slides.indexWhere((s) => _slideInfoKey(s) == key);
+      return _insertKeepingCurrent(
+        slides,
+        found >= 0 ? found : _currentSlideIndex,
+        [
+          (
+            item: item,
+            background: null,
+            format: null,
+            pages: const [],
+            song: null,
+          ),
+        ],
+      ).single;
+    }
+
+    await _addPage(
+      choice,
+      place,
+      onBlank: () async {
+        late final int uid;
+        setState(() => uid = place(const BlankStagingItem()));
+        // 다음 페이지가 바뀌었을 수 있다(싱어 화면의 '다음').
+        _sendCurrentSlide();
+        final index = _allSlides.indexWhere((s) => s.stagingUid == uid);
+        if (index >= 0) await _editSlide(index);
+      },
+    );
   }
 
   // ── 설교 제목 페이지 ──────────────────────────────────────────────────
@@ -3845,7 +3893,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
 
   Future<void> _addPage(
     _AddPage choice,
-    int Function() insertAt, {
+    _PlacePage place, {
     required FutureOr<void> Function() onBlank,
   }) async {
     final kind = choice.kind;
@@ -3853,20 +3901,16 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     if (kind == _AddPageKind.blank) {
       await onBlank();
     } else if (kind == _AddPageKind.free || kind == _AddPageKind.template) {
-      await _addFreePage(insertAt, template: choice.template);
+      await _addFreePage(place, template: choice.template);
     } else if (kind == _AddPageKind.manageTemplates) {
       await _managePageTemplates();
     } else if (media != null) {
       final result = await _showMediaDialog(kind: media);
       if (result == null || !mounted) return;
-      final uid = _nextUid++;
       setState(() {
-        _insertNewItem(
-          insertAt(),
-          uid,
+        _previewStagingUid = place(
           BlankStagingItem(mainText: result.text, media: result.media),
         );
-        _previewStagingUid = uid;
       });
       await _sendCurrentSlide();
     }
@@ -3931,10 +3975,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
   }
 
   /// [template] 이 있으면 그 배경·요소를 복사해 편집 창을 채운다(틀과 이어지지 않는다).
-  Future<void> _addFreePage(
-    int Function() insertAt, {
-    PageTemplate? template,
-  }) async {
+  Future<void> _addFreePage(_PlacePage place, {PageTemplate? template}) async {
     final background = template == null
         ? SlideBackground.fromStyle(_style)
         : usableTemplateDesign(template.design);
@@ -3944,11 +3985,8 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       isNew: true,
     );
     if (result == null || !mounted) return;
-    final uid = _nextUid++;
     setState(() {
-      _insertNewItem(
-        insertAt(),
-        uid,
+      final uid = place(
         ImageStagingItem(
           sourceName: result.name,
           imagePaths: result.imagePaths,
@@ -4473,34 +4511,47 @@ class _PraiseHomePageState extends State<PraiseHomePage>
   /// 관객 화면은 보던 페이지 그대로다. 붙여 넣을 게 없으면 false.
   bool _pasteSlides(int? afterIndex) {
     if (_slideClipboard.isEmpty) return false;
-    final slides = _allSlides;
-    final last = slides.isEmpty ? 0 : slides.length - 1;
-    final target = (afterIndex ?? _currentSlideIndex).clamp(0, last);
-    final current = _currentSlideIndex < slides.length
-        ? slides[_currentSlideIndex]
-        : null;
     late final List<int> uids;
     setState(() {
-      final renamed = <String, String>{};
-      uids = _insertItemsAfterSlide(slides, target, _slideClipboard, renamed);
-      // 보던 페이지를 키로 다시 찾는다(나눈 곡·옮겨 간 여백은 [renamed]).
-      if (current != null) {
-        final key = _slideInfoKey(current);
-        final want = renamed[key] ?? key;
-        final found = _allSlides.indexWhere((s) => _slideInfoKey(s) == want);
-        if (found >= 0) {
-          _currentSlideIndex = found;
-        } else if (_currentSlideIndex > target) {
-          // 못 찾으면 늘어난 장 수만큼 민다(넣은 자리 앞은 그대로다).
-          _currentSlideIndex += _allSlides.length - slides.length;
-        }
-        _clampCurrentSlideIndex();
-      }
+      uids = _insertKeepingCurrent(
+        _allSlides,
+        afterIndex ?? _currentSlideIndex,
+        _slideClipboard,
+      );
     });
     _flashInserted(uids, '에 붙여 넣음', '붙여 넣음', Icons.content_paste_rounded);
     // 다음 페이지가 바뀌었을 수 있다(싱어 화면의 '다음').
     _sendCurrentSlide();
     return true;
+  }
+
+  /// [slides](지금 슬라이드)의 [afterIndex] 페이지 바로 뒤에 [pieces] 를 넣고 관객 화면은 보던 페이지로 둔다.
+  /// setState 안에서 부른다.
+  List<int> _insertKeepingCurrent(
+    List<_SlideInfo> slides,
+    int afterIndex,
+    List<_SlidePiece> pieces,
+  ) {
+    final target = afterIndex.clamp(0, slides.isEmpty ? 0 : slides.length - 1);
+    final current = _currentSlideIndex < slides.length
+        ? slides[_currentSlideIndex]
+        : null;
+    final renamed = <String, String>{};
+    final uids = _insertItemsAfterSlide(slides, target, pieces, renamed);
+    // 보던 페이지를 키로 다시 찾는다(나눈 곡·옮겨 간 여백은 [renamed]).
+    if (current != null) {
+      final key = _slideInfoKey(current);
+      final want = renamed[key] ?? key;
+      final found = _allSlides.indexWhere((s) => _slideInfoKey(s) == want);
+      if (found >= 0) {
+        _currentSlideIndex = found;
+      } else if (_currentSlideIndex > target) {
+        // 못 찾으면 늘어난 장 수만큼 민다(넣은 자리 앞은 그대로다).
+        _currentSlideIndex += _allSlides.length - slides.length;
+      }
+      _clampCurrentSlideIndex();
+    }
+    return uids;
   }
 
   // ── 성경 음성 검색 (발표 보기) ─────────────────────────────────────────
@@ -8451,7 +8502,10 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                               pageTemplates: _pageTemplates,
                               onAddBlank: (choice) => _addPage(
                                 choice,
-                                _indexAfterSelectedItem,
+                                (item) => _placeNewItem(
+                                  _indexAfterSelectedItem(),
+                                  item,
+                                ),
                                 onBlank: _addBlankItem,
                               ),
                               onSelect: _onContiItemTap,
@@ -8503,6 +8557,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                               onSlidesDelete: _deleteSlides,
                               onSlidesCopy: _copySlides,
                               onPaste: _pasteSlides,
+                              canPaste: () => _slideClipboard.isNotEmpty,
                               onSlidesMove: _moveSlides,
                               bibleVersions: _bibleVersions,
                               bibleBookCounts: _bibleBookCounts,
@@ -8512,9 +8567,13 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                               pageTemplates: _pageTemplates,
                               onAddPage: (choice) => _addPage(
                                 choice,
-                                _indexAfterCurrentSlide,
+                                (item) => _placeNewItem(
+                                  _indexAfterCurrentSlide(),
+                                  item,
+                                ),
                                 onBlank: _addBlankAfterCurrentSlide,
                               ),
+                              onAddPageAfter: _addPageAfterSlide,
                               onToggleMedia: _toggleMedia,
                               mediaPlayback: _mediaPlayback,
                               onSeekMedia: _seekMedia,
@@ -14587,18 +14646,16 @@ class ConsoleSlideView extends StatelessWidget {
   }
 }
 
-class _SlideThumbnail extends StatefulWidget {
+class _SlideThumbnail extends StatelessWidget {
   const _SlideThumbnail({
     required this.data,
     required this.isSelected,
     required this.index,
-    this.isEditable = true,
     this.chordBadge = false,
     this.formLabels = const [],
     required this.onTap,
     this.onDoubleTap,
-    required this.onEdit,
-    required this.onDelete,
+    required this.onMenu,
   });
 
   final SlidePageData data;
@@ -14611,19 +14668,11 @@ class _SlideThumbnail extends StatefulWidget {
 
   final bool isSelected;
   final int index;
-  final bool isEditable;
   final VoidCallback onTap;
   // 있으면 원클릭(onTap)은 더블클릭이 아닌지 가린 뒤(약 0.3초) 불린다.
   final VoidCallback? onDoubleTap;
-  final VoidCallback onEdit;
-  final VoidCallback onDelete;
-
-  @override
-  State<_SlideThumbnail> createState() => _SlideThumbnailState();
-}
-
-class _SlideThumbnailState extends State<_SlideThumbnail> {
-  bool _hovered = false;
+  // 우클릭한 자리(화면 전체 좌표).
+  final ValueChanged<Offset> onMenu;
 
   static const double _aspectRatio = 13.333 / 7.5;
 
@@ -14631,221 +14680,149 @@ class _SlideThumbnailState extends State<_SlideThumbnail> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     // 넘친 비율. 안 넘치면 null.
-    final ratio = SlideTextLayout.cachedOverflowRatio(widget.data);
+    final ratio = SlideTextLayout.cachedOverflowRatio(data);
     final overflow = ratio > SlideTextLayout.overflowThreshold ? ratio : null;
 
     return Tooltip(
-      message: widget.onDoubleTap == null ? '' : '클릭: 선택 / 더블클릭: 이동',
+      message: onDoubleTap == null ? '' : '클릭: 선택 / 더블클릭: 이동 / 우클릭: 메뉴',
       waitDuration: const Duration(milliseconds: 1200),
       child: GestureDetector(
-        onTap: widget.onTap,
-        onDoubleTap: widget.onDoubleTap,
-        child: MouseRegion(
-          onEnter: (_) => setState(() => _hovered = true),
-          onExit: (_) => setState(() => _hovered = false),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Stack(
-                  children: [
-                    // 선택: 진한 테두리 + 안쪽 바탕색 틈. 슬라이드가 어두워도
-                    // 테두리가 슬라이드에 묻히지 않게 틈을 둔다.
-                    Container(
-                      padding: EdgeInsets.all(widget.isSelected ? 2 : 0),
-                      decoration: BoxDecoration(
-                        color: widget.isSelected ? cs.surface : null,
-                        borderRadius: BorderRadius.circular(AppRadius.control),
-                        border: Border.all(
-                          color: widget.isSelected
-                              ? cs.primary
-                              : cs.outlineVariant,
-                          width: widget.isSelected ? 3.5 : 1,
-                        ),
-                        boxShadow: widget.isSelected
-                            ? [
-                                BoxShadow(
-                                  color: cs.primary.withValues(alpha: 0.5),
-                                  blurRadius: 10,
-                                  spreadRadius: 2,
-                                ),
-                              ]
-                            : null,
+        onTap: onTap,
+        onDoubleTap: onDoubleTap,
+        onSecondaryTapUp: (d) => onMenu(d.globalPosition),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Stack(
+                children: [
+                  // 선택: 진한 테두리 + 안쪽 바탕색 틈. 슬라이드가 어두워도
+                  // 테두리가 슬라이드에 묻히지 않게 틈을 둔다.
+                  Container(
+                    padding: EdgeInsets.all(isSelected ? 2 : 0),
+                    decoration: BoxDecoration(
+                      color: isSelected ? cs.surface : null,
+                      borderRadius: BorderRadius.circular(AppRadius.control),
+                      border: Border.all(
+                        color: isSelected ? cs.primary : cs.outlineVariant,
+                        width: isSelected ? 3.5 : 1,
                       ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(AppRadius.control),
-                        child: AspectRatio(
-                          aspectRatio: _aspectRatio,
-                          child: ConsoleSlideView(data: widget.data),
+                      boxShadow: isSelected
+                          ? [
+                              BoxShadow(
+                                color: cs.primary.withValues(alpha: 0.5),
+                                blurRadius: 10,
+                                spreadRadius: 2,
+                              ),
+                            ]
+                          : null,
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(AppRadius.control),
+                      child: AspectRatio(
+                        aspectRatio: _aspectRatio,
+                        child: ConsoleSlideView(data: data),
+                      ),
+                    ),
+                  ),
+                  if (chordBadge)
+                    Positioned(
+                      bottom: 4,
+                      left: 4,
+                      child: Tooltip(
+                        message: "코드 있는 곡 (발표 보기 '코드 보기'·싱어 화면에서 보입니다)",
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.6),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: const Text(
+                            '♪',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              color: chordKeyBadgeColor,
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                    if (widget.chordBadge)
-                      Positioned(
-                        bottom: 4,
-                        left: 4,
-                        child: Tooltip(
-                          message: "코드 있는 곡 (발표 보기 '코드 보기'·싱어 화면에서 보입니다)",
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 5,
-                              vertical: 1,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.6),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: const Text(
-                              '♪',
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                color: chordKeyBadgeColor,
-                              ),
+                  if (formLabels.isNotEmpty)
+                    Positioned(
+                      bottom: 4,
+                      left: chordBadge ? 26 : 4,
+                      child: IgnorePointer(
+                        child: FormThumbBadge(labels: formLabels),
+                      ),
+                    ),
+                  if (overflow != null) ...[
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            border: Border.all(color: cs.error, width: 2),
+                            borderRadius: BorderRadius.circular(
+                              AppRadius.control,
                             ),
                           ),
                         ),
                       ),
-                    if (widget.formLabels.isNotEmpty)
-                      Positioned(
-                        bottom: 4,
-                        left: widget.chordBadge ? 26 : 4,
-                        child: IgnorePointer(
-                          child: FormThumbBadge(labels: widget.formLabels),
-                        ),
-                      ),
-                    if (overflow != null) ...[
-                      Positioned.fill(
-                        child: IgnorePointer(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              border: Border.all(color: cs.error, width: 2),
-                              borderRadius: BorderRadius.circular(
-                                AppRadius.control,
-                              ),
+                    ),
+                    Positioned(
+                      bottom: 4,
+                      right: 4,
+                      child: Tooltip(
+                        message:
+                            '가사가 상자를 넘습니다 '
+                            '(${SlideTextLayout.overflowLabel(overflow)})',
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: cs.error,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '넘침',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              color: cs.onError,
                             ),
                           ),
                         ),
                       ),
-                      Positioned(
-                        bottom: 4,
-                        right: 4,
-                        child: Tooltip(
-                          message:
-                              '가사가 상자를 넘습니다 '
-                              '(${SlideTextLayout.overflowLabel(overflow)})',
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1,
-                            ),
-                            decoration: BoxDecoration(
-                              color: cs.error,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              '넘침',
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                color: cs.onError,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                    if (_hovered)
-                      Positioned(
-                        top: 4,
-                        right: 4,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            GestureDetector(
-                              onTap: widget.onDelete,
-                              child: Container(
-                                padding: const EdgeInsets.all(5),
-                                decoration: BoxDecoration(
-                                  color: cs.surface.withValues(alpha: 0.92),
-                                  borderRadius: BorderRadius.circular(
-                                    AppRadius.control,
-                                  ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: Colors.black.withValues(
-                                        alpha: 0.2,
-                                      ),
-                                      blurRadius: 4,
-                                    ),
-                                  ],
-                                ),
-                                child: Icon(
-                                  Icons.delete_outline_rounded,
-                                  size: 13,
-                                  color: cs.error,
-                                ),
-                              ),
-                            ),
-                            if (widget.isEditable) ...[
-                              const SizedBox(width: 4),
-                              GestureDetector(
-                                onTap: widget.onEdit,
-                                child: Container(
-                                  padding: const EdgeInsets.all(5),
-                                  decoration: BoxDecoration(
-                                    color: cs.surface.withValues(alpha: 0.92),
-                                    borderRadius: BorderRadius.circular(
-                                      AppRadius.control,
-                                    ),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black.withValues(
-                                          alpha: 0.2,
-                                        ),
-                                        blurRadius: 4,
-                                      ),
-                                    ],
-                                  ),
-                                  child: Icon(
-                                    Icons.edit_rounded,
-                                    size: 13,
-                                    color: cs.primary,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
+                    ),
                   ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 3),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              decoration: isSelected
+                  ? BoxDecoration(
+                      color: cs.primary,
+                      borderRadius: BorderRadius.circular(8),
+                    )
+                  : null,
+              child: Text(
+                '${index + 1}',
+                style: TextStyle(
+                  fontSize: 11,
+                  height: 1.3,
+                  color: isSelected ? cs.onPrimary : cs.onSurfaceVariant,
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.normal,
                 ),
               ),
-              const SizedBox(height: 3),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                decoration: widget.isSelected
-                    ? BoxDecoration(
-                        color: cs.primary,
-                        borderRadius: BorderRadius.circular(8),
-                      )
-                    : null,
-                child: Text(
-                  '${widget.index + 1}',
-                  style: TextStyle(
-                    fontSize: 11,
-                    height: 1.3,
-                    color: widget.isSelected
-                        ? cs.onPrimary
-                        : cs.onSurfaceVariant,
-                    fontWeight: widget.isSelected
-                        ? FontWeight.w700
-                        : FontWeight.normal,
-                  ),
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -15578,6 +15555,12 @@ enum _AddPageKind {
 
 /// 메뉴 값: 종류 + (틀 항목이면) 고른 틀.
 typedef _AddPage = ({_AddPageKind kind, PageTemplate? template});
+
+/// 새 페이지 항목을 정해진 자리에 넣고 그 uid 를 돌려준다. setState 안에서 부른다.
+typedef _PlacePage = int Function(StagingItem item);
+
+/// 발표 보기 썸네일 우클릭 메뉴.
+enum _ThumbMenu { edit, delete, pasteAfter, addAfter }
 
 /// 빈 → 편집 → 틀들 → '페이지 틀 관리…' → 동영상·음악·유튜브.
 List<PopupMenuEntry<_AddPage>> _addPageMenuItems(
@@ -16319,6 +16302,7 @@ class _PresenterConsole extends StatefulWidget {
     required this.onSlidesDelete,
     required this.onSlidesCopy,
     required this.onPaste,
+    required this.canPaste,
     required this.onSlidesMove,
     this.bibleVersions = const [],
     this.bibleBookCounts = const {},
@@ -16326,6 +16310,7 @@ class _PresenterConsole extends StatefulWidget {
     this.switchingBible = false,
     this.onChangeBibleVersion,
     required this.onAddPage,
+    required this.onAddPageAfter,
     this.pageTemplates = const [],
     required this.onToggleMedia,
     required this.mediaPlayback,
@@ -16383,6 +16368,7 @@ class _PresenterConsole extends StatefulWidget {
   // 이 페이지(null = 현재 페이지) 바로 뒤에 붙여 넣기
   // 붙여 넣을 게 없으면 false
   final bool Function(int? afterIndex) onPaste;
+  final bool Function() canPaste;
   // 썸네일 끌어 놓기: (옮길 페이지들, 이 페이지 바로 뒤로)
   final void Function(List<int> slideIndexes, int afterIndex) onSlidesMove;
   // 현재 슬라이드가 성경일 때만 보이는 본문 역본 칩. bibleVersionOf = 성경 항목 uid → 지금 본문 역본(못 풀면 null).
@@ -16392,6 +16378,7 @@ class _PresenterConsole extends StatefulWidget {
   final bool switchingBible;
   final void Function(int uid, String version)? onChangeBibleVersion;
   final ValueChanged<_AddPage> onAddPage;
+  final void Function(_AddPage choice, int slideIndex) onAddPageAfter;
   final List<PageTemplate> pageTemplates;
   final VoidCallback onToggleMedia;
   final ValueListenable<MediaPlayback?> mediaPlayback;
@@ -16633,9 +16620,10 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
   DateTime? _pendingTapUp;
   int? _tapConsumed;
 
-  void _thumbPointerDownAt(int i) {
+  void _thumbPointerDownAt(int i, int buttons) {
     _recordTapMods();
-    _pendingTap = i;
+    // 우클릭(메뉴)은 고르기가 아니다.
+    _pendingTap = buttons == kPrimaryButton ? i : null;
     _pendingTapUp = null;
     _tapConsumed = null;
   }
@@ -16657,6 +16645,90 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
     if (i >= widget.slides.length) return;
     _tapConsumed = i;
     _applyThumbTap(i);
+  }
+
+  /// 썸네일 우클릭 메뉴. 고른 페이지와 상관없이 우클릭한 그 페이지에만 한다.
+  /// 메뉴가 떠 있는 사이 번호가 바뀔 수 있어(원본 PPT 다시 굽기 등) 고른 뒤 키로 다시 찾는다.
+  Future<void> _showThumbMenu(int i, Offset globalPosition) async {
+    final slide = widget.slides[i];
+    final key = _PraiseHomePageState._slideInfoKey(slide);
+    int indexNow() => widget.slides.indexWhere(
+      (s) => _PraiseHomePageState._slideInfoKey(s) == key,
+    );
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final position = RelativeRect.fromRect(
+      overlay.globalToLocal(globalPosition) & Size.zero,
+      Offset.zero & overlay.size,
+    );
+    final error = Theme.of(context).colorScheme.error;
+    PopupMenuItem<_ThumbMenu> entry(
+      _ThumbMenu value,
+      IconData icon,
+      String label, {
+      bool enabled = true,
+      Color? color,
+    }) => PopupMenuItem(
+      value: value,
+      enabled: enabled,
+      child: ListTile(
+        enabled: enabled,
+        leading: Icon(icon, color: enabled ? color : null),
+        title: Text(label),
+        textColor: color,
+        dense: true,
+      ),
+    );
+    final picked = await showMenu<_ThumbMenu>(
+      context: context,
+      position: position,
+      items: [
+        entry(
+          _ThumbMenu.edit,
+          Icons.edit_rounded,
+          '편집',
+          enabled: !slide.isAutoSpacer,
+        ),
+        entry(
+          _ThumbMenu.pasteAfter,
+          Icons.content_paste_rounded,
+          '이 다음에 붙여 넣기',
+          enabled: widget.canPaste(),
+        ),
+        entry(_ThumbMenu.addAfter, Icons.note_add_outlined, '이 다음에 새 페이지 추가…'),
+        const PopupMenuDivider(),
+        entry(
+          _ThumbMenu.delete,
+          Icons.delete_outline_rounded,
+          '삭제',
+          // 맨 앞 빈 페이지는 지울 수 없다.
+          enabled: slide.stagingUid != _PraiseHomePageState._leadingBlankUid,
+          color: error,
+        ),
+      ],
+    );
+    if (picked == null || !mounted) return;
+    _AddPage? page;
+    if (picked == _ThumbMenu.addAfter) {
+      page = await showMenu<_AddPage>(
+        context: context,
+        position: position,
+        items: _addPageMenuItems(widget.pageTemplates),
+      );
+      if (page == null || !mounted) return;
+    }
+    final at = indexNow();
+    if (at < 0) return;
+    switch (picked) {
+      case _ThumbMenu.edit:
+        widget.onSlideEdit(at);
+      case _ThumbMenu.delete:
+        widget.onSlideDelete(at);
+      case _ThumbMenu.pasteAfter:
+        widget.onPaste(at);
+      case _ThumbMenu.addAfter:
+        widget.onAddPageAfter(page!, at);
+    }
   }
 
   /// 썸네일 더블클릭 = 그 페이지로 이동(고르기는 푼다).
@@ -18219,9 +18291,9 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
   bool _thumbPointerDown = false;
 
   Widget _gridCell(int i, ColorScheme cs, double tw) => Listener(
-    onPointerDown: (_) {
+    onPointerDown: (e) {
       _thumbPointerDown = true;
-      _thumbPointerDownAt(i);
+      _thumbPointerDownAt(i, e.buttons);
     },
     onPointerUp: (_) => _thumbPointerUpAt(i),
     child: _dragDrop(
@@ -18238,14 +18310,12 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
             data: _pageDataFor(i),
             isSelected: i == widget.currentIndex,
             index: i,
-            isEditable: !widget.slides[i].isAutoSpacer,
             chordBadge: _isFirstChordPage(i),
             formLabels: widget.slides[i].formLabels,
             // 한 번 = 고르기, 두 번 = 그 페이지로 이동. 보기 전환은 버튼으로만.
             onTap: () => _onThumbTap(i),
             onDoubleTap: () => _onThumbDoubleTap(i),
-            onEdit: () => widget.onSlideEdit(i),
-            onDelete: () => widget.onSlideDelete(i),
+            onMenu: (position) => _showThumbMenu(i, position),
           ),
         ),
       ),
@@ -18517,12 +18587,11 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
               SizedBox(
                 width: thumbW,
                 child: Listener(
-                  onPointerDown: (_) => _thumbPointerDownAt(i),
+                  onPointerDown: (e) => _thumbPointerDownAt(i, e.buttons),
                   onPointerUp: (_) => _thumbPointerUpAt(i),
                   child: Stack(
                     children: [
-                      // 편집 탭의 슬라이드 순서와 같은 썸네일. 마우스를 올리면
-                      // 수정·삭제 버튼이 그대로 나온다.
+                      // 편집 탭의 슬라이드 순서와 같은 썸네일. 우클릭 = 편집·삭제 메뉴.
                       _markedMark(
                         i,
                         cs,
@@ -18530,22 +18599,19 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
                           data: _pageDataFor(i),
                           isSelected: i == widget.currentIndex,
                           index: i,
-                          isEditable: !widget.slides[i].isAutoSpacer,
                           chordBadge: _isFirstChordPage(i),
                           formLabels: widget.slides[i].formLabels,
                           onTap: () => _onThumbTap(i),
                           onDoubleTap: () => _onThumbDoubleTap(i),
-                          onEdit: () => widget.onSlideEdit(i),
-                          onDelete: () => widget.onSlideDelete(i),
+                          onMenu: (position) => _showThumbMenu(i, position),
                         ),
                       ),
-                      // 수정/삭제 버튼이 오른쪽 위에 뜨므로 메모 표시는 왼쪽에.
                       if (groupLabel != null)
                         Positioned(
                           top: 0,
-                          // 왼쪽은 선택 배지, 오른쪽은 hover 버튼 자리를 비운다.
+                          // 왼쪽은 선택 배지 자리를 비운다.
                           left: _marked.contains(i) ? 22 : 0,
-                          right: 56,
+                          right: 0,
                           child: IgnorePointer(
                             child: Container(
                               height: 16,
