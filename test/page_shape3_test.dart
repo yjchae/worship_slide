@@ -419,7 +419,8 @@ void main() {
     await tester.tapAt(_point(tester, const Offset(0.3, 0.3)));
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
-    expect(find.text('도형 서식'), findsOneWidget);
+    await tester.tap(find.text('도형 서식'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('모양 바꾸기 (자리·서식·글 유지)'));
     await tester.pumpAndSettle();
     // 면 도형이면 선 묶음은 없다.

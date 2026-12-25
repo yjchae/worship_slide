@@ -809,6 +809,15 @@ class PageEditorDialog extends StatefulWidget {
   State<PageEditorDialog> createState() => _PageEditorDialogState();
 }
 
+enum _EditorPanelTab {
+  properties('속성'),
+  elements('요소'),
+  animation('애니메이션');
+
+  const _EditorPanelTab(this.label);
+  final String label;
+}
+
 class _PageEditorDialogState extends State<PageEditorDialog> {
   static const _pageImages = BackgroundImageLibrary.pages();
 
@@ -931,6 +940,9 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
   bool _pasting = false;
   bool _composing = false;
   bool _showCompactProperties = false;
+  bool _showDesktopProperties = true;
+  bool _showAppearanceTools = false;
+  _EditorPanelTab _panelTab = _EditorPanelTab.properties;
   String? _message;
   bool _messageIsError = false;
   Timer? _messageTimer;
@@ -1642,6 +1654,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
       return;
     }
     if (added.isNotEmpty) {
+      _showCompactProperties = false;
       _commit([..._elements, ...added]);
       _select([added.last.id]);
       _canvasFocus.requestFocus();
@@ -1711,6 +1724,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
   /// 새 글 상자를 넣고 바로 편집한다.
   void _addTextBox({String text = ''}) {
     final box = newTextBox(_elements, _selectedId ?? _editingId, text: text);
+    _showCompactProperties = false;
     _commit([..._elements, box]);
     _select([box.id]);
     _startEdit();
@@ -1719,6 +1733,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
   /// 새 표를 넣고 첫 칸부터 바로 편집한다(Tab = 다음 칸).
   void _addTable(int rows, int cols) {
     final table = newTable(rows, cols);
+    _showCompactProperties = false;
     _commit([..._elements, table]);
     _select([table.id]);
     _startEdit();
@@ -1729,6 +1744,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
   void _beginDraw(Object tool) {
     if (_editingId != null) _exitEdit();
     setState(() {
+      _showCompactProperties = false;
       _drawTool = tool;
       _drawFrom = _drawTo = null;
     });
@@ -2376,9 +2392,16 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final screen = MediaQuery.sizeOf(context);
-    // 창 폭(화면 - 좌우 여백 2.5%씩)이 좁으면 캔버스·속성을 번갈아 보인다.
-    final compact = screen.width * 0.95 < 800;
-    final editing = _editingId != null;
+    final compact = screen.width * 0.96 < 820;
+    final ribbonFormat = _ribbonFormat;
+    final shapeFormat = _shapeFormat;
+    final appearance =
+        shapeFormat != null && (_showAppearanceTools || ribbonFormat == null);
+    final appearanceLabel = switch (shapeFormat?.table) {
+      null => '도형 서식',
+      (cell: true, mixed: _) => '칸 서식',
+      _ => '표 서식',
+    };
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -2386,9 +2409,12 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
       },
       child: Dialog(
         insetPadding: EdgeInsets.symmetric(
-          horizontal: screen.width * 0.025,
+          horizontal: screen.width * 0.02,
           vertical: screen.height * 0.025,
         ),
+        backgroundColor: cs.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         clipBehavior: Clip.antiAlias,
         child: Focus(
           focusNode: _rootFocus,
@@ -2398,37 +2424,13 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 12, 4),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          widget.templateMode
-                              ? '틀 편집'
-                              : _isNew
-                              ? '슬라이드 편집 페이지'
-                              : '슬라이드 편집 페이지 수정',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                      ),
-                      if (compact)
-                        TextButton.icon(
-                          onPressed: () => setState(
-                            () => _showCompactProperties =
-                                !_showCompactProperties,
-                          ),
-                          icon: Icon(
-                            _showCompactProperties
-                                ? Icons.dashboard_outlined
-                                : Icons.tune_rounded,
-                            size: 18,
-                          ),
-                          label: Text(_showCompactProperties ? '캔버스' : '속성'),
-                        ),
-                    ],
+                _blockWhileComposing(
+                  FocusTraversalOrder(
+                    order: const NumericFocusOrder(0),
+                    child: _editorHeader(cs, compact: compact),
                   ),
                 ),
+                const Divider(height: 1),
                 _blockWhileComposing(
                   FocusTraversalOrder(
                     order: const NumericFocusOrder(1),
@@ -2448,63 +2450,75 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                       onForward: _reorderAction(PageOrder.forward),
                       onBackward: _reorderAction(PageOrder.backward),
                       onToBack: _reorderAction(PageOrder.toBack),
-                      // 편집 중에는 글자 단위(편집기), 아니면 창 되돌리기.
-                      onUndo: editing
-                          ? (_quill.hasUndo ? _quill.undo : null)
-                          : (_history.canUndo ? _undo : null),
-                      onRedo: editing
-                          ? (_quill.hasRedo ? _quill.redo : null)
-                          : (_history.canRedo ? _redo : null),
                     ),
                   ),
                 ),
                 _blockWhileComposing(
                   FocusTraversalOrder(
                     order: const NumericFocusOrder(2),
-                    // 리본을 눌러도 편집기 밖 누름으로 보지 않게(편집기와 같은 탭 영역 묶음).
+                    // 리본을 눌러도 캔버스의 글자 선택을 유지한다.
                     child: TextFieldTapRegion(
-                      child: PageFormatRow(
-                        isMac: _isMac,
-                        format: _ribbonFormat,
-                        shape: _shapeFormat,
-                        colors: [for (final (c, _) in _swatches) c],
-                        onFormat: _format,
-                        onShape: _formatShape,
+                      child: ColoredBox(
+                        color: cs.surfaceContainerLow,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            DecoratedBox(
+                              decoration: BoxDecoration(
+                                border: Border(
+                                  bottom: BorderSide(color: cs.outlineVariant),
+                                ),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                child: Row(
+                                  children: [
+                                    PageEditorTab(
+                                      label: '글자 서식',
+                                      selected: !appearance,
+                                      onPressed:
+                                          ribbonFormat == null &&
+                                              shapeFormat != null
+                                          ? null
+                                          : () => setState(
+                                              () =>
+                                                  _showAppearanceTools = false,
+                                            ),
+                                    ),
+                                    if (shapeFormat != null) ...[
+                                      const SizedBox(width: 4),
+                                      PageEditorTab(
+                                        label: appearanceLabel,
+                                        selected: appearance,
+                                        onPressed: () => setState(
+                                          () => _showAppearanceTools = true,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ),
+                            PageFormatRow(
+                              isMac: _isMac,
+                              format: ribbonFormat,
+                              shape: shapeFormat,
+                              appearance: appearance,
+                              colors: [for (final (c, _) in _swatches) c],
+                              onFormat: _format,
+                              onShape: _formatShape,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-                Divider(height: 1, color: cs.outlineVariant),
-                Expanded(
-                  child: Builder(
-                    builder: (context) {
-                      final canvas = _blockWhileComposing(
-                        FocusTraversalOrder(
-                          order: const NumericFocusOrder(3),
-                          child: _canvasArea(cs),
-                        ),
-                      );
-                      final properties = _blockWhileComposing(
-                        FocusTraversalOrder(
-                          order: const NumericFocusOrder(4),
-                          child: _propertiesPanel(cs),
-                        ),
-                      );
-                      if (compact) {
-                        return _showCompactProperties ? properties : canvas;
-                      }
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(child: canvas),
-                          VerticalDivider(width: 1, color: cs.outlineVariant),
-                          SizedBox(width: 280, child: properties),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-                Divider(height: 1, color: cs.outlineVariant),
+                const Divider(height: 1),
+                Expanded(child: _workspace(cs, compact: compact)),
+                const Divider(height: 1),
                 FocusTraversalOrder(
                   order: const NumericFocusOrder(5),
                   child: _bottomBar(cs),
@@ -2514,6 +2528,125 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _editorHeader(ColorScheme cs, {required bool compact}) {
+    final mod = _isMac ? '⌘' : 'Ctrl+';
+    final editing = _editingId != null;
+    final propertiesVisible = compact
+        ? _showCompactProperties
+        : _showDesktopProperties;
+    final toggleLabel = compact && propertiesVisible ? '캔버스' : '속성';
+    final toggleTip = compact
+        ? '$toggleLabel 보기'
+        : propertiesVisible
+        ? '속성 패널 숨기기'
+        : '속성 패널 보이기';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 3, 10, 3),
+      child: Row(
+        children: [
+          Icon(Icons.slideshow_rounded, size: 21, color: cs.secondary),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              widget.templateMode
+                  ? '틀 편집'
+                  : _isNew
+                  ? '슬라이드 편집 페이지'
+                  : '슬라이드 편집 페이지 수정',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.undo_rounded, size: 19),
+            tooltip: '되돌리기 (${mod}Z)',
+            onPressed: editing
+                ? (_quill.hasUndo ? _quill.undo : null)
+                : (_history.canUndo ? _undo : null),
+          ),
+          IconButton(
+            icon: const Icon(Icons.redo_rounded, size: 19),
+            tooltip: _isMac ? '다시 하기 (⌘⇧Z)' : '다시 하기 (Ctrl+Y)',
+            onPressed: editing
+                ? (_quill.hasRedo ? _quill.redo : null)
+                : (_history.canRedo ? _redo : null),
+          ),
+          const SizedBox(width: 5),
+          Tooltip(
+            message: toggleTip,
+            child: TextButton.icon(
+              icon: Icon(
+                compact && propertiesVisible
+                    ? Icons.space_dashboard_outlined
+                    : Icons.view_sidebar_outlined,
+                size: 18,
+              ),
+              label: Text(toggleLabel),
+              style: TextButton.styleFrom(
+                foregroundColor: cs.onSurface,
+                backgroundColor: propertiesVisible
+                    ? cs.secondaryContainer
+                    : null,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              onPressed: () {
+                setState(() {
+                  if (compact) {
+                    _showCompactProperties = !propertiesVisible;
+                  } else {
+                    _showDesktopProperties = !propertiesVisible;
+                  }
+                });
+                if (!compact || propertiesVisible) {
+                  final focus = editing ? _textFocus : _canvasFocus;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) focus.requestFocus();
+                  });
+                }
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _workspace(ColorScheme cs, {required bool compact}) {
+    final canvas = _blockWhileComposing(
+      FocusTraversalOrder(
+        order: const NumericFocusOrder(3),
+        child: _canvasArea(cs),
+      ),
+    );
+    Widget properties() => _blockWhileComposing(
+      FocusTraversalOrder(
+        order: const NumericFocusOrder(4),
+        child: _inspector(cs, compact: compact),
+      ),
+    );
+    if (compact) {
+      return IndexedStack(
+        index: _showCompactProperties ? 1 : 0,
+        sizing: StackFit.expand,
+        children: [
+          ExcludeFocus(excluding: _showCompactProperties, child: canvas),
+          if (_showCompactProperties) properties() else const SizedBox.shrink(),
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: canvas),
+        if (_showDesktopProperties) ...[
+          VerticalDivider(width: 1, color: cs.outlineVariant),
+          SizedBox(width: 310, child: properties()),
+        ],
+      ],
     );
   }
 
@@ -2602,42 +2735,37 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
 
   Widget _canvasArea(ColorScheme cs) {
     return ColoredBox(
-      color: cs.surfaceContainerHighest,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: GestureDetector(
-              // 틀 밖 회색을 눌러도 선택을 푼다. onTapDown 이 아니라 onTap — 요소를 꾹 누르면
-              // 이쪽 tapDown 도 불려 방금 고른 것이 풀린다.
-              behavior: HitTestBehavior.opaque,
-              onTap: () {
-                _select(const []);
-                _canvasFocus.requestFocus();
-              },
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Center(
-                  child: AspectRatio(
-                    aspectRatio: 16 / 9,
-                    child: LayoutBuilder(
-                      builder: (context, box) => _canvas(cs, box.biggest),
+      color: cs.surfaceContainerHigh,
+      child: GestureDetector(
+        // 틀 밖을 눌러도 선택을 푼다. onTapDown 은 요소를 누를 때도 불린다.
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          _select(const []);
+          _canvasFocus.requestFocus();
+        },
+        child: Padding(
+          padding: const EdgeInsets.all(22),
+          child: Center(
+            child: AspectRatio(
+              aspectRatio: 16 / 9,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: _background.color,
+                  boxShadow: [
+                    BoxShadow(
+                      color: cs.shadow.withValues(alpha: 0.2),
+                      offset: const Offset(0, 4),
+                      blurRadius: 16,
                     ),
-                  ),
+                  ],
+                ),
+                child: LayoutBuilder(
+                  builder: (context, box) => _canvas(cs, box.biggest),
                 ),
               ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: Text(
-              _statusText,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -2667,7 +2795,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
           decoration: BoxDecoration(
             border: Border.all(
               color: _canvasFocus.hasFocus ? cs.secondary : cs.outlineVariant,
-              width: _canvasFocus.hasFocus ? 2 : 1,
+              width: 1,
             ),
           ),
           child: child,
@@ -2741,7 +2869,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                                 vertical: 4,
                               ),
                               child: Text(
-                                '그림을 추가하거나 ${_isMac ? '⌘V' : 'Ctrl+V'} 로 붙여 넣으세요',
+                                '위에서 그림, 글 상자, 도형 또는 표를 추가하세요.',
                                 style: TextStyle(color: cs.onSurface),
                               ),
                             ),
@@ -3620,12 +3748,132 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     ];
   }
 
+  Widget _inspector(ColorScheme cs, {required bool compact}) {
+    final picked = _selectedElements;
+    return Material(
+      color: cs.surface,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+            child: Row(
+              children: [
+                for (final tab in _EditorPanelTab.values)
+                  Expanded(
+                    child: PageEditorTab(
+                      label: tab.label,
+                      selected: tab == _panelTab,
+                      onPressed: () => setState(() => _panelTab = tab),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Divider(height: 1, color: cs.outlineVariant),
+          Expanded(
+            child: switch (_panelTab) {
+              _EditorPanelTab.properties => _propertiesPanel(cs),
+              _EditorPanelTab.elements => _elementList(cs, compact: compact),
+              _EditorPanelTab.animation => SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: picked.isEmpty
+                    ? const Text('효과를 넣을 요소를 고르세요.')
+                    : _appearField(picked),
+              ),
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _elementList(ColorScheme cs, {required bool compact}) {
+    final elements = _elements.reversed.where(_selectable).toList();
+    if (elements.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.all(16),
+        child: Text('삽입 도구로 슬라이드에 요소를 추가하세요.'),
+      );
+    }
+
+    // 그리는 순서의 역순으로, 겹쳐진 요소도 맨 위에 있는 것부터 고를 수 있다.
+    return ListView.separated(
+      padding: const EdgeInsets.all(10),
+      itemCount: elements.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 3),
+      itemBuilder: (context, i) {
+        final e = elements[i];
+        final (icon, kind, name) = switch (e) {
+          PageShapeElement(:final shapeLabel, :final kind, :final text) => (
+            pageShapeIcon(kind),
+            shapeLabel,
+            text,
+          ),
+          PageTextElement(:final text) => (
+            Icons.text_fields_rounded,
+            '글 상자',
+            text,
+          ),
+          PageImageElement(:final path) => (
+            Icons.image_outlined,
+            '그림',
+            BackgroundImageLibrary.displayName(path),
+          ),
+          PageTableElement(:final rows, :final cols) => (
+            Icons.table_chart_outlined,
+            '표',
+            '${cols.length}열 × ${rows.length}행',
+          ),
+          PageUnknownElement() => (Icons.layers_outlined, '요소', ''),
+        };
+        final line = name.trim().split('\n').first;
+        return ListTile(
+          key: ValueKey('page-element-${e.id}'),
+          dense: true,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+          selected: _selection.contains(e.id),
+          selectedTileColor: cs.secondaryContainer,
+          selectedColor: cs.onSecondaryContainer,
+          leading: Icon(icon, size: 19),
+          title: Text(
+            line.isEmpty ? kind : line,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: line.isEmpty ? null : Text(kind, maxLines: 1),
+          onTap: () {
+            _exitEdit(focusCanvas: false);
+            final kb = HardwareKeyboard.instance;
+            final additive =
+                kb.isShiftPressed ||
+                (_isMac ? kb.isMetaPressed : kb.isControlPressed);
+            _select(
+              !additive
+                  ? [e.id]
+                  : _selection.contains(e.id)
+                  ? _selection.where((id) => id != e.id)
+                  : [..._selection, e.id],
+            );
+            if (compact) {
+              setState(() => _showCompactProperties = false);
+            }
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _canvasFocus.requestFocus();
+            });
+          },
+        );
+      },
+    );
+  }
+
   Widget _propertiesPanel(ColorScheme cs) {
     final e = _selected;
-    final label = Theme.of(context).textTheme.labelMedium;
+    final label = Theme.of(context).textTheme.labelLarge;
     final hint = TextStyle(fontSize: 12, color: cs.onSurfaceVariant);
     final picked = _selectedElements;
     return SingleChildScrollView(
+      key: ValueKey(_selectedId),
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3634,8 +3882,6 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                 Text('요소 ${picked.length}개를 골랐습니다', style: label),
                 const SizedBox(height: 8),
                 Text('함께 옮기기·복제·삭제·순서가 됩니다. 크기는 하나만 골랐을 때 바꿉니다.', style: hint),
-                const SizedBox(height: 16),
-                _appearField(picked),
                 if (picked
                         .where(
                           (e) =>
@@ -3669,8 +3915,6 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                     onChanged: (_) => setState(() {}),
                     onSubmitted: (_) => _confirm(),
                   ),
-                  const SizedBox(height: 16),
-                  Text('요소를 누르면 위 리본에서 고칩니다.', style: hint),
                   if (pageStepCount(_elements) case final n when n > 1) ...[
                     const SizedBox(height: 8),
                     Text(
@@ -3732,6 +3976,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     final error = TextStyle(fontSize: 12, color: cs.error);
     final editing = _editingTable != null;
     final range = _targetRange;
+    final buttonTextSize = MediaQuery.textScalerOf(context).scale(14);
     return [
       Text('표 (${t.cols.length}열 × ${t.rows.length}행)', style: label),
       if (range != null) ...[
@@ -3742,29 +3987,36 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
         ),
       ],
       const SizedBox(height: 12),
-      Wrap(
-        spacing: 6,
-        runSpacing: 6,
+      Text('행·열 및 셀', style: label),
+      const SizedBox(height: 6),
+      GridView.count(
+        crossAxisCount: buttonTextSize > 18 ? 1 : 2,
+        mainAxisExtent: 36 + (buttonTextSize - 14).clamp(0, 14),
+        mainAxisSpacing: 6,
+        crossAxisSpacing: 6,
+        shrinkWrap: true,
+        primary: false,
+        physics: const NeverScrollableScrollPhysics(),
         children: [
           for (final (icon, name, run) in <(IconData, String, VoidCallback?)>[
             (
               Icons.keyboard_arrow_up_rounded,
-              '위에 행',
+              '위에 행 삽입',
               () => _insertLines(row: true, after: false),
             ),
             (
               Icons.keyboard_arrow_down_rounded,
-              '아래에 행',
+              '아래에 행 삽입',
               () => _insertLines(row: true, after: true),
             ),
             (
               Icons.keyboard_arrow_left_rounded,
-              '왼쪽에 열',
+              '왼쪽에 열 삽입',
               () => _insertLines(row: false, after: false),
             ),
             (
               Icons.keyboard_arrow_right_rounded,
-              '오른쪽에 열',
+              '오른쪽에 열 삽입',
               () => _insertLines(row: false, after: true),
             ),
             (
@@ -3792,37 +4044,25 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                   : null,
             ),
           ])
-            SizedBox(
-              width: 120,
-              child: OutlinedButton.icon(
-                icon: Icon(icon, size: 18),
-                label: Text(name, maxLines: 1),
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  alignment: Alignment.centerLeft,
-                ),
-                onPressed: range == null ? null : run,
+            OutlinedButton.icon(
+              icon: Icon(icon, size: 18),
+              label: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                alignment: Alignment.centerLeft,
               ),
+              onPressed: range == null ? null : run,
             ),
         ],
       ),
-      const SizedBox(height: 4),
-      Text(
-        range == null
-            ? '표를 고른 채 칸을 한 번 더 누르면 칸을 고릅니다. 끌거나 Shift+클릭하면 여러 칸을 고릅니다.'
-            : '고른 행·열 수만큼 넣거나 지웁니다. 나누기는 합친 칸만 됩니다.',
-        style: hint,
-      ),
+      if (range == null) ...[
+        const SizedBox(height: 6),
+        Text('표에서 칸을 고르면 행·열을 추가하거나 지울 수 있습니다.', style: hint),
+      ],
       const SizedBox(height: 16),
+      Divider(height: 1, color: cs.outlineVariant),
+      const SizedBox(height: 14),
       ..._rectProperties(t, label),
-      const SizedBox(height: 12),
-      Text(
-        range != null
-            ? '채우기·테두리·맞춤·글자 서식은 위 리본에서 바꾸고, 고른 칸에만 적용됩니다.'
-            : '채우기·테두리·글자 서식은 위 리본에서 모든 칸에 한꺼번에 바꿉니다. '
-                  '일부만 바꾸려면 칸을 고르세요.',
-        style: hint,
-      ),
       if (t.parts.any(_textOverflows)) ...[
         const SizedBox(height: 12),
         Text('글이 칸보다 긴 곳이 있습니다. 그 행의 아래 경계를 끌어 내리거나 글자를 줄여 주세요.', style: error),
@@ -3854,7 +4094,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
       ? resizeTable(e, e.fitRect(r))
       : e.copyWith(rect: e.fitRect(r));
 
-  /// 위치·크기 숫자 칸(1920x1080 기준) + 나타나는 순서.
+  /// 위치·크기 숫자 칸(1920x1080 기준).
   List<Widget> _rectProperties(PageElement e, TextStyle? label) => [
     Text('위치·크기 (1920×1080 기준)', style: label),
     const SizedBox(height: 8),
@@ -3869,8 +4109,6 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
         if (current != null) _replace(current.copyWith(rot: rot));
       },
     ),
-    const SizedBox(height: 16),
-    _appearField([e]),
   ];
 
   /// '나타나는 순서'(처음부터 / k번째 클릭) + '사라지는 순서'(없음 / k번째 클릭). 번호는 지금 가장 큰 번호 + 1 까지,
@@ -3879,10 +4117,16 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
   Widget _appearField(List<PageElement> picked) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
+      Text('나타내기', style: Theme.of(context).textTheme.labelLarge),
+      const SizedBox(height: 10),
       _stepField(picked, gone: false),
       const SizedBox(height: 8),
       _effectField(picked, out: false),
-      const SizedBox(height: 12),
+      const SizedBox(height: 16),
+      const Divider(height: 1),
+      const SizedBox(height: 16),
+      Text('사라지기', style: Theme.of(context).textTheme.labelLarge),
+      const SizedBox(height: 10),
       _stepField(picked, gone: true),
       const SizedBox(height: 8),
       _effectField(picked, out: true),
@@ -4323,23 +4567,38 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
   }
 
   Widget _bottomBar(ColorScheme cs) {
+    final status = _composing ? '페이지를 만드는 중…' : (_message ?? _statusText);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
       child: Row(
         children: [
+          Icon(
+            _messageIsError && !_composing
+                ? Icons.error_outline_rounded
+                : Icons.info_outline_rounded,
+            size: 16,
+            color: _messageIsError && !_composing
+                ? cs.error
+                : cs.onSurfaceVariant,
+          ),
+          const SizedBox(width: 7),
           Expanded(
-            child: Text(
-              _composing ? '페이지를 만드는 중…' : (_message ?? ''),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                color: _messageIsError && !_composing
-                    ? cs.error
-                    : cs.onSurfaceVariant,
+            child: Tooltip(
+              message: status,
+              child: Text(
+                status,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: _messageIsError && !_composing
+                      ? cs.error
+                      : cs.onSurfaceVariant,
+                ),
               ),
             ),
           ),
+          const SizedBox(width: 10),
           TextButton(onPressed: _requestClose, child: const Text('취소')),
           const SizedBox(width: 8),
           FilledButton(

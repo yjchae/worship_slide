@@ -7,16 +7,109 @@ import 'page_canvas.dart';
 import 'page_rich_text.dart';
 import 'style_fields.dart';
 
-// 슬라이드 편집 창의 위쪽 리본 두 줄과 오른쪽 패널의 위치·크기 칸.
-// 상태는 편집 창(page_editor_dialog.dart)이 갖고, 여기는 보여 주고 누른 것을 알리기만 한다.
+// 슬라이드 편집 창 리본과 위치·크기 입력. 편집 상태는 PageEditorDialog가 관리한다.
 
-/// 리본 한 줄 높이. 두 줄 다 늘 자리를 차지한다(고르기를 바꿔도 캔버스가 튀지 않게).
-const double pageRibbonRowHeight = 42;
-
-/// 리본 한 줄 높이 — 글자를 키우면(최대 +14) 그만큼 늘린다.
-double pageRibbonHeight(BuildContext context) =>
-    pageRibbonRowHeight +
+double _ribbonTextGrowth(BuildContext context) =>
     (MediaQuery.textScalerOf(context).scale(14) - 14).clamp(0, 14);
+
+/// 좁은 창에서도 숨은 도구를 스크롤바로 찾을 수 있게 한다.
+class _RibbonStrip extends StatefulWidget {
+  const _RibbonStrip({super.key, required this.children, this.height = 44});
+
+  final List<Widget> children;
+  final double? height;
+
+  @override
+  State<_RibbonStrip> createState() => _RibbonStripState();
+}
+
+class _RibbonStripState extends State<_RibbonStrip> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: widget.height == null
+        ? null
+        : widget.height! + _ribbonTextGrowth(context),
+    child: ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+      child: Scrollbar(
+        controller: _scroll,
+        thumbVisibility: true,
+        thickness: 4,
+        child: SingleChildScrollView(
+          controller: _scroll,
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.fromLTRB(
+            10,
+            widget.height == null ? 4 : 0,
+            10,
+            4,
+          ),
+          child: Row(children: widget.children),
+        ),
+      ),
+    ),
+  );
+}
+
+/// 리본과 속성 패널의 선택 상태를 같은 모양으로 표시한다.
+class PageEditorTab extends StatelessWidget {
+  const PageEditorTab({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onPressed,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Semantics(
+      selected: selected,
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: selected ? cs.secondary : Colors.transparent,
+              width: 2,
+            ),
+          ),
+        ),
+        child: TextButton(
+          onPressed: onPressed,
+          style: TextButton.styleFrom(
+            foregroundColor: selected ? cs.onSurface : cs.onSurfaceVariant,
+            backgroundColor: selected ? cs.secondaryContainer : null,
+            minimumSize: const Size(0, 32),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            shape: const RoundedRectangleBorder(
+              borderRadius: BorderRadius.vertical(top: Radius.circular(5)),
+            ),
+            textStyle: theme.textTheme.labelLarge?.copyWith(
+              fontSize: 13,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            ),
+          ),
+          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+      ),
+    );
+  }
+}
 
 Widget _divider(ColorScheme cs) => SizedBox(
   height: 22,
@@ -509,13 +602,13 @@ IconData pageShapeIcon(PageShapeKind kind) => switch (kind) {
 };
 
 /// 글자 라벨 + ▾ 메뉴 버튼(도형·맞춤). 비활성이면 [onSelected] 가 null.
-Widget _menuButton<T>({
+Widget _menuButton<T extends Object>({
   required ColorScheme cs,
   required IconData icon,
   required String label,
   required String tooltip,
   required String header,
-  required List<(T, IconData, String)?> items,
+  required List<(T?, IconData, String)?> items,
   required ValueChanged<T>? onSelected,
 }) {
   final enabled = onSelected != null;
@@ -537,6 +630,7 @@ Widget _menuButton<T>({
         if (item case (final value, final icon, final text))
           PopupMenuItem<T>(
             value: value,
+            enabled: value != null,
             child: Row(
               children: [
                 Icon(icon, size: 18),
@@ -563,7 +657,7 @@ Widget _menuButton<T>({
   );
 }
 
-/// 줄 1 '삽입·정렬': 그림 · 붙여 넣기 · 글 상자 · 도형 ▾ · 표 ▾ | 복제 · 삭제 | 순서 4개 | 맞춤 ▾ | 되돌리기 · 다시 하기.
+/// 삽입·편집·배치 도구.
 /// 누를 수 없으면 콜백이 null.
 class PageInsertRow extends StatelessWidget {
   const PageInsertRow({
@@ -583,8 +677,6 @@ class PageInsertRow extends StatelessWidget {
     this.onForward,
     this.onBackward,
     this.onToBack,
-    this.onUndo,
-    this.onRedo,
   });
 
   final bool isMac;
@@ -608,8 +700,6 @@ class PageInsertRow extends StatelessWidget {
   final VoidCallback? onForward;
   final VoidCallback? onBackward;
   final VoidCallback? onToBack;
-  final VoidCallback? onUndo;
-  final VoidCallback? onRedo;
 
   @override
   Widget build(BuildContext context) {
@@ -629,94 +719,86 @@ class PageInsertRow extends StatelessWidget {
         onPressed: onPressed,
         style: TextButton.styleFrom(
           foregroundColor: cs.onSurface,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          minimumSize: const Size(0, 32),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          padding: const EdgeInsets.symmetric(horizontal: 7),
         ),
       ),
     );
-    Widget icon(IconData icon, String tooltip, VoidCallback? onPressed) =>
-        IconButton(
-          icon: Icon(icon, size: 20),
-          tooltip: tooltip,
-          onPressed: onPressed,
-        );
-    return SizedBox(
-      height: pageRibbonHeight(context),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        child: Row(
-          children: [
-            labeled(
-              Icons.add_photo_alternate_outlined,
-              '그림',
-              '그림 추가 (파일)',
-              onPickImage,
-            ),
-            pasting
-                ? const SizedBox(
-                    width: 96,
-                    child: Center(
-                      child: SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    ),
-                  )
-                : labeled(
-                    Icons.content_paste_rounded,
-                    '붙여 넣기',
-                    '붙여 넣기 (⌘V / Ctrl+V)',
-                    onPaste,
-                  ),
-            labeled(
-              Icons.text_fields_rounded,
-              '글 상자',
-              '글 상자 추가 (고른 글 상자와 같은 글꼴·색)',
-              onAddText,
-            ),
-            _ShapeMenuButton(cs: cs, onPick: onPickShape),
-            _TableMenuButton(cs: cs, onPick: onAddTable),
-            _divider(cs),
-            labeled(Icons.copy_all_outlined, '복제', '복제 (${mod}D)', onDuplicate),
-            labeled(
-              Icons.delete_outline_rounded,
-              '삭제',
-              '삭제 (Delete)',
-              onDelete,
-            ),
-            _divider(cs),
-            icon(
-              Icons.flip_to_front_outlined,
-              '맨 앞으로 ($mod$shift])',
-              onToFront,
-            ),
-            icon(Icons.arrow_upward_rounded, '앞으로 ($mod])', onForward),
-            icon(Icons.arrow_downward_rounded, '뒤로 ($mod[)', onBackward),
-            icon(Icons.flip_to_back_outlined, '맨 뒤로 ($mod$shift[)', onToBack),
-            _menuButton<PageAlign>(
-              cs: cs,
-              icon: Icons.align_horizontal_center_rounded,
-              label: '맞춤',
-              tooltip: '맞춤',
-              header: alignCount > 1 ? '고른 요소 $alignCount개 기준' : '슬라이드 기준',
-              items: [
-                for (final a in PageAlign.values) ...[
-                  if (a == PageAlign.top) null,
-                  (a, a.icon, a.label),
-                ],
+
+    Widget group(String label, List<Widget> tools) => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(children: tools),
+        Text(label, style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
+      ],
+    );
+
+    final layers = <(VoidCallback?, IconData, String)>[
+      (onToFront, Icons.flip_to_front_outlined, '맨 앞으로 ($mod$shift])'),
+      (onForward, Icons.arrow_upward_rounded, '앞으로 ($mod])'),
+      (onBackward, Icons.arrow_downward_rounded, '뒤로 ($mod[)'),
+      (onToBack, Icons.flip_to_back_outlined, '맨 뒤로 ($mod$shift[)'),
+    ];
+    return _RibbonStrip(
+      height: null,
+      children: [
+        group('삽입', [
+          labeled(
+            Icons.add_photo_alternate_outlined,
+            '그림',
+            '그림 추가 (파일)',
+            onPickImage,
+          ),
+          labeled(
+            Icons.text_fields_rounded,
+            '글 상자',
+            '글 상자 추가 (고른 글 상자와 같은 글꼴·색)',
+            onAddText,
+          ),
+          _ShapeMenuButton(cs: cs, onPick: onPickShape),
+          _TableMenuButton(cs: cs, onPick: onAddTable),
+        ]),
+        _divider(cs),
+        group('편집', [
+          labeled(
+            Icons.content_paste_rounded,
+            '붙여 넣기',
+            '붙여 넣기 (⌘V / Ctrl+V)',
+            pasting ? null : onPaste,
+          ),
+          labeled(Icons.copy_all_outlined, '복제', '복제 (${mod}D)', onDuplicate),
+          labeled(Icons.delete_outline_rounded, '삭제', '삭제 (Delete)', onDelete),
+        ]),
+        _divider(cs),
+        group('배치', [
+          _menuButton<PageAlign>(
+            cs: cs,
+            icon: Icons.align_horizontal_center_rounded,
+            label: '맞춤',
+            tooltip: '맞춤',
+            header: alignCount > 1 ? '고른 요소 $alignCount개 기준' : '슬라이드 기준',
+            items: [
+              for (final a in PageAlign.values) ...[
+                if (a == PageAlign.top) null,
+                (a, a.icon, a.label),
               ],
-              onSelected: onAlign,
-            ),
-            _divider(cs),
-            icon(Icons.undo_rounded, '되돌리기 (${mod}Z)', onUndo),
-            icon(
-              Icons.redo_rounded,
-              isMac ? '다시 하기 (⌘⇧Z)' : '다시 하기 (Ctrl+Y)',
-              onRedo,
-            ),
-          ],
-        ),
-      ),
+            ],
+            onSelected: onAlign,
+          ),
+          _menuButton<VoidCallback>(
+            cs: cs,
+            icon: Icons.layers_outlined,
+            label: '순서',
+            tooltip: '쌓인 순서 변경',
+            header: '요소 쌓인 순서',
+            items: layers,
+            onSelected: layers.any((item) => item.$1 != null)
+                ? (run) => run()
+                : null,
+          ),
+        ]),
+      ],
     );
   }
 }
@@ -752,8 +834,7 @@ const pageGradientModes = <(String, String, IconData)>[
 /// 테두리 두께 목록(pt, 540pt 기준).
 const pageStrokeWidths = <double>[1, 2, 3, 4, 6, 8, 12, 16, 24];
 
-/// 줄 2 '글자 서식'(글 상자) / '도형 서식'([shape] 가 있으면 앞에 채우기·투명도·테두리·두께·세로 맞춤).
-/// [format] 이 null 이면 글자 칸이 비활성, 둘 다 null 이면 모든 칸이 비활성(자리는 그대로).
+/// 글자 서식 또는 고른 도형·표의 모양 서식.
 /// 누르면 [onFormat](키, 값): font(String) · size(double) · step(+1/-1) · bold/italic/underline/strike(bool)
 /// · color(Color) · align(TextAlign) · list('bullet'|'ordered'|null) · clear(null).
 class PageFormatRow extends StatefulWidget {
@@ -761,6 +842,7 @@ class PageFormatRow extends StatefulWidget {
     super.key,
     required this.isMac,
     required this.format,
+    required this.appearance,
     required this.colors,
     required this.onFormat,
     this.shape,
@@ -769,6 +851,7 @@ class PageFormatRow extends StatefulWidget {
 
   final bool isMac;
   final PageTextFormat? format;
+  final bool appearance;
 
   /// 도형 서식(고른 것이 도형일 때). 누르면 [onShape](키, 값): fill(Color?) · fill_alpha(double, 끌기 시작에
   /// 'begin') · stroke(Color?) · stroke_width(double) · valign(PageVAlign).
@@ -851,7 +934,6 @@ class _PageFormatRowState extends State<PageFormatRow> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final f = widget.format;
-    final on = f != null;
     final sh = widget.shape;
     final mod = widget.isMac ? '⌘' : 'Ctrl+';
     void send(String key, Object? value) => widget.onFormat(key, value);
@@ -860,445 +942,395 @@ class _PageFormatRowState extends State<PageFormatRow> {
     final table = sh?.table;
     bool mixed(String key) => table?.mixed.contains(key) ?? false;
     String mixedTip(String tip, bool on) => on ? '$tip (여러 값)' : tip;
-    final cellOnly = table?.cell ?? false;
 
-    Widget toggleOn(
-      IconData icon,
-      String tooltip,
-      bool selected,
-      VoidCallback? onPressed,
-    ) => IconButton(
-      icon: Icon(icon, size: 20),
-      tooltip: tooltip,
-      isSelected: selected,
-      style: IconButton.styleFrom(
-        backgroundColor: selected ? cs.secondaryContainer : null,
-        foregroundColor: selected ? cs.onSecondaryContainer : null,
-      ),
-      onPressed: onPressed,
-    );
     Widget toggle(
       IconData icon,
       String tooltip,
       bool selected,
       VoidCallback? onPressed,
-    ) => toggleOn(icon, tooltip, selected && on, onPressed);
-
-    return Container(
-      height: pageRibbonHeight(context),
-      color: cs.surfaceContainerLow,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        child: Row(
-          children: [
-            Text(
-              switch (sh) {
-                null => '글자 서식',
-                _ when table == null => '도형 서식',
-                _ => cellOnly ? '칸 서식' : '표 서식',
-              },
+    ) => IconButton(
+      icon: Icon(icon, size: 18),
+      tooltip: tooltip,
+      isSelected: selected,
+      style: IconButton.styleFrom(
+        backgroundColor: selected ? cs.secondaryContainer : null,
+        minimumSize: const Size.square(32),
+        padding: const EdgeInsets.all(6),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+        foregroundColor: selected ? cs.onSecondaryContainer : null,
+      ),
+      onPressed: onPressed,
+    );
+    return _RibbonStrip(
+      key: ValueKey(widget.appearance),
+      children: [
+        if (widget.appearance && sh != null) ...[
+          // 모양 바꾸기: 자리·서식·글은 그대로(선 ↔ 면 도형은 안 바뀐다).
+          if (table == null)
+            _ShapeMenuButton(
+              cs: cs,
+              label: '모양',
+              tooltip: '모양 바꾸기 (자리·서식·글 유지)',
+              icon: Icons.swap_horiz_rounded,
+              only: sh.openLine,
+              onPick: (v) => shape('shape', v),
+            ),
+          _ColorButton(
+            tooltip: mixedTip('채우기 색', mixed('fill')),
+            icon: Icons.format_color_fill_rounded,
+            noneLabel: '채우기 없음',
+            color: mixed('fill') ? null : sh.fill,
+            enabled: body,
+            colors: widget.colors,
+            onSelected: (c) => shape('fill', c),
+          ),
+          Tooltip(
+            message: '투명도',
+            child: Semantics(
+              label: '투명도',
+              value: mixed('fill_alpha')
+                  ? '여러 값'
+                  : '${((1 - sh.fillAlpha) * 100).round()}%',
+              child: SizedBox(
+                width: 96,
+                child: Slider(
+                  value: 1 - sh.fillAlpha,
+                  onChangeStart: body && sh.fill != null
+                      ? (_) => shape('begin', null)
+                      : null,
+                  onChanged: body && sh.fill != null
+                      ? (v) => shape('fill_alpha', 1 - v)
+                      : null,
+                ),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 36,
+            child: Text(
+              mixed('fill_alpha')
+                  ? '–'
+                  : '${((1 - sh.fillAlpha) * 100).round()}%',
               style: TextStyle(
                 fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: on || sh != null ? cs.onSurface : cs.onSurfaceVariant,
+                color: body ? cs.onSurface : cs.onSurfaceVariant,
               ),
             ),
-            const SizedBox(width: 12),
-            if (sh != null) ...[
-              // 모양 바꾸기: 자리·서식·글은 그대로(선 ↔ 면 도형은 안 바뀐다).
-              if (table == null)
-                _ShapeMenuButton(
-                  cs: cs,
-                  label: '모양',
-                  tooltip: '모양 바꾸기 (자리·서식·글 유지)',
-                  icon: Icons.swap_horiz_rounded,
-                  only: sh.openLine,
-                  onPick: (v) => shape('shape', v),
-                ),
-              _ColorButton(
-                tooltip: mixedTip('채우기 색', mixed('fill')),
-                icon: Icons.format_color_fill_rounded,
-                noneLabel: '채우기 없음',
-                color: mixed('fill') ? null : sh.fill,
-                enabled: body,
-                colors: widget.colors,
-                onSelected: (c) => shape('fill', c),
-              ),
-              Tooltip(
-                message: '투명도',
-                child: Semantics(
-                  label: '투명도',
-                  value: mixed('fill_alpha')
-                      ? '여러 값'
-                      : '${((1 - sh.fillAlpha) * 100).round()}%',
-                  child: SizedBox(
-                    width: 96,
-                    child: Slider(
-                      value: 1 - sh.fillAlpha,
-                      onChangeStart: body && sh.fill != null
-                          ? (_) => shape('begin', null)
-                          : null,
-                      onChanged: body && sh.fill != null
-                          ? (v) => shape('fill_alpha', 1 - v)
-                          : null,
-                    ),
-                  ),
-                ),
-              ),
-              SizedBox(
-                width: 36,
-                child: Text(
-                  mixed('fill_alpha')
-                      ? '–'
-                      : '${((1 - sh.fillAlpha) * 100).round()}%',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: body ? cs.onSurface : cs.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              PopupMenuButton<Object>(
-                tooltip: '그라데이션',
-                enabled: body,
-                onSelected: (v) => v == 'end'
-                    ? _pickGradientEnd(context, sh)
-                    : shape('gradient', v),
-                itemBuilder: (_) => [
-                  for (final (key, label, icon) in pageGradientModes)
-                    PopupMenuItem<Object>(
-                      value: key,
-                      child: Row(
-                        children: [
-                          Icon(icon, size: 18),
-                          const SizedBox(width: 10),
-                          Text(label),
-                        ],
-                      ),
-                    ),
-                  const PopupMenuDivider(),
-                  PopupMenuItem<Object>(
-                    value: 'end',
-                    enabled: sh.gradient != null,
-                    child: const Text('끝 색 고르기…'),
-                  ),
-                  PopupMenuItem<Object>(
-                    value: 'off',
-                    enabled: sh.gradient != null,
-                    child: const Text('그라데이션 없음'),
-                  ),
-                ],
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Icon(
-                    Icons.gradient_rounded,
-                    size: 20,
-                    color: !body
-                        ? cs.onSurface.withValues(alpha: 0.38)
-                        : sh.gradient != null
-                        ? cs.primary
-                        : cs.onSurface,
-                  ),
-                ),
-              ),
-              _ColorButton(
-                tooltip: mixedTip('테두리 색', mixed('stroke')),
-                icon: Icons.border_color_outlined,
-                noneLabel: '테두리 없음',
-                color: mixed('stroke') ? null : sh.stroke,
-                enabled: true,
-                colors: widget.colors,
-                onSelected: (c) => shape('stroke', c),
-              ),
-              PopupMenuButton<double>(
-                tooltip: '테두리 두께',
-                enabled: sh.stroke != null,
-                onSelected: (v) => shape('stroke_width', v),
-                itemBuilder: (_) => [
-                  for (final w in pageStrokeWidths)
-                    PopupMenuItem(value: w, child: Text('${_sizeText(w)}pt')),
-                ],
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: Text(
-                    mixed('stroke_width')
-                        ? '– ▾'
-                        : '${_sizeText(sh.strokeWidth)}pt ▾',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: sh.stroke != null
-                          ? cs.onSurface
-                          : cs.onSurface.withValues(alpha: 0.38),
-                    ),
-                  ),
-                ),
-              ),
-              if (table == null)
-                PopupMenuButton<String>(
-                  tooltip: '선 모양',
-                  enabled: sh.stroke != null,
-                  onSelected: (v) => shape('dash', v.isEmpty ? null : v),
-                  itemBuilder: (_) => [
-                    for (final (key, label) in [
-                      ('', '실선'),
-                      for (final MapEntry(:key, :value)
-                          in pageDashLabels.entries)
-                        (key, value),
-                    ])
-                      PopupMenuItem(
-                        value: key,
-                        child: Row(
-                          children: [
-                            SizedBox(
-                              width: 48,
-                              height: 12,
-                              child: CustomPaint(
-                                painter: _DashSamplePainter(
-                                  key.isEmpty ? null : key,
-                                  cs.onSurface,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Text(label),
-                          ],
-                        ),
-                      ),
-                  ],
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    child: Icon(
-                      Icons.line_style_rounded,
-                      size: 20,
-                      color: sh.stroke != null
-                          ? (sh.dash != null ? cs.primary : cs.onSurface)
-                          : cs.onSurface.withValues(alpha: 0.38),
-                    ),
-                  ),
-                ),
-              if (sh.openLine) ...[
-                for (final (key, tip, value) in [
-                  ('head_end', '시작 모양', sh.headEnd),
-                  ('tail_end', '끝 모양', sh.tailEnd),
-                ])
-                  PopupMenuButton<PageLineEnd>(
-                    tooltip: tip,
-                    onSelected: (v) => shape(key, v),
-                    itemBuilder: (_) => [
-                      for (final end in PageLineEnd.values)
-                        PopupMenuItem(
-                          value: end,
-                          child: Row(
-                            children: [
-                              SizedBox(
-                                width: 40,
-                                height: 14,
-                                child: CustomPaint(
-                                  painter: _LineEndSamplePainter(
-                                    end,
-                                    cs.onSurface,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Text(end.label),
-                            ],
-                          ),
-                        ),
+          ),
+          PopupMenuButton<Object>(
+            tooltip: '그라데이션',
+            enabled: body,
+            onSelected: (v) => v == 'end'
+                ? _pickGradientEnd(context, sh)
+                : shape('gradient', v),
+            itemBuilder: (_) => [
+              for (final (key, label, icon) in pageGradientModes)
+                PopupMenuItem<Object>(
+                  value: key,
+                  child: Row(
+                    children: [
+                      Icon(icon, size: 18),
+                      const SizedBox(width: 10),
+                      Text(label),
                     ],
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Transform.flip(
-                            flipX: key == 'head_end',
-                            child: SizedBox(
-                              width: 28,
-                              height: 14,
-                              child: CustomPaint(
-                                painter: _LineEndSamplePainter(
-                                  value,
-                                  cs.onSurface,
-                                ),
-                              ),
+                  ),
+                ),
+              const PopupMenuDivider(),
+              PopupMenuItem<Object>(
+                value: 'end',
+                enabled: sh.gradient != null,
+                child: const Text('끝 색 고르기…'),
+              ),
+              PopupMenuItem<Object>(
+                value: 'off',
+                enabled: sh.gradient != null,
+                child: const Text('그라데이션 없음'),
+              ),
+            ],
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Icon(
+                Icons.gradient_rounded,
+                size: 20,
+                color: !body
+                    ? cs.onSurface.withValues(alpha: 0.38)
+                    : sh.gradient != null
+                    ? cs.primary
+                    : cs.onSurface,
+              ),
+            ),
+          ),
+          _ColorButton(
+            tooltip: mixedTip('테두리 색', mixed('stroke')),
+            icon: Icons.border_color_outlined,
+            noneLabel: '테두리 없음',
+            color: mixed('stroke') ? null : sh.stroke,
+            enabled: true,
+            colors: widget.colors,
+            onSelected: (c) => shape('stroke', c),
+          ),
+          PopupMenuButton<double>(
+            tooltip: '테두리 두께',
+            enabled: sh.stroke != null,
+            onSelected: (v) => shape('stroke_width', v),
+            itemBuilder: (_) => [
+              for (final w in pageStrokeWidths)
+                PopupMenuItem(value: w, child: Text('${_sizeText(w)}pt')),
+            ],
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Text(
+                mixed('stroke_width')
+                    ? '– ▾'
+                    : '${_sizeText(sh.strokeWidth)}pt ▾',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: sh.stroke != null
+                      ? cs.onSurface
+                      : cs.onSurface.withValues(alpha: 0.38),
+                ),
+              ),
+            ),
+          ),
+          if (table == null)
+            PopupMenuButton<String>(
+              tooltip: '선 모양',
+              enabled: sh.stroke != null,
+              onSelected: (v) => shape('dash', v.isEmpty ? null : v),
+              itemBuilder: (_) => [
+                for (final (key, label) in [
+                  ('', '실선'),
+                  for (final MapEntry(:key, :value) in pageDashLabels.entries)
+                    (key, value),
+                ])
+                  PopupMenuItem(
+                    value: key,
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 48,
+                          height: 12,
+                          child: CustomPaint(
+                            painter: _DashSamplePainter(
+                              key.isEmpty ? null : key,
+                              cs.onSurface,
                             ),
                           ),
-                          Icon(
-                            Icons.arrow_drop_down_rounded,
-                            size: 16,
-                            color: cs.onSurface,
+                        ),
+                        const SizedBox(width: 10),
+                        Text(label),
+                      ],
+                    ),
+                  ),
+              ],
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Icon(
+                  Icons.line_style_rounded,
+                  size: 20,
+                  color: sh.stroke != null
+                      ? (sh.dash != null ? cs.primary : cs.onSurface)
+                      : cs.onSurface.withValues(alpha: 0.38),
+                ),
+              ),
+            ),
+          if (sh.openLine) ...[
+            for (final (key, tip, value) in [
+              ('head_end', '시작 모양', sh.headEnd),
+              ('tail_end', '끝 모양', sh.tailEnd),
+            ])
+              PopupMenuButton<PageLineEnd>(
+                tooltip: tip,
+                onSelected: (v) => shape(key, v),
+                itemBuilder: (_) => [
+                  for (final end in PageLineEnd.values)
+                    PopupMenuItem(
+                      value: end,
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 40,
+                            height: 14,
+                            child: CustomPaint(
+                              painter: _LineEndSamplePainter(end, cs.onSurface),
+                            ),
                           ),
+                          const SizedBox(width: 10),
+                          Text(end.label),
                         ],
                       ),
                     ),
+                ],
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Transform.flip(
+                        flipX: key == 'head_end',
+                        child: SizedBox(
+                          width: 28,
+                          height: 14,
+                          child: CustomPaint(
+                            painter: _LineEndSamplePainter(value, cs.onSurface),
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        Icons.arrow_drop_down_rounded,
+                        size: 16,
+                        color: cs.onSurface,
+                      ),
+                    ],
                   ),
-              ],
-              if (table == null)
-                toggleOn(
-                  Icons.filter_none_rounded,
-                  '그림자',
-                  sh.shadow,
-                  () => shape('shadow', !sh.shadow),
-                ),
-              _divider(cs),
-              for (final (v, icon, label) in const [
-                (PageVAlign.top, Icons.vertical_align_top_rounded, '위에 맞춤'),
-                (
-                  PageVAlign.middle,
-                  Icons.vertical_align_center_rounded,
-                  '가운데에 맞춤',
-                ),
-                (
-                  PageVAlign.bottom,
-                  Icons.vertical_align_bottom_rounded,
-                  '아래에 맞춤',
-                ),
-              ])
-                toggleOn(
-                  icon,
-                  label,
-                  body && !mixed('valign') && sh.valign == v,
-                  body ? () => shape('valign', v) : null,
-                ),
-              _divider(cs),
-            ],
-            SizedBox(
-              width: 170,
-              child: FontFamilyPicker(
-                selected: f?.font,
-                onChanged: on ? (v) => send('font', v) : null,
-              ),
-            ),
-            const SizedBox(width: 6),
-            Semantics(
-              label: '글자 크기',
-              value: on && f.size == null ? '여러 값' : null,
-              child: SizedBox(
-                width: 52,
-                child: TextField(
-                  controller: _size,
-                  focusNode: _sizeFocus,
-                  enabled: on,
-                  textAlign: TextAlign.center,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-                  ],
-                  style: const TextStyle(fontSize: 13),
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 8,
-                    ),
-                  ),
-                  onSubmitted: _submitSize,
-                  onTapOutside: (_) => _sizeFocus.unfocus(),
                 ),
               ),
-            ),
-            PopupMenuButton<double>(
-              enabled: on,
-              tooltip: '글자 크기 목록',
-              icon: const Icon(Icons.arrow_drop_down_rounded),
-              onSelected: (v) => send('size', v),
-              itemBuilder: (_) => [
-                for (final s in pageFontSizes)
-                  PopupMenuItem(value: s, child: Text(_sizeText(s))),
-              ],
-            ),
-            IconButton(
-              icon: const Icon(Icons.text_increase_rounded, size: 20),
-              tooltip: '한 단계 크게',
-              onPressed: on ? () => send('step', 1) : null,
-            ),
-            IconButton(
-              icon: const Icon(Icons.text_decrease_rounded, size: 20),
-              tooltip: '한 단계 작게',
-              onPressed: on ? () => send('step', -1) : null,
-            ),
-            _divider(cs),
-            toggle(
-              Icons.format_bold_rounded,
-              '굵게 (${mod}B)',
-              f?.bold ?? false,
-              on ? () => send('bold', !f.bold) : null,
-            ),
-            toggle(
-              Icons.format_italic_rounded,
-              '기울임 (${mod}I)',
-              f?.italic ?? false,
-              on ? () => send('italic', !f.italic) : null,
-            ),
-            toggle(
-              Icons.format_underlined_rounded,
-              '밑줄 (${mod}U)',
-              f?.underline ?? false,
-              on ? () => send('underline', !f.underline) : null,
-            ),
-            toggle(
-              Icons.format_strikethrough_rounded,
-              '취소선',
-              f?.strike ?? false,
-              on ? () => send('strike', !f.strike) : null,
-            ),
-            _ColorButton(
-              tooltip: mixedTip('글자 색', on && f.color == null),
-              color: f?.color,
-              enabled: on,
-              colors: widget.colors,
-              onSelected: (c) => send('color', c),
-            ),
-            _divider(cs),
-            for (final (align, icon, label) in const [
-              (TextAlign.left, Icons.format_align_left_rounded, '왼쪽 정렬'),
-              (TextAlign.center, Icons.format_align_center_rounded, '가운데 정렬'),
-              (TextAlign.right, Icons.format_align_right_rounded, '오른쪽 정렬'),
-            ])
-              toggle(
-                icon,
-                label,
-                f?.align == align,
-                on ? () => send('align', align) : null,
-              ),
-            _divider(cs),
-            toggle(
-              Icons.format_list_bulleted_rounded,
-              '글머리 기호',
-              f?.list == 'bullet',
-              on
-                  ? () => send('list', f.list == 'bullet' ? null : 'bullet')
-                  : null,
-            ),
-            toggle(
-              Icons.format_list_numbered_rounded,
-              '번호 매기기',
-              f?.list == 'ordered',
-              on
-                  ? () => send('list', f.list == 'ordered' ? null : 'ordered')
-                  : null,
-            ),
-            _divider(cs),
-            Tooltip(
-              message: '서식 지우기',
-              child: TextButton.icon(
-                icon: const Icon(Icons.format_clear_rounded, size: 18),
-                label: const Text('서식 지우기'),
-                onPressed: on ? () => send('clear', null) : null,
-              ),
-            ),
-            if (!on && sh == null) ...[
-              const SizedBox(width: 8),
-              Text(
-                '글 상자·도형·표를 고르면 쓸 수 있습니다.',
-                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-              ),
-            ],
           ],
-        ),
-      ),
+          if (table == null)
+            toggle(
+              Icons.filter_none_rounded,
+              '그림자',
+              sh.shadow,
+              () => shape('shadow', !sh.shadow),
+            ),
+          _divider(cs),
+          for (final (v, icon, label) in const [
+            (PageVAlign.top, Icons.vertical_align_top_rounded, '위에 맞춤'),
+            (PageVAlign.middle, Icons.vertical_align_center_rounded, '가운데에 맞춤'),
+            (PageVAlign.bottom, Icons.vertical_align_bottom_rounded, '아래에 맞춤'),
+          ])
+            toggle(
+              icon,
+              label,
+              body && !mixed('valign') && sh.valign == v,
+              body ? () => shape('valign', v) : null,
+            ),
+        ] else if (f != null) ...[
+          SizedBox(
+            width: 148,
+            child: FontFamilyPicker(
+              selected: f.font,
+              onChanged: (v) => send('font', v),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Semantics(
+            label: '글자 크기',
+            value: f.size == null ? '여러 값' : null,
+            child: SizedBox(
+              width: 52,
+              child: TextField(
+                controller: _size,
+                focusNode: _sizeFocus,
+                textAlign: TextAlign.center,
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+                ],
+                style: const TextStyle(fontSize: 13),
+                decoration: const InputDecoration(
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 8,
+                  ),
+                ),
+                onSubmitted: _submitSize,
+                onTapOutside: (_) => _sizeFocus.unfocus(),
+              ),
+            ),
+          ),
+          PopupMenuButton<double>(
+            tooltip: '글자 크기 목록',
+            icon: const Icon(Icons.arrow_drop_down_rounded),
+            onSelected: (v) => send('size', v),
+            itemBuilder: (_) => [
+              for (final s in pageFontSizes)
+                PopupMenuItem(value: s, child: Text(_sizeText(s))),
+            ],
+          ),
+          IconButton(
+            icon: const Icon(Icons.text_increase_rounded, size: 20),
+            tooltip: '한 단계 크게',
+            onPressed: () => send('step', 1),
+          ),
+          IconButton(
+            icon: const Icon(Icons.text_decrease_rounded, size: 20),
+            tooltip: '한 단계 작게',
+            onPressed: () => send('step', -1),
+          ),
+          _divider(cs),
+          toggle(
+            Icons.format_bold_rounded,
+            '굵게 (${mod}B)',
+            f.bold,
+            () => send('bold', !f.bold),
+          ),
+          toggle(
+            Icons.format_italic_rounded,
+            '기울임 (${mod}I)',
+            f.italic,
+            () => send('italic', !f.italic),
+          ),
+          toggle(
+            Icons.format_underlined_rounded,
+            '밑줄 (${mod}U)',
+            f.underline,
+            () => send('underline', !f.underline),
+          ),
+          toggle(
+            Icons.format_strikethrough_rounded,
+            '취소선',
+            f.strike,
+            () => send('strike', !f.strike),
+          ),
+          _ColorButton(
+            tooltip: mixedTip('글자 색', f.color == null),
+            color: f.color,
+            enabled: true,
+            colors: widget.colors,
+            onSelected: (c) => send('color', c),
+          ),
+          _divider(cs),
+          for (final (align, icon, label) in const [
+            (TextAlign.left, Icons.format_align_left_rounded, '왼쪽 정렬'),
+            (TextAlign.center, Icons.format_align_center_rounded, '가운데 정렬'),
+            (TextAlign.right, Icons.format_align_right_rounded, '오른쪽 정렬'),
+          ])
+            toggle(icon, label, f.align == align, () => send('align', align)),
+          _divider(cs),
+          toggle(
+            Icons.format_list_bulleted_rounded,
+            '글머리 기호',
+            f.list == 'bullet',
+            () => send('list', f.list == 'bullet' ? null : 'bullet'),
+          ),
+          toggle(
+            Icons.format_list_numbered_rounded,
+            '번호 매기기',
+            f.list == 'ordered',
+            () => send('list', f.list == 'ordered' ? null : 'ordered'),
+          ),
+          _divider(cs),
+          Tooltip(
+            message: '서식 지우기',
+            child: TextButton.icon(
+              icon: const Icon(Icons.format_clear_rounded, size: 18),
+              label: const Text('서식 지우기'),
+              onPressed: () => send('clear', null),
+            ),
+          ),
+        ] else
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Text(
+              '글 상자·도형·표를 고르면 쓸 수 있습니다.',
+              style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -1502,6 +1534,7 @@ class _PageRectFieldsState extends State<PageRectFields> {
           border: const OutlineInputBorder(),
         ),
         onSubmitted: (_) => _submit(),
+        onTapOutside: (_) => _fields[i].$2.unfocus(),
       ),
     );
     return Column(

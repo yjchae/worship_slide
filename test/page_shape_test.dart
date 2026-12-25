@@ -658,6 +658,8 @@ void main() {
         (w) => w is PopupMenuButton<double> && w.tooltip == '테두리 두께',
       ),
     );
+    await tester.tap(find.text('도형 서식'));
+    await tester.pumpAndSettle();
     expect(width().enabled, isFalse); // 테두리 없음
     expect(find.byTooltip('채우기 색'), findsOneWidget);
 

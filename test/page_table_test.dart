@@ -865,6 +865,8 @@ void main() {
       await _tapAt(t, 300, 380);
       PageFormatRow row() => t.widget(find.byType(PageFormatRow));
       expect(find.text('표 서식'), findsOneWidget);
+      await t.tap(find.text('표 서식'));
+      await t.pumpAndSettle();
       expect(find.byTooltip('채우기 색 (여러 값)'), findsOneWidget);
       expect(find.byTooltip('모양 바꾸기 (자리·서식·글 유지)'), findsNothing);
       expect(find.byTooltip('선 모양'), findsNothing);
@@ -887,7 +889,18 @@ void main() {
       expect(_nowTable(t), _table());
 
       await _doubleTapAt(t, 300, 380);
-      expect(find.text('칸 서식'), findsOneWidget);
+      final canvas = t.getRect(find.byType(PageCanvas));
+      final controller = _quill(t);
+      final selection = controller.selection;
+      await t.tap(find.text('글자 서식'));
+      await t.pumpAndSettle();
+      expect(find.byTooltip('채우기 색 (여러 값)'), findsNothing);
+      expect(find.byTooltip(RegExp('^굵게')), findsOneWidget);
+      await t.tap(find.text('칸 서식'));
+      await t.pumpAndSettle();
+      expect(t.getRect(find.byType(PageCanvas)), canvas);
+      expect(_quill(t), same(controller));
+      expect(controller.selection, selection);
       row().onShape!('fill', const Color(0xFF123456));
       row().onShape!('valign', PageVAlign.top);
       row().onFormat('align', TextAlign.left);
@@ -1134,15 +1147,15 @@ void main() {
               .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, name))
               .onPressed !=
           null;
-      expect(enabled('아래에 행'), isFalse); // 칸을 안 고르면 어디에 넣을지 모른다
+      expect(enabled('아래에 행 삽입'), isFalse); // 칸을 안 고르면 어디에 넣을지 모른다
       await _doubleTapAt(t, 300, 380);
-      await press('아래에 행'); // 편집 중인 칸 기준
+      await press('아래에 행 삽입'); // 편집 중인 칸 기준
       expect(find.byType(QuillEditor), findsNothing);
       expect(_nowTable(t).rows, hasLength(4));
       expect(find.text('고른 칸: 3행 1~3열'), findsOneWidget);
       await press('행 삭제');
       expect(_nowTable(t).rows, hasLength(3));
-      await press('오른쪽에 열');
+      await press('오른쪽에 열 삽입');
       expect(_nowTable(t).cols, hasLength(4));
       await _undo(t);
       await _undo(t);

@@ -129,6 +129,45 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('요소 목록에서 가려진 상자를 고르고 위로 올릴 수 있다', (tester) async {
+    const back = PageTextElement(id: 'back', rect: start, text: '뒤쪽');
+    const front = PageTextElement(id: 'front', rect: start, text: '앞쪽');
+    final h = await _open(tester, elements: [back, front]);
+
+    await tester.tap(find.text('요소'));
+    await tester.pumpAndSettle();
+    final backTile = find.byKey(const ValueKey('page-element-back'));
+    final frontTile = find.byKey(const ValueKey('page-element-front'));
+    expect(
+      tester.getTopLeft(frontTile).dy,
+      lessThan(tester.getTopLeft(backTile).dy),
+    );
+    await tester.tap(backTile);
+    await tester.pumpAndSettle();
+    expect(tester.widget<ListTile>(backTile).selected, isTrue);
+
+    await tester.tap(find.byTooltip('쌓인 순서 변경'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('맨 앞으로'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(backTile).dy,
+      lessThan(tester.getTopLeft(frontTile).dy),
+    );
+
+    await tester.tap(find.byTooltip('속성 패널 숨기기'));
+    await tester.pumpAndSettle();
+    expect(backTile, findsNothing);
+    expect(find.byType(PageCanvas), findsOneWidget);
+    await tester.tap(find.byTooltip('속성 패널 보이기'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ListTile>(backTile).selected, isTrue);
+
+    await tester.tap(find.text('확인'));
+    await tester.pumpAndSettle();
+    expect(h.result!.elements.map((e) => e.id), ['front', 'back']);
+  });
+
   testWidgets('작은 창과 큰 글자에서 헌금송 미리보기와 설정을 전환한다', (tester) async {
     tester.view.physicalSize = const Size(800, 600);
     tester.view.devicePixelRatio = 1;
@@ -532,7 +571,7 @@ void main() {
     },
   );
 
-  testWidgets('아무것도 안 고르면 글자 서식 줄은 비활성, 골라도 캔버스 위치는 그대로', (tester) async {
+  testWidgets('아무것도 안 고르면 글자 서식 대신 안내가 보이고, 골라도 캔버스 위치는 그대로', (tester) async {
     final box = PageTextElement(
       id: 'a',
       rect: const Rect.fromLTWH(0.1, 0.1, 0.6, 0.3),
@@ -546,7 +585,7 @@ void main() {
         matching: find.byType(IconButton),
       ),
     );
-    expect(bold().onPressed, isNull);
+    expect(find.byIcon(Icons.format_bold_rounded), findsNothing);
     final top = tester.getTopLeft(find.byType(PageCanvas)).dy;
 
     await tester.tapAt(_at(tester, box.rect));
@@ -683,6 +722,8 @@ void main() {
     var h = await _open(tester, elements: [a, b]);
     await tester.tapAt(_at(tester, b.rect));
     await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('애니메이션'));
+    await tester.pumpAndSettle();
     await pickAppear('1번째 클릭');
     expect(
       find.byWidgetPredicate(
@@ -699,6 +740,8 @@ void main() {
     h = await _open(tester, elements: [a, b]);
     await tester.tapAt(_at(tester, b.rect));
     await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('애니메이션'));
+    await tester.pumpAndSettle();
     await pickAppear('1번째 클릭');
     expect(
       find.byWidgetPredicate(
@@ -753,6 +796,8 @@ void main() {
     final h = await _open(tester, elements: [a, b]);
     await tester.tapAt(_at(tester, b.rect));
     await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('애니메이션'));
+    await tester.pumpAndSettle();
     await pick('나타날 때 효과', '닦아내기 (위에서)');
     await pick('나타남 시작', '이전 효과 다음에');
     await tester.tap(find.byTooltip('이 클릭 효과 미리 보기').first);
@@ -798,6 +843,8 @@ void main() {
     final h = await _open(tester, elements: [a, b]);
     await tester.tapAt(_at(tester, b.rect));
     await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('애니메이션'));
+    await tester.pumpAndSettle();
     await pick('나타나는 순서', '1번째 클릭');
     await pick('사라지는 순서', '2번째 클릭');
     expect(badge('1번째 클릭에 나타남, 2번째 클릭에 사라짐'), findsOneWidget);
@@ -838,6 +885,8 @@ void main() {
       expect(find.text('→3'), findsOneWidget);
       await tester.tapAt(_at(tester, b.rect));
       await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.text('애니메이션'));
+      await tester.pumpAndSettle();
       expect(
         find.descendant(
           of: find.widgetWithText(DropdownButtonFormField<int>, '사라지는 순서'),
