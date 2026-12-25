@@ -46,6 +46,7 @@ class PraiseDatabase {
         await ensurePageFormatColumn(db);
         await ensureSongFormColumns(db);
         await ensureSongDisplayTitleColumn(db);
+        await ensureSongPartColumn(db);
       },
     );
     return _database!;
@@ -200,7 +201,8 @@ Future<void> createPraiseSchema(DatabaseExecutor db) async {
     item_group TEXT,
     page_format TEXT,
     song_form TEXT,
-    song_display_title TEXT
+    song_display_title TEXT,
+    song_part INTEGER
   )
 ''');
   await db.execute(_createSongTranslations);
@@ -623,6 +625,14 @@ Future<void> ensureSongDisplayTitleColumn(DatabaseExecutor db) =>
       'song_display_title',
       'ALTER TABLE worship_conti_items ADD COLUMN song_display_title TEXT',
     );
+
+/// 나뉜 곡 묶음 칸(`song_part`, 콘티 안 묶음 번호 1부터, NULL = 묶음 없음). [ensureItemGroupColumn] 과 같은 방식.
+Future<void> ensureSongPartColumn(DatabaseExecutor db) => _addColumnIfMissing(
+  db,
+  'worship_conti_items',
+  'song_part',
+  'ALTER TABLE worship_conti_items ADD COLUMN song_part INTEGER',
+);
 
 /// 송폼(페이지별 구성 라벨) 칸: 곡 `song_form`(JSON)·`song_form_updated_at`, 콘티 항목 `song_form` 스냅샷.
 /// 스키마 버전은 20 그대로 — [ensureItemGroupColumn] 과 같이 열 때마다 없으면 더한다.

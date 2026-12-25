@@ -90,6 +90,53 @@ class ContiDropHintScope extends InheritedWidget {
   bool updateShouldNotify(ContiDropHintScope old) => hint != old.hint;
 }
 
+/// 곡 묶음 줄·조각 위에서 놓을 자리를 그리는 법. [top] = 선을 줄 위쪽에(아니면 아래쪽), [line] = 선을 긋는지,
+/// [indent] = 선 시작 자리(0 이면 곡 밖, 들여쓰면 곡 안), [chip] = 선 옆 칩, [message] = 끄는 그룹 그림의 안내.
+typedef ContiSongMark = ({
+  bool top,
+  bool line,
+  double indent,
+  String? chip,
+  String message,
+});
+
+/// [row] 가 곡 묶음의 줄·조각이면 [data] 를 [zone] 에 놓을 때의 표시, 아니면 null. [title] = 곡 제목.
+/// 실제 자리는 `resolveDrop`·`resolveGroupDrop` 이 정하고 여기서는 그 결과에 맞춰 그리기만 한다.
+ContiSongMark? contiSongMark(
+  ContiItemRow row,
+  Object data,
+  ContiDropZone zone,
+  String title,
+) {
+  final song = row.song;
+  if (song == null) return null;
+  final before = zone == ContiDropZone.before;
+  final isPiece = row is! ContiSongRow;
+  final front = isPiece
+      ? before && row.index == song.start
+      : before || row.expanded;
+  final back = isPiece ? !before && row.index == song.end - 1 : !front;
+  final message = "'$title' ${front ? '앞에' : '뒤에'} 놓기";
+  if (!isPiece) {
+    return (top: front, line: true, indent: 0, chip: null, message: message);
+  }
+  // 그 곡의 조각을 자기 곡 맨 앞·맨 끝에 놓으면 곡 안에서 순서만 바뀐다.
+  final own =
+      data is ContiRowDrag &&
+      {...?data.uids, data.uid}.every(song.uids.contains);
+  final outside = front || back;
+  if (data is! ContiGroupDrag && (own || !outside)) {
+    return (top: before, line: true, indent: 52, chip: null, message: '');
+  }
+  return (
+    top: before,
+    line: outside,
+    indent: 0,
+    chip: front ? '곡 앞에' : '곡 뒤에',
+    message: message,
+  );
+}
+
 /// 콘티 행을 감싸 찬양(`PraiseSong`)·성경 절([BibleVerseDrag])·콘티 항목·그룹을 끌어 놓을 자리를 알려 준다.
 /// 항목·곡·성경은 행 위쪽 절반 = 앞, 아래쪽 절반 = 뒤(그룹 머리줄이면 아래 절반 = 안으로).
 /// 그룹을 끌 때 머리줄은 [groupDropZone] 3구역(앞/안으로/뒤), 빈 그룹 머리줄은 무엇이든 안으로.
@@ -105,6 +152,7 @@ class ContiInsertTarget extends StatefulWidget {
     this.empty = false,
     this.label,
     this.rejectOf,
+    this.songMark,
   });
 
   final void Function(Object data, ContiDropZone zone) onDrop;
@@ -122,6 +170,9 @@ class ContiInsertTarget extends StatefulWidget {
   /// 놓을 수 없는 자리인지(그룹 끌기만 뜻이 있다). noChange 는 아무 표시도 안 한다.
   final ContiDropReject? Function(Object data, ContiDropZone zone)? rejectOf;
 
+  /// 곡 묶음의 줄·조각이면 놓을 자리 표시([contiSongMark]). null 이면 평소처럼 위/아래 절반에 선.
+  final ContiSongMark? Function(Object data, ContiDropZone zone)? songMark;
+
   static bool accepts(Object? data) =>
       data is PraiseSong || data is BibleVerseDrag || data is ContiRowDrag;
 
@@ -132,6 +183,7 @@ class ContiInsertTarget extends StatefulWidget {
 class _ContiInsertTargetState extends State<ContiInsertTarget> {
   ContiDropZone? _zone; // null = 위에 없음
   ContiDropReject? _reject;
+  ContiSongMark? _mark;
   bool _group = false;
 
   ContiDropZone _zoneFor(Object data, Offset global) {
@@ -172,6 +224,7 @@ class _ContiInsertTargetState extends State<ContiInsertTarget> {
       _zone = zone;
       _reject = reject;
       _group = group;
+      _mark = widget.songMark?.call(data, zone);
     });
     final hint = ContiDropHintScope.maybeOf(context);
     if (hint == null) return;
@@ -191,7 +244,7 @@ class _ContiInsertTargetState extends State<ContiInsertTarget> {
         ContiDropReject.self => '자기 안에는 못 넣어요',
         ContiDropReject.tooDeep => '3단까지만',
         _ when !group => '',
-        _ when !widget.isHeader => '여기에 놓기',
+        _ when !widget.isHeader => _mark?.message ?? '여기에 놓기',
         _ when zone == ContiDropZone.before => "'$name' 앞에 놓기",
         _ when into && widget.collapsed => "'$name' 맨 끝에",
         _ when into => "'$name' 안으로",
@@ -255,6 +308,8 @@ class _ContiInsertTargetState extends State<ContiInsertTarget> {
         final reject = _reject;
         final shown = reject != ContiDropReject.noChange;
         final isReject = zone != null && reject != null && shown;
+        final mark = _mark;
+        final top = mark?.top ?? zone == ContiDropZone.before;
         final into = zone != null && shown && !isReject && _isInto(zone);
         // 선이 없을 때도 같은 Stack 이라 행 안 위젯 상태가 끌 때마다 새로 만들어지지 않는다.
         return MouseRegion(
@@ -288,22 +343,26 @@ class _ContiInsertTargetState extends State<ContiInsertTarget> {
                       : "'${widget.label}' 안으로",
                   error: isReject,
                 ),
-              ] else if (zone != null && shown)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  top: zone == ContiDropZone.before ? 0 : null,
-                  bottom: zone == ContiDropZone.before ? null : 0,
-                  child: IgnorePointer(
-                    child: Container(
-                      height: 3,
-                      decoration: BoxDecoration(
-                        color: isReject ? cs.error : cs.primary,
-                        borderRadius: BorderRadius.circular(2),
+              ] else if (zone != null && shown) ...[
+                if (mark?.line ?? true)
+                  Positioned(
+                    left: mark?.indent ?? 0,
+                    right: 0,
+                    top: top ? 0 : null,
+                    bottom: top ? null : 0,
+                    child: IgnorePointer(
+                      child: Container(
+                        height: 3,
+                        decoration: BoxDecoration(
+                          color: isReject ? cs.error : cs.primary,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
                       ),
                     ),
                   ),
-                ),
+                if (mark?.chip case final chip? when !isReject)
+                  _chip(cs, chip, error: false),
+              ],
             ],
           ),
         );

@@ -684,7 +684,9 @@ class _ContiGroupHeaderState extends State<ContiGroupHeader> {
     final h = widget.header;
     final editing = widget.editing;
     final hint = ContiDropHintScope.maybeOf(context);
-    final range = h.empty ? '비어 있음' : '${h.start + 1}~${h.start + h.count}번';
+    final range = h.empty
+        ? '비어 있음'
+        : '${h.number}~${h.number + h.unitCount - 1}번';
     final menuDim = editing ? 0.4 : 1.0;
     final body = Material(
       color: widget.holdsSelected ? cs.secondaryContainer : Colors.transparent,
@@ -695,7 +697,7 @@ class _ContiGroupHeaderState extends State<ContiGroupHeader> {
         child: Semantics(
           label:
               '${groupLabel(h.name)} 그룹, ${h.depth}단계, '
-              '${h.empty ? '비어 있음' : '${h.count}개'}'
+              '${h.empty ? '비어 있음' : '${h.unitCount}개'}'
               '${h.empty
                   ? ''
                   : h.collapsed
@@ -778,7 +780,7 @@ class _ContiGroupHeaderState extends State<ContiGroupHeader> {
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
-                          '${h.count}',
+                          '${h.unitCount}',
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
@@ -912,7 +914,7 @@ class _ContiGroupHeaderState extends State<ContiGroupHeader> {
             dragAnchorStrategy: pointerDragAnchorStrategy,
             feedback: _groupGhost(
               cs,
-              h.empty ? h.label : '${h.label} · ${h.count}개',
+              h.empty ? h.label : '${h.label} · ${h.unitCount}개',
               hint,
             ),
             onDragStarted: () {
