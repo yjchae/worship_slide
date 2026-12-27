@@ -981,7 +981,7 @@ def check_table(tmp, bake):
                    "font_family": own["font_family"], "valign": "top"}, own
     assert plain["font_size"] == 18 and plain["align"] == "left", plain
     # 줄 수: 낱말째 감기, 하이픈 뒤·긴 낱말 글자에서 끊기 (Pretendard 10pt: 한글 8.6pt, 빈칸 2.5pt)
-    count = lambda text, room: pptx_layout._wrapped_lines([(text, {"size": 10, "bold": False, "font": "Pretendard"})], room)
+    count = lambda text, room: pptx_layout._wrapped_lines([(text, {"size": 10, "bold": False, "font": "Pretendard"})], None, room)
     assert [count("가나 다라 마바", r) for r in (100, 45, 30, 10)] == [1, 2, 3, 6]
     assert count("가나다 라마", 40) == 2 and count("010-1234", 30) == 2 and count("", 10) == 1 and count("가나 ", 18) == 1
 
@@ -1040,9 +1040,18 @@ def check_auto_number(tmp):
         ppr = tf.paragraphs[0]._p.get_or_add_pPr()
         ppr.set("marL", "514350"), ppr.set("indent", "-514350")
         etree.SubElement(ppr, qn("a:buAutoNum"), type="arabicPeriod", startAt="7")
+    # 글을 미리 나누지 않는 곳(줄바꿈 없는 상자·말풍선·표 칸)도 뒷줄은 번호 뒤에
+    unwrapped = textbox(slide, 1, 1, 8, 1, "").text_frame
+    unwrapped.word_wrap = False
+    callout = slide.shapes.add_shape(MSO_SHAPE.CLOUD_CALLOUT, Inches(1), Inches(1), Inches(5), Inches(3)).text_frame
+    for tf in (unwrapped, callout, add_table(slide, 1, 1).table.cell(0, 0).text_frame):
+        tf.text = "가\v나"
+        ppr = tf.paragraphs[0]._p.get_or_add_pPr()
+        ppr.set("algn", "l"), ppr.set("marL", "514350"), ppr.set("indent", "-514350")
+        etree.SubElement(ppr, qn("a:buAutoNum"), type="arabicPeriod", startAt="7")
     path = tmp / "auto_number.pptx"
     prs.save(str(path))
-    first, second, verses, broken, narrow = pptx_layout.layout_presentation(path, tmp / "out_auto_number")["slides"][0]["elements"]
+    first, second, verses, broken, narrow, *others = pptx_layout.layout_presentation(path, tmp / "out_auto_number")["slides"][0]["elements"]
     assert first["text"] == "5. 가\n\n6. 나\na) 하위\n7. 다\n이어\n제목\n5. 라", first["text"]
     assert second["text"] == "16 a\n③ b\nIV. c\n(1) d", second["text"]
     lines = verses["text"].split("\n")
@@ -1051,10 +1060,16 @@ def check_auto_number(tmp):
     ops = json.loads(verses["rich"])
     assert ops[0]["insert"].startswith("30.") and "color" not in ops[0].get("attributes", {}), ops
     assert verses["color"] == "#FFFFFF" and ops[1] == {"insert": "아버지", "attributes": {"color": "#FFC000"}}, ops
-    for element in (broken, narrow):
+    assert [e["type"] for e in others] == ["text", "geom", "table"], others
+    for element in (broken, narrow, *others[:2], others[2]["cells"][0]):
         head, *rest = element["text"].split("\n")
         assert head.startswith("7.") and rest, element["text"]
         assert all(line.startswith("   ") and line.strip() for line in rest), element["text"]
+    # 줄 수 재기(표 행 높이·글에 맞춘 상자)와 실제로 나눈 줄 수가 같다 — 내어쓰기만큼 좁은 폭으로 잰다
+    spans = [("30. 여호와는 나의 목자시니 내게 부족함이 없으리로다 그가 나를 푸른 풀밭에", {"size": 24, "bold": False, "font": "Pretendard"})]
+    for room in range(200, 600, 20):
+        for bullet in (7, -7):
+            assert pptx_layout._wrapped_lines(spans, bullet, room) == len(pptx_layout._keep_words([(spans, bullet)], room)), room
     assert "ordered" not in (first.get("rich") or "") + (second.get("rich") or "")
 
 

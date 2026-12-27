@@ -481,6 +481,8 @@ def _most_common(values):
 
 def _text_fields(lines, align):
     """줄 목록 → PageTextElement 글 칸(text·font_size·color·bold·align·font_family·rich)."""
+    # _keep_words 를 안 거친 글(표 칸·특수 모양·줄바꿈 없는 상자)도 번호 문단의 이어진 줄은 번호 뒤에 맞춘다.
+    lines = [([(" " * -b, spans[0][1]), *spans], None) if isinstance(b, int) and b < 0 else (spans, b) for spans, b in lines]
     runs = [(text, a) for spans, _ in lines for text, a in spans]
     weighted = lambda key: _most_common((a[key], len(t)) for t, a in runs)
     clamp = lambda v: min(max(v, MIN_FONT), MAX_FONT)
@@ -1144,8 +1146,17 @@ def _wrap_breaks(spans, room, rest=None):
     return breaks
 
 
-def _wrapped_lines(spans, room):
-    return 1 + len(_wrap_breaks(spans, room))
+def _line_rooms(spans, bullet, room):
+    """(첫 줄 폭, 감긴 줄 폭) — 번호 줄은 내어쓰기만큼 좁다."""
+    if not isinstance(bullet, int):
+        return room, room
+    attrs = spans[0][1]
+    rest = max(room - _char_em(" ", attrs["font"], attrs["bold"]) * attrs["size"] * abs(bullet), room / 2)
+    return rest if bullet < 0 else room, rest
+
+
+def _wrapped_lines(spans, bullet, room):
+    return 1 + len(_wrap_breaks(spans, *_line_rooms(spans, bullet, room)))
 
 
 def _keep_words(lines, room):
@@ -1158,9 +1169,7 @@ def _keep_words(lines, room):
         number = isinstance(bullet, int)
         if number:
             pad = " " * abs(bullet), spans[0][1]
-            hang = _char_em(" ", pad[1]["font"], pad[1]["bold"]) * pad[1]["size"] * abs(bullet)
-            rest = max(room - hang, room / 2)
-            breaks = _wrap_breaks(spans, rest if bullet < 0 else room, rest)
+            breaks = _wrap_breaks(spans, *_line_rooms(spans, bullet, room))
         else:
             breaks = [] if bullet or not _is_east_asian(text) else _wrap_breaks(spans, room)
         for a, b in zip([0, *breaks], [*breaks, len(text)]):
@@ -1199,12 +1208,12 @@ def _cell_height(ctx, sp, tc_pr, width):
     # 줄마다 그 문단의 줄 간격(직접 정한 것만) — _read_text 는 문단을 <a:br> 마다 한 줄로 나눈다.
     spacing = [para.find(f"{_A}pPr/{_A}lnSpc/*") for para in sp.iter(f"{_A}p") for _ in range(1 + len(para.findall(f"{_A}br")))]
     text = 0
-    for (spans, _), space in zip(lines, spacing):
+    for (spans, bullet), space in zip(lines, spacing):
         height = max((a["size"] for _, a in spans), default=empty) * 1.2
         if space is not None:
             value = _int(space.get("val"))
             height = value / 100 if _local(space.tag) == "spcPts" else height * value / 100000
-        text += height * _wrapped_lines(spans, room)
+        text += height * _wrapped_lines(spans, bullet, room)
     return text * EMU_PER_PT + _int(tc_pr.get("marT"), DEFAULT_INSETS[1]) + _int(tc_pr.get("marB"), DEFAULT_INSETS[3])
 
 
