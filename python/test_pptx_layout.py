@@ -1000,6 +1000,34 @@ def check_table(tmp, bake):
             assert min(bg.convert("RGB").getpixel((round(1.2 * 144), round(1.4 * 144)))) > 250
 
 
+def check_auto_number(tmp):
+    """자동 번호는 PPT 에 보이던 숫자 그대로 글자로 온다(성경 절 번호가 1부터 다시 매겨지지 않게)."""
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+
+    def numbered(*paras):
+        tf = textbox(slide, 1, 1, 8, 4, "").text_frame
+        for i, (text, kind, start, level) in enumerate(paras):
+            p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+            p.text, p.level = text, level
+            if kind:
+                num = etree.SubElement(p._p.get_or_add_pPr(), qn("a:buAutoNum"), type=kind)
+                if start:
+                    num.set("startAt", str(start))
+
+    numbered(("가", "arabicPeriod", 5, 0), ("", "arabicPeriod", 5, 0), ("나", "arabicPeriod", 5, 0),
+             ("하위", "alphaLcParenR", None, 1), ("다\v이어", "arabicPeriod", 5, 0),
+             ("제목", None, None, 0), ("라", "arabicPeriod", 5, 0))
+    numbered(("a", "arabicPlain", 16, 0), ("b", "circleNumDbPlain", 3, 0), ("c", "romanUcPeriod", 4, 0),
+             ("d", "arabicParenBoth", None, 0))
+    path = tmp / "auto_number.pptx"
+    prs.save(str(path))
+    first, second = pptx_layout.layout_presentation(path, tmp / "out_auto_number")["slides"][0]["elements"]
+    assert first["text"] == "5. 가\n\n6. 나\na) 하위\n7. 다\n이어\n제목\n5. 라", first["text"]
+    assert second["text"] == "16 a\n③ b\nIV. c\n(1) d", second["text"]
+    assert "ordered" not in (first.get("rich") or "") + (second.get("rich") or "")
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -1027,6 +1055,7 @@ def main():
         check_sigterm_kills_tree(tmp)
         check_effects(tmp)
         check_word_wrap(tmp)
+        check_auto_number(tmp)
         check_motion_path(tmp)
         check_video(tmp, picture)
         check_table(tmp, bake)

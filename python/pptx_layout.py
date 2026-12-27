@@ -333,6 +333,26 @@ def _has_text_effect(rpr):
     )
 
 
+def _auto_number(kind, n):
+    """PPT 자동 번호(buAutoNum type) n 번째에 보이는 글자. 모르는 모양은 아라비아 숫자."""
+    if kind.startswith("circleNum") and 1 <= n <= 20:
+        return chr(0x2460 + n - 1)
+    text = str(n)
+    if kind.startswith("alpha"):
+        text = chr(ord("a") + (n - 1) % 26) * ((n - 1) // 26 + 1)
+    elif kind.startswith("roman"):
+        text, rest = "", n
+        for value, mark in ((1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"),
+                            (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")):
+            text += mark * (rest // value)
+            rest %= value
+    if kind.startswith(("alphaUc", "romanUc")):
+        text = text.upper()
+    if kind.endswith("ParenBoth"):
+        return f"({text})"
+    return text + (")" if kind.endswith("ParenR") else "." if kind.endswith("Period") else "")
+
+
 def _read_text(ctx, el, font_scale, size_scale):
     """도형 글 → (줄 목록 [(spans, list)], 첫 문단 정렬, 효과 있음). span = (글, 서식 dict)."""
     body = el.find(f"{_P}txBody")
@@ -340,6 +360,7 @@ def _read_text(ctx, el, font_scale, size_scale):
         return [], "left", False
     style_ref = el.find(f"{_P}style/{_A}fontRef")
     lines, align, effect = [], None, False
+    counters = {}  # 자동 번호: 수준 → (모양, 시작 번호, 지금 번호)
     for para in body.findall(f"{_A}p"):
         ppr = para.find(f"{_A}pPr")
         level = min(_int(ppr.get("lvl") if ppr is not None else 0), 8)
@@ -347,7 +368,7 @@ def _read_text(ctx, el, font_scale, size_scale):
         pnodes = [ppr, *levels]
         # 문단에 바로 적힌 defRPr 도 PowerPoint 가 쓴다(python-pptx 로 만든 PPT 의 제목 색·굵기).
         defs = [node.find(f"{_A}defRPr") for node in pnodes if node is not None]
-        bullet = None
+        bullet = auto = None
         for node in pnodes:
             if node is None:
                 continue
@@ -355,7 +376,7 @@ def _read_text(ctx, el, font_scale, size_scale):
             if "buNone" in kinds:
                 break
             if "buAutoNum" in kinds:
-                bullet = "ordered"
+                auto = node.find(f"{_A}buAutoNum")
                 break
             if kinds & {"buChar", "buBlip"}:
                 bullet = "bullet"
@@ -417,6 +438,22 @@ def _read_text(ctx, el, font_scale, size_scale):
         has_text = any(t.strip() for seg in segments for t, _ in seg)
         if align is None and has_text:
             align = _ALIGN.get(_first_attr(pnodes, "algn"), "left")
+        # 자동 번호는 PPT 에 보이던 숫자 그대로 글자로 넣는다 — 앱 번호 목록은 늘 1부터라 성경 절 번호(startAt)가 바뀐다.
+        # 글이 없는 문단은 번호가 안 보이고 세지도 않는다. 번호 없는 문단은 그 수준부터 아래 번호를 끊는다.
+        if auto is None or has_text:
+            counters = {k: v for k, v in counters.items() if k < level or (auto is not None and k == level)}
+        if auto is not None and has_text:
+            key = (auto.get("type") or "arabicPeriod", _int(auto.get("startAt"), 1))
+            last = counters.get(level)
+            number = last[2] + 1 if last and last[:2] == key else key[1]
+            counters[level] = (*key, number)
+            attrs = next(a for seg in segments for t, a in seg if t.strip())
+            mark = next((c for n in pnodes if n is not None for c in n if _local(c.tag) in ("buClr", "buClrTx")), None)
+            color = ctx.colors.first(mark) if mark is not None and _local(mark.tag) == "buClr" else None
+            segments[0].insert(0, (_auto_number(key[0], number) + " ", {
+                **attrs, "color": color[0] if color else attrs["color"],
+                "underline": False, "strike": False, "background": None,
+            }))
         for i, seg in enumerate(segments):
             # 줄바꿈(<a:br>)으로 이어진 줄은 첫 줄만 목록 기호.
             lines.append((seg, bullet if (i == 0 and has_text) else None))
