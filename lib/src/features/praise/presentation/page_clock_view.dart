@@ -70,7 +70,18 @@ class PageClockGlyphs {
         _ => 0.0,
       };
       canvas.translate(cx, 0);
-      if (design == PageClockDesign.ring) {
+      if (design == PageClockDesign.dots) {
+        const count = 24;
+        for (var i = 0; i < count; i++) {
+          final angle = i * 2 * math.pi / count;
+          canvas.drawCircle(
+            Offset(math.sin(angle), -math.cos(angle)) * (d * 0.45),
+            d * 0.025,
+            i < now.fraction * count ? fill : track,
+          );
+        }
+        _paintText(canvas, now.text, d * 0.74, d * 0.6);
+      } else if (design == PageClockDesign.ring) {
         final t = d * 0.07, r = (d - t) / 2;
         final circle = Rect.fromCircle(center: Offset.zero, radius: r);
         Paint stroke(Paint from) => Paint()
@@ -88,7 +99,7 @@ class PageClockGlyphs {
             stroke(fill),
           );
         }
-        _paintText(canvas, now.text, d * 0.74);
+        _paintText(canvas, now.text, d * 0.74, d * 0.6);
       } else {
         _paintDial(canvas, d / 2, now, spec, ink, fill);
       }
@@ -97,7 +108,13 @@ class PageClockGlyphs {
     }
 
     final cards = design == PageClockDesign.cards;
-    final padX = design == PageClockDesign.panel ? h * 0.35 : 0.0;
+    final segmented = design == PageClockDesign.segments;
+    final progress = segmented || design == PageClockDesign.bar;
+    final padX = switch (design) {
+      PageClockDesign.panel => h * 0.35,
+      PageClockDesign.capsule => h * 0.48,
+      _ => 0.0,
+    };
     final chars = now.text.split('');
     double advance(String c) =>
         (_advance[c] ?? 0) +
@@ -111,7 +128,8 @@ class PageClockGlyphs {
       PageClockDesign.panel => h * 1.2,
       PageClockDesign.cards => h * 1.1,
       PageClockDesign.bar => h * 1.2,
-      _ => 0.0,
+      PageClockDesign.capsule || PageClockDesign.segments => h * 1.32,
+      _ => h,
     };
     var k = width <= 0 ? 1.0 : math.min(1.0, bw / width);
     if (tall > 0) k = math.min(k, bh / tall);
@@ -130,7 +148,25 @@ class PageClockGlyphs {
         fill,
       );
     }
-    final top = design == PageClockDesign.bar ? -tall / 2 : -h / 2;
+    if (design == PageClockDesign.capsule) {
+      final capsule = RRect.fromLTRBR(
+        0,
+        -tall / 2,
+        width,
+        tall / 2,
+        Radius.circular(math.min(width, tall) / 2),
+      );
+      canvas
+        ..drawRRect(capsule, track)
+        ..drawRRect(
+          capsule.deflate(h * 0.0275),
+          Paint()
+            ..color = accent
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = h * 0.055,
+        );
+    }
+    final top = progress ? -tall / 2 : -h / 2;
     var x = padX;
     for (final c in chars) {
       final w = advance(c);
@@ -158,7 +194,28 @@ class PageClockGlyphs {
       x += w;
     }
     canvas.restore();
-    if (design == PageClockDesign.bar) {
+    if (segmented) {
+      const count = 12;
+      final step = bw / count;
+      final gap = math.min(h * 0.06 * k, step * 0.25);
+      final thick = h * 0.14 * k;
+      final y = tall * k / 2 - thick;
+      for (var i = 0; i < count; i++) {
+        final x = -bw / 2 + i * step + gap / 2;
+        final segment = Rect.fromLTWH(x, y, step - gap, thick);
+        final radius = Radius.circular(math.min(thick, step - gap) / 2);
+        final rail = RRect.fromRectAndRadius(segment, radius);
+        final amount = (now.fraction * count - i).clamp(0.0, 1.0).toDouble();
+        canvas.drawRRect(rail, amount == 1 ? fill : track);
+        if (amount > 0 && amount < 1) {
+          canvas
+            ..save()
+            ..clipRRect(rail)
+            ..drawRect(Rect.fromLTWH(x, y, segment.width * amount, thick), fill)
+            ..restore();
+        }
+      }
+    } else if (progress) {
       final thick = h * 0.12 * k, y = tall * k / 2 - thick;
       final round = Radius.circular(thick / 2);
       final rail = RRect.fromLTRBR(-bw / 2, y, bw / 2, y + thick, round);
@@ -174,11 +231,16 @@ class PageClockGlyphs {
   }
 
   /// 가운데 한 줄(링 안).
-  void _paintText(Canvas canvas, String text, double maxWidth) {
+  void _paintText(
+    Canvas canvas,
+    String text,
+    double maxWidth,
+    double maxHeight,
+  ) {
     final chars = text.split('');
     final width = chars.fold(0.0, (w, c) => w + (_advance[c] ?? 0));
     if (width <= 0) return;
-    final k = math.min(1.0, maxWidth / width);
+    final k = math.min(1.0, math.min(maxWidth / width, maxHeight / height));
     canvas
       ..save()
       ..scale(k);
@@ -210,6 +272,7 @@ class PageClockGlyphs {
     );
     final isClock = spec.kind == PageClockKind.clock;
     final face = spec.design == PageClockDesign.face;
+    final minimal = spec.design == PageClockDesign.minimal;
     // 숫자판은 꾸밈 색이 판이라 초침은 늘 빨강.
     final second = face
         ? (Paint()..color = PageClockDesign.dial.defaultAccent)
@@ -228,8 +291,10 @@ class PageClockGlyphs {
         );
       }
     }
-    canvas.drawCircle(Offset.zero, r * 0.97, line(ink, 0.05));
-    for (var i = 0; i < 12; i++) {
+    if (!minimal) {
+      canvas.drawCircle(Offset.zero, r * 0.97, line(ink, 0.05));
+    }
+    for (var i = 0; i < 12; i += minimal ? 3 : 1) {
       canvas.drawLine(
         at(i / 12, 0.88),
         at(
@@ -265,8 +330,16 @@ class PageClockGlyphs {
     }
     final s = now.daySeconds;
     canvas
-      ..drawLine(Offset.zero, at(s / 43200, 0.48), line(ink, 0.08))
-      ..drawLine(Offset.zero, at(s ~/ 60 / 60, 0.7), line(ink, 0.055));
+      ..drawLine(
+        Offset.zero,
+        at(s / 43200, 0.48),
+        line(ink, minimal ? 0.065 : 0.08),
+      )
+      ..drawLine(
+        Offset.zero,
+        at(s ~/ 60 / 60, 0.7),
+        line(ink, minimal ? 0.04 : 0.055),
+      );
     if (spec.showSeconds) {
       canvas.drawLine(
         at(s / 60 + 0.5, 0.15),
@@ -341,35 +414,48 @@ class PageClockFace extends StatefulWidget {
     required this.element,
     required this.fontScale,
     this.elapsed,
+    this.sample,
   });
 
   final PageClockElement element;
   final double fontScale;
   final Duration Function()? elapsed;
 
+  /// 디자인을 비교할 때는 모든 견본에 같은 시각과 진행 상태를 표시한다.
+  final PageClockReading? sample;
+
   @override
   State<PageClockFace> createState() => _PageClockFaceState();
 }
 
 class _PageClockFaceState extends State<PageClockFace> {
-  late final Timer _tick;
+  Timer? _tick;
   late PageClockGlyphs _glyphs;
   late PageClockReading _reading = _now();
 
-  PageClockReading _now() => widget.element.spec.read(
-    DateTime.now(),
-    widget.elapsed?.call() ?? Duration.zero,
-  );
+  PageClockReading _now() =>
+      widget.sample ??
+      widget.element.spec.read(
+        DateTime.now(),
+        widget.elapsed?.call() ?? Duration.zero,
+      );
 
   @override
   void initState() {
     super.initState();
     _glyphs = PageClockGlyphs(widget.element, widget.fontScale);
     PaintingBinding.instance.systemFonts.addListener(_fontsChanged);
-    _tick = Timer.periodic(const Duration(milliseconds: 200), (_) {
-      final next = _now();
-      if (next != _reading) setState(() => _reading = next);
-    });
+    _updateTick();
+  }
+
+  void _updateTick() {
+    _tick?.cancel();
+    _tick = widget.sample != null
+        ? null
+        : Timer.periodic(const Duration(milliseconds: 200), (_) {
+            final next = _now();
+            if (next != _reading) setState(() => _reading = next);
+          });
   }
 
   @override
@@ -380,6 +466,7 @@ class _PageClockFaceState extends State<PageClockFace> {
         old.fontScale != widget.fontScale) {
       _rebuildGlyphs();
     }
+    if ((old.sample == null) != (widget.sample == null)) _updateTick();
     _reading = _now();
   }
 
@@ -393,7 +480,7 @@ class _PageClockFaceState extends State<PageClockFace> {
 
   @override
   void dispose() {
-    _tick.cancel();
+    _tick?.cancel();
     PaintingBinding.instance.systemFonts.removeListener(_fontsChanged);
     _glyphs.dispose();
     super.dispose();
