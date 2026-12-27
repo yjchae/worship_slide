@@ -177,14 +177,16 @@ void MediaLayer::CreateController(const std::shared_ptr<Slot>& slot) {
             EventRegistrationToken token{};
             s->view->add_NavigationCompleted(
                 Callback<ICoreWebView2NavigationCompletedEventHandler>(
-                    [weak](ICoreWebView2*,
-                           ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
+                    [this, weak, alive](ICoreWebView2*,
+                                        ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
                       auto loaded = weak.lock();
                       if (!loaded || !loaded->view) return S_OK;
                       loaded->loaded = true;
                       for (const auto& js : loaded->pending)
                         loaded->view->ExecuteScript(js.c_str(), nullptr);
                       loaded->pending.clear();
+                      // 시계 레이어는 다 뜬 뒤에야 제 크기로 편다(LayoutSlot).
+                      if (!alive.expired()) LayoutSlot(*loaded);
                       return S_OK;
                     })
                     .Get(),
@@ -261,7 +263,10 @@ void MediaLayer::LayoutSlot(Slot& slot) const {
   if (!slot.controller) return;
   RECT b;
   GetClientRect(parent_, &b);
-  if (slot.media.kind == "audio") {
+  // 시계 레이어(영상 없이 슬라이드 PNG 만)는 뜨는 동안의 검은 바탕 대신 밑의 슬라이드가 보이게 한 점으로 둔다.
+  const bool waiting_clock =
+      !slot.loaded && slot.media.path.empty() && !slot.media.overlay_dir.empty();
+  if (slot.media.kind == "audio" || waiting_clock) {
     // 소리만 — 한 점짜리. 숨기면(IsVisible=FALSE) 재생이 멈출 수 있다.
     b = {0, 0, 1, 1};
   } else if (slot.media.rect.size() == 4) {

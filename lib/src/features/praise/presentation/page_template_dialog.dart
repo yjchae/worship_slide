@@ -299,11 +299,13 @@ class _PageTemplateDialogState extends State<PageTemplateDialog> {
     final texts = elements.whereType<PageTextElement>().length - shapes;
     final images = elements.whereType<PageImageElement>().length;
     final tables = elements.whereType<PageTableElement>().length;
+    final clocks = elements.whereType<PageClockElement>().length;
     final what = [
       if (texts > 0) '글 상자 $texts개',
       if (images > 0) '그림 $images개',
       if (shapes > 0) '도형 $shapes개',
       if (tables > 0) '표 $tables개',
+      if (clocks > 0) '시계·타이머 $clocks개',
     ];
     final imageMissing =
         t.design.hasImage && !File(t.design.imagePath!).existsSync();

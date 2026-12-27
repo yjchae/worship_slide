@@ -43,6 +43,7 @@ flutter test test/page_rich_text_test.dart # 글 상자 글 줄 모델(Delta →
 flutter test test/page_editor_test.dart # 슬라이드 편집 창: 손잡이·되돌리기·자동 이름·틀·캔버스 안 편집(더블클릭·Enter/F2·글자 키·Esc)·리본 서식·여러 개 고르기·순서
 flutter test test/shape_geometry_test.dart test/page_geom_test.dart # PPT 특수 모양(말풍선·구름·별·custGeom): 정의 수식 엔진(직접 그린 11종·꼬리·글 영역·호 각도·뒤집기·노란 손잡이 풀기 solveHandle) + geom 요소 JSON 왕복·모르는 프리셋 보존·굽기 픽셀(상자 밖 꼬리)·글 영역·편집 창 글 고치기·손잡이 끌기(되돌리기·Esc·슬라이드 가장자리)·꼬리 누르기
 flutter test test/page_shape_test.dart # 편집 페이지 도형: shape JSON 왕복·틀린 값·선 높이 0·끝점 flip·valign 없는 옛 JSON·굽기 픽셀·도형 넣기/서식/안 글·선 끝점 손잡이·범위 고르기·맞춤
+flutter test test/page_clock_test.dart test/page_clock_present_test.dart # 편집 페이지 시계·타이머: 글 규칙·디자인·JSON·타이머 상태·여러 개·레이어 / 실제 페이지에서 발표·멈춤 (CLOCK_LAYER_OUT=폴더 면 레이어 HTML·dart.png)
 flutter test test/page_table_test.dart # 편집 페이지 표: JSON·깨진 표 보존·합친 칸·굽기 픽셀·열/행 경계 끌기·칸 편집(Tab)·리본·도형으로 나누기·'표 ▾' 새 표 넣기·칸 고르기·행/열 넣기·삭제·합치기·나누기
 flutter test test/page_shape3_test.dart # 3차 도형: 회전·그라데이션·점선·그림자·선 끝 JSON, bounds·맞춤·범위, 끌어서 그리기(drawnShape·Esc)·모양 바꾸기·회전 손잡이·회전 칸·돌린 크기 조절 기준점, custGeom 손잡이, 굽기 픽셀
 flutter test test/page_text_layout_test.dart # 캔버스 안 편집기(Quill)와 굽기(PageTextBlock) 줄 배치 일치: 24·40·96pt × Pretendard·나눔명조 × 정렬 × 목록
@@ -129,6 +130,7 @@ lib/
       export_style.dart              -- ExportStyle (가사/성경 각각의 색·크기·정렬·제목 표시 등)
       slide_background.dart          -- SlideBackground (콘티 항목 하나만 배경을 다르게, 편집 페이지 요소 page_elements)
       page_element.dart              -- 슬라이드 편집 페이지 요소 PageElement(그림·글 상자·도형 PageShapeElement(+특수 모양 PageGeometry)·모르는 종류 보존 PageUnknownElement)
+      page_clock.dart                -- 시계·타이머 PageClockSpec(종류·디자인·글 규칙)·발표 중 상태 PageTimers
       shape_geometry.dart            -- PPT 도형 정의 수식 엔진(evaluateShape → 외곽선·글 영역) + 프리셋 정의 PresetShapes(assets/shapes/preset_shapes.json)
       offering_design.dart           -- OfferingDesign (헌금송 배경·계좌·색·크기·띠 높낮이)
       staging_item.dart              -- sealed StagingItem: Song / Bible / Image / Blank
@@ -142,6 +144,7 @@ lib/
       slide_page_data.dart           -- 발표 창에 보낼 한 페이지의 JSON 표현
       singer_view_data.dart          -- 싱어 화면에 보낼 현재+다음 페이지 JSON 표현
       page_anim_preview.dart         -- 편집 창 효과 미리 보기 PageAnimPreview(발표 창과 같은 fx 규칙)
+      page_clock_view.dart           -- 시계·타이머 그리기(PageClockGlyphs·PageClockFace·PageClockLayer). page_clock_fields.dart = 속성 칸, page_timer_bar.dart = 발표 보기 멈춤·처음부터
       page_canvas.dart               -- 슬라이드 편집 페이지 PageCanvas(편집 창·굽기 공용) + PageComposer(1920x1080 PNG 굽기·캐시)
       page_editor_dialog.dart        -- 슬라이드 편집 창 PageEditorDialog: 요소 놓기·손잡이·되돌리기·여러 개 고르기·캔버스 안 글 편집, 창 안에서 compose 콜백으로 굽는다
       page_editor_ribbon.dart        -- 편집 창 위 리본 두 줄(PageInsertRow 삽입·순서·되돌리기 / PageFormatRow 글자 서식) + 위치·크기 칸 PageRectFields
@@ -744,6 +747,12 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
     글 편집 중 다른 칸까지 끌면 칸 고르기로 바뀐다(`Listener` 로 포인터를 직접 본다. 편집기는 한 프레임 뒤에 거둔다 — Quill 이 끌기 뒤처리를 다음 프레임에 해서 예외가 났다).
     행·열 넣기/삭제·칸 합치기/나누기·고른 칸 테두리는 순수 함수 `page_table_ops.dart`(열 = 표를 뒤집어 행 함수, 테두리는 칸 변마다 풀었다가 다시 합침), 버튼은 오른쪽 속성 패널. 고른 행·열 수만큼 넣고, 넘치면 왼쪽·위로 당긴 뒤 줄인다. 칸 300개까지(`maxTableCells`), 모든 행·열을 지우면 표 삭제
     새 표 = 리본 '표 ▾' 격자(10행×8열까지, `_TableMenuButton` → `newTable`: 흰 칸·검정 24pt·회색 1pt 테두리) → 첫 칸 편집. v1.2.51 이하 앱은 표를 보존하지만 안 그린다(다시 편집해 완료하면 화면에서 빠짐)
+  - **시계·타이머** (리본 '시계 ▾'): `PageClockElement`(type `clock`, `clock`: clock|countdown|until|countup + `seconds`·`hour12`·`duration`(초)·`target`(분)·`design`·`accent` + 글꼴·크기·색·굵게·정렬). 한 페이지에 몇 개든 넣는다(`newClock` 이 마지막 시계의 모양을 이어받아 비켜 놓는다).
+    디자인 `PageClockDesign` 7종: 글자만·둥근 판·숫자 카드·진행 막대·원형 링·원판 `dial`(시계 = 바늘 시계, 타이머 = 남은 만큼 찬 판)·숫자판 `face`(1~12 가 있는 바늘 시계, 시계만 — 타이머로 바꾸면 `dial`). 메뉴 '아날로그 시계' = 시계 + `face`(`PageClockSpec.isAnalog`). 꾸밈 색 `accent` 는 디자인을 바꾸면 그 디자인 기본색으로. 모르는 종류는 `PageUnknownElement` 로 보존, 모르는 디자인은 글자만.
+    **PNG 에 굽지 않는다**(`bakedElements`) — 앱 화면은 `PageClockLayer`, 발표 창은 배경 영상과 같은 미디어 레이어(`SlideBackdrop(videoPath: null)`, key `clock`) 위 canvas 에 JS 로 그린다. 글자는 Dart 가 구운 글자 그림(`ov_c_<해시>.png`)이라 발표 창에 글꼴이 없어도 같다.
+    글·모양 규칙이 두 군데다: `PageClockSpec.read`·`PageClockGlyphs.paint`(Dart) = `reading`·`drawClock`(`slide_backdrop.dart` JS). 하나를 고치면 둘 다 고치고 CLOCK_LAYER_OUT 으로 비교한다.
+    타이머(countdown·countup)는 그 페이지가 관객 화면에 처음 나갈 때 시작하고 다른 페이지에 갔다 와도 이어서 흐른다(`_pageTimers`, 발표 시작·종료 때 비움). 발표 보기 `PageTimerBar` 에서 타이머마다 멈춤·계속·처음부터.
+    한계: 늘 다른 요소 위에 보인다. PPTX·휴대폰·싱어·틀 썸네일엔 안 나온다. 페이지 자체 동영상(PPT)이 있으면 안 보인다. 시계가 있는 단계로 넘어갈 땐 움직이는 효과를 안 튼다. Windows 는 WebView2 가 있어야 한다(레이어가 다 뜰 때까지 1x1 로 둬 검은 번쩍임을 막음 — **실행 미확인**)
   - **특수 모양** (기획 `planning/ppt-element-import/`, 1차): PPT 의 말풍선·구름·별 프리셋(11종)과 자유 경로(custGeom)를 **모양 그대로 그리고 안의 글을 고칠 수 있는 요소**로 가져온다.
     같은 `PageShapeElement` 에 `geometry`(`PageGeometry`)만 더했고 JSON 은 **type `geom`**(`shape`·`radius` 대신 `geom: {preset, adj}` 또는 `{custom: 정의}`, 나머지 키는 도형과 같다) — 지금 배포판(2단계)은 모르는 `shape` 값을 사각형으로 굳히므로 새 type 으로 둬 `PageUnknownElement` 로 보존되게 했다.
     `geom` 은 읽은 JSON 그대로(`PageGeometry.raw`) 되돌려 써서 이 판이 모르는 프리셋 이름도 지우지 않는다(모양만 안 그림). `geom` 이 깨졌으면 `PageUnknownElement`.

@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import '../data/background_image_library.dart';
 import '../domain/export_style.dart';
 import '../domain/slide_media.dart';
+import 'page_clock_view.dart';
 import 'slide_page_data.dart';
 import 'slide_text_layout.dart';
 
@@ -60,12 +61,24 @@ class SlideRenderView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (textOnly) return _buildSlide(context);
+    // 페이지 자체 동영상이 있으면 발표 창이 시계를 못 얹으므로 미리보기에도 안 보인다.
+    if (data.clocks.isEmpty || data.media != null) return _buildPage(context);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        _buildPage(context),
+        PageClockLayer(clocks: data.clocks),
+      ],
+    );
+  }
+
+  Widget _buildPage(BuildContext context) {
     final media = data.media;
     final backdrop = data.backdrop;
-    if (media == null && backdrop != null) {
+    if (media == null && backdrop != null && backdrop.videoPath != null) {
       // 미리보기는 영상을 틀지 않는다. 바닥은 평소 슬라이드(= 영상이 없을 때 발표 창이 내는 화면)이고,
       // 영상이 있으면 그 위에 썸네일 + 어둡기 + 가사 + 영상 이름을 덮는다. 썸네일을 다 읽기 전에도 바닥이 보인다.
-      final video = backdrop.videoPath;
+      final video = backdrop.videoPath!;
       return Stack(
         fit: StackFit.expand,
         children: [

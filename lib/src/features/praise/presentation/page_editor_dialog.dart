@@ -15,6 +15,7 @@ import '../data/app_logger.dart';
 import '../data/background_image_library.dart';
 import '../data/page_template_store.dart';
 import '../domain/export_style.dart';
+import '../domain/page_clock.dart';
 import '../domain/page_element.dart';
 import '../domain/page_anim.dart';
 import '../domain/shape_geometry.dart' show ShapeFillMode, solveHandle;
@@ -22,6 +23,7 @@ import '../domain/slide_background.dart';
 import 'background_image_gallery.dart';
 import 'page_anim_preview.dart';
 import 'page_canvas.dart';
+import 'page_clock_fields.dart';
 import 'page_editor_ribbon.dart';
 import 'page_rich_text.dart';
 import 'page_table_ops.dart';
@@ -65,6 +67,104 @@ PageTextElement newTextBox(
           align: from.align,
           fontFamily: from.fontFamily,
         );
+}
+
+/// 둥근 시계의 기본 크기: 화면에서 정사각형, 가로로 셋이 나란히 들어간다.
+const _roundClockSize = Size(0.54 * 9 / 16, 0.54);
+
+/// '시계 ▾' 로 넣을 새 시계·타이머(한 페이지에 몇 개든). 이미 있으면 마지막 시계의 모양·크기·디자인을 이어받아
+/// 겹치지 않게 비켜 놓고, 없으면 가운데에 마지막 글 상자의 글꼴·색으로.
+/// [analog] = 바늘 시계(정사각형 상자·초침). 바늘 시계 ↔ 디지털로 바뀌면 디자인·크기는 새로 시작한다.
+@visibleForTesting
+PageClockElement newClock(
+  List<PageElement> elements,
+  PageClockKind kind, {
+  bool analog = false,
+}) {
+  final last = elements.whereType<PageClockElement>().lastOrNull;
+  final from = elements
+      .whereType<PageTextElement>()
+      .where((e) => e is! PageShapeElement)
+      .lastOrNull;
+  // 디자인·크기를 이어받을 시계.
+  final like =
+      last != null &&
+          (kind != PageClockKind.clock || last.spec.isAnalog == analog)
+      ? last
+      : null;
+  final spec =
+      like?.spec.copyWith(
+        kind: kind,
+        duration: PageClockSpec.defaultDuration,
+        target: PageClockSpec.defaultTarget,
+      ) ??
+      PageClockSpec(
+        kind: kind,
+        showSeconds: analog,
+        design: analog ? PageClockDesign.face : PageClockDesign.plain,
+      );
+  const look = PageClockElement.defaultLook;
+  final size =
+      like?.rect.size ?? (analog ? _roundClockSize : const Size(0.5, 0.24));
+  final r = Rect.fromCenter(
+    center: last?.rect.center ?? const Offset(0.5, 0.5),
+    width: size.width,
+    height: size.height,
+  );
+  final taken = [
+    for (final e in elements)
+      if (e is PageClockElement) e.rect.deflate(0.001),
+  ];
+  bool free(Rect box) =>
+      box.top >= 0 &&
+      box.bottom <= 1 &&
+      box.left >= 0 &&
+      box.right <= 1 &&
+      !taken.any(box.overlaps);
+  // 아래 → 위 → 오른쪽 → 왼쪽 → 아무 빈 자리. 다 막혔으면 복제처럼 조금 비켜서.
+  final spot = last == null
+      ? r
+      : [
+          for (final n in [1, 2, 3]) ...[
+            r.translate(0, r.height * n),
+            r.translate(0, -r.height * n),
+            r.translate(r.width * n, 0),
+            r.translate(-r.width * n, 0),
+          ],
+          for (var y = 0; y < 20; y++)
+            for (var x = 0; x < 20; x++) Offset(x / 20, y / 20) & size,
+        ].where(free).firstOrNull;
+  final clock = PageClockElement(
+    id: PageElement.newId(),
+    rect: r,
+    spec: spec,
+    look:
+        last?.look ??
+        (from == null
+            ? look
+            : look.copyWith(color: from.color, fontFamily: from.fontFamily)),
+  );
+  return clock.copyWith(rect: spot ?? clock.fitRect(r.translate(0.03, 0.03)));
+}
+
+/// 시계 설정을 바꾼다. 둥근 디자인(링·원판)으로 처음 바꿀 때 상자가 납작하면 제자리에서 정사각형으로 키운다
+/// (지름이 짧은 변이라 그대로면 너무 작다).
+@visibleForTesting
+PageClockElement withClockSpec(PageClockElement e, PageClockSpec spec) {
+  final next = e.copyWith(spec: spec);
+  if (!spec.design.isRound || e.spec.design.isRound || e.rect.height >= 0.5) {
+    return next;
+  }
+  final Size(width: w, height: h) = _roundClockSize;
+  final box = Rect.fromCenter(center: e.rect.center, width: w, height: h);
+  return next.copyWith(
+    rect: box.shift(
+      Offset(
+        box.left.clamp(0.0, 1 - w) - box.left,
+        box.top.clamp(0.0, 1 - h) - box.top,
+      ),
+    ),
+  );
 }
 
 /// '표 ▾' 로 넣을 새 표: 가운데, 슬라이드 폭 80%. 어떤 배경에서도 보이게 흰 칸·검정 글·회색 1pt 테두리.
@@ -370,7 +470,7 @@ List<PageElement> alignPageElements(
   ];
 }
 
-/// 이름 칸을 비웠을 때 쓰는 이름: 첫 글 상자(도형 안·표 칸 글 포함) 첫 줄 → '슬라이드 편집 페이지'.
+/// 이름 칸을 비웠을 때 쓰는 이름: 첫 글 상자(도형 안·표 칸 글 포함) 첫 줄 → 시계·타이머 종류 → '슬라이드 편집 페이지'.
 String pageAutoName(List<PageElement> elements) {
   for (final e in flatElements(elements)) {
     if (e is PageTextElement) {
@@ -380,6 +480,9 @@ String pageAutoName(List<PageElement> elements) {
           .firstWhere((l) => l.isNotEmpty, orElse: () => '');
       if (line.isNotEmpty) return line;
     }
+  }
+  if (elements.whereType<PageClockElement>().firstOrNull case final clock?) {
+    return clock.spec.label;
   }
   return '슬라이드 편집 페이지';
 }
@@ -1398,6 +1501,8 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
       for (final e in _selectedElements)
         if (e is PageTableElement && range != null)
           ...e.cells.where((c) => inTableRange(range, c)).map(e.cellShape)
+        else if (e is PageClockElement)
+          e.look
         else
           e,
     ]).whereType<PageTextElement>().where((e) => e.holdsText);
@@ -1416,6 +1521,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
         picked.any(
           (e) =>
               e is PageTableElement ||
+              e is PageClockElement ||
               e is PageTextElement && e is! PageShapeElement,
         )) {
       return null;
@@ -1520,6 +1626,8 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
           e
         else if (e is PageTextElement && e.holdsText)
           applyBoxFormat(e, key, value)
+        else if (e is PageClockElement)
+          e.copyWith(look: applyBoxFormat(e.look, key, value))
         else if (e is PageTableElement)
           fitTableRows(
             e.mapCells(
@@ -1741,6 +1849,16 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     _commit([..._elements, table]);
     _select([table.id]);
     _startEdit();
+  }
+
+  /// 새 시계·타이머를 가운데에 넣고 고른다(종류·시간은 오른쪽 속성에서).
+  void _addClock(PageClockSpec picked) {
+    if (_editingId != null) _exitEdit();
+    final clock = newClock(_elements, picked.kind, analog: picked.isAnalog);
+    _commit([..._elements, clock]);
+    _select([clock.id]);
+    setState(() => _panelTab = _EditorPanelTab.properties);
+    _canvasFocus.requestFocus();
   }
 
   /// 새 도형을 가운데에 넣고 고른다(글은 더블클릭·Enter 로).
@@ -2446,6 +2564,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                       onAddText: _addTextBox,
                       onPickShape: _beginDraw,
                       onAddTable: _addTable,
+                      onAddClock: _addClock,
                       alignCount: _selection.length,
                       onAlign: _selection.isEmpty ? null : _align,
                       onDuplicate: _selection.isEmpty ? null : _duplicate,
@@ -2670,11 +2789,14 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
       texts: list
           .where((e) => e is PageTextElement && e is! PageShapeElement)
           .length,
-      // 표가 있을 때만 보인다.
-      tables: switch (list.whereType<PageTableElement>().length) {
-        0 => '',
-        final n => ' · 표 $n',
-      },
+      // 표·시계는 있을 때만 보인다.
+      tables: [
+        for (final (name, n) in [
+          ('표', list.whereType<PageTableElement>().length),
+          ('시계·타이머', list.whereType<PageClockElement>().length),
+        ])
+          if (n > 0) ' · $name $n',
+      ].join(),
     );
     if (_edgeDrag case final drag?) {
       if (_byId(drag.start.id) case final PageTableElement now) {
@@ -2713,6 +2835,9 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     if (_selected case PageTableElement(:final rows, :final cols)) {
       return '표 1개 고름 (${cols.length}열 × ${rows.length}행)   '
           '한 번 더 클릭: 칸 고르기 · 더블클릭·Enter: 칸 글 고치기 · 칸 경계 끌기: 열 너비·행 높이 · 방향키: 옮기기(Shift = 크게)';
+    }
+    if (_selected case PageClockElement(:final spec)) {
+      return '${spec.label} 고름   오른쪽 속성: 종류·시간 · 디자인 · 위 리본: 글자 서식 · 방향키: 옮기기(Shift = 크게)';
     }
     final c = count(_elements);
     return '그림 ${c.images} · 글 상자 ${c.texts} · 도형 ${c.shapes}${c.tables}   '
@@ -2873,7 +2998,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                                 vertical: 4,
                               ),
                               child: Text(
-                                '위에서 그림, 글 상자, 도형 또는 표를 추가하세요.',
+                                '위에서 그림, 글 상자, 도형, 표 또는 시계를 추가하세요.',
                                 style: TextStyle(color: cs.onSurface),
                               ),
                             ),
@@ -3268,6 +3393,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
               .take(1)
               .map(head),
         ].join(', '),
+        PageClockElement(:final spec) => '시계: ${spec.label}',
         PageUnknownElement(:final type) => '알 수 없는 요소: $type',
       },
       selected: isSelected,
@@ -3829,6 +3955,11 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
             '표',
             '${cols.length}열 × ${rows.length}행',
           ),
+          PageClockElement(:final spec) => (
+            pageClockIcon(spec),
+            spec.label,
+            '',
+          ),
           PageUnknownElement() => (Icons.layers_outlined, '요소', ''),
         };
         final line = name.trim().split('\n').first;
@@ -3890,6 +4021,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                         .where(
                           (e) =>
                               e is PageTableElement ||
+                              e is PageClockElement ||
                               e is PageTextElement && e.holdsText,
                         )
                         .length
@@ -3897,7 +4029,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                   const SizedBox(height: 8),
                   Text(
                     '리본 글자 서식은 고른 것 중 글 상자·도형'
-                    '${picked.any((e) => e is PageTableElement) ? '·표' : ''} $n개에만 적용됩니다.',
+                    '${picked.any((e) => e is PageTableElement) ? '·표' : ''}${picked.any((e) => e is PageClockElement) ? '·시계' : ''} $n개에만 적용됩니다.',
                     style: hint,
                   ),
                 ],
@@ -3966,6 +4098,28 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
                 ],
                 PageTableElement() => _tableProperties(cs, e, label, hint),
                 PageImageElement() => _imageProperties(cs, e, label),
+                PageClockElement(:final spec, :final look) => [
+                  Text('시계·타이머', style: label),
+                  const SizedBox(height: 12),
+                  PageClockFields(
+                    key: ValueKey('clock-${e.id}'),
+                    spec: spec,
+                    look: look,
+                    onChanged: (next) {
+                      if (_byId(e.id) case final PageClockElement now) {
+                        _replace(withClockSpec(now, next));
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  ..._rectProperties(e, label),
+                  const SizedBox(height: 12),
+                  Text(
+                    '글꼴·크기·색·굵게·정렬은 위 리본에서 바꿉니다. 관객 화면에서는 늘 다른 요소 위에 보이고, '
+                    '내보낸 PPTX·휴대폰·싱어 화면에는 나오지 않습니다.',
+                    style: hint,
+                  ),
+                ],
               },
       ),
     );
@@ -4118,24 +4272,35 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
   /// '나타나는 순서'(처음부터 / k번째 클릭) + '사라지는 순서'(없음 / k번째 클릭). 번호는 지금 가장 큰 번호 + 1 까지,
   /// 사라짐은 고른 요소의 나타남보다 뒤만 고를 수 있다. 여럿이면 한꺼번에, 값이 섞이면 빈칸.
   /// 바꾸기 한 번 = 되돌리기 한 묶음.
-  Widget _appearField(List<PageElement> picked) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Text('나타내기', style: Theme.of(context).textTheme.labelLarge),
-      const SizedBox(height: 10),
-      _stepField(picked, gone: false),
-      const SizedBox(height: 8),
-      _effectField(picked, out: false),
-      const SizedBox(height: 16),
-      const Divider(height: 1),
-      const SizedBox(height: 16),
-      Text('사라지기', style: Theme.of(context).textTheme.labelLarge),
-      const SizedBox(height: 10),
-      _stepField(picked, gone: true),
-      const SizedBox(height: 8),
-      _effectField(picked, out: true),
-    ],
-  );
+  Widget _appearField(List<PageElement> picked) {
+    // 시계는 발표 창이 직접 그려서 움직이는 효과가 없다(순서만).
+    final hasEffect = !picked.any((e) => e is PageClockElement);
+    final clockNote = Text(
+      '시계·타이머는 순서만 정할 수 있고 움직이는 효과는 없습니다.',
+      style: TextStyle(
+        fontSize: 12,
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('나타내기', style: Theme.of(context).textTheme.labelLarge),
+        const SizedBox(height: 10),
+        _stepField(picked, gone: false),
+        const SizedBox(height: 8),
+        if (hasEffect) _effectField(picked, out: false) else clockNote,
+        const SizedBox(height: 16),
+        const Divider(height: 1),
+        const SizedBox(height: 16),
+        Text('사라지기', style: Theme.of(context).textTheme.labelLarge),
+        const SizedBox(height: 10),
+        _stepField(picked, gone: true),
+        const SizedBox(height: 8),
+        if (hasEffect) _effectField(picked, out: true),
+      ],
+    );
+  }
 
   /// 나타날 때·사라질 때 효과(발표 창에서만 움직인다, `pageEffectPresets`) + 길이. 사라짐이 없으면 사라질 때 칸은 잠근다.
   /// 목록에 없는 효과(PPT 에서 가져온 것)는 '가져온 효과'로 보이고 그대로 둔다. 여럿이면 한꺼번에, 섞이면 빈칸.

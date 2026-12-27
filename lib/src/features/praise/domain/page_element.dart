@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import 'export_style.dart';
+import 'page_clock.dart';
 import 'shape_geometry.dart';
 
 /// 글의 세로 맞춤(상자 안 위·가운데·아래). JSON 은 이름 그대로.
@@ -499,12 +500,21 @@ sealed class PageElement {
     );
     if (type is String &&
         type.isNotEmpty &&
-        !const {'image', 'text', 'shape', 'geom', 'table'}.contains(type)) {
+        !const {
+          'image',
+          'text',
+          'shape',
+          'geom',
+          'table',
+          'clock',
+        }.contains(type)) {
       return unknown();
     }
     // 특수 모양(`geom`)·표는 정의가 깨졌으면 모르는 요소로 보존한다.
     final geometry = type == 'geom' ? PageGeometry.fromJson(raw['geom']) : null;
     if (type == 'geom' && geometry == null) return unknown();
+    final clock = type == 'clock' ? PageClockSpec.fromJson(raw) : null;
+    if (type == 'clock' && clock == null) return unknown();
     final kind = type == 'geom'
         ? PageShapeKind.rect
         : type == 'shape'
@@ -549,7 +559,7 @@ sealed class PageElement {
         animOut: animOut,
       );
     }
-    if (type != 'text' && kind == null) return null;
+    if (type != 'text' && clock == null && kind == null) return null;
     double num01(Object? v, double fallback, double max) =>
         v is num && v.isFinite ? v.toDouble().clamp(0.0, max) : fallback;
     final size = raw['font_size'];
@@ -590,6 +600,7 @@ sealed class PageElement {
           PageVAlign.values.where((v) => v.name == raw['valign']).firstOrNull ??
           (kind == null ? PageVAlign.top : PageVAlign.middle),
     );
+    if (clock != null) return PageClockElement._withText(text, clock);
     if (kind == null) return text;
     // 키가 없거나 틀린 색 = 기본값, 명시한 null = 없음.
     Color? color(String key, Color? fallback) => !raw.containsKey(key)
@@ -1641,6 +1652,123 @@ final class PageTableElement extends PageElement {
     Object.hashAll(lines),
   );
 }
+
+/// 시계·타이머. 구운 PNG 에는 안 들어가고(시간이 굳는다) 발표 창·미리보기가 그 위에서 매초 다시 그린다 —
+/// 그래서 겹침 순서와 상관없이 늘 다른 요소 위에 보인다. PPTX·휴대폰·싱어 화면에는 나오지 않는다.
+/// 글은 상자 세로 가운데 한 줄이고 상자보다 넓으면 줄인다.
+final class PageClockElement extends PageElement {
+  const PageClockElement({
+    required super.id,
+    required super.rect,
+    this.spec = const PageClockSpec(),
+    this.look = defaultLook,
+    super.appear,
+    super.disappear,
+    super.rot,
+    super.animIn,
+    super.animOut,
+  });
+
+  factory PageClockElement._withText(PageTextElement t, PageClockSpec spec) =>
+      PageClockElement(
+        id: t.id,
+        rect: t.rect,
+        spec: spec,
+        look: _lookOf(t),
+        appear: t.appear,
+        disappear: t.disappear,
+        rot: t.rot,
+        animIn: t.animIn,
+        animOut: t.animOut,
+      );
+
+  static const defaultLook = PageTextElement(
+    id: '',
+    rect: Rect.fromLTWH(0, 0, 1, 1),
+    fontSize: 80,
+    bold: true,
+  );
+
+  final PageClockSpec spec;
+
+  /// 글자 모양만 쓴다(글꼴·크기·색·굵게·정렬). 글·자리는 비어 있다.
+  final PageTextElement look;
+
+  static PageTextElement _lookOf(PageTextElement t) => PageTextElement(
+    id: '',
+    rect: const Rect.fromLTWH(0, 0, 1, 1),
+    fontSize: t.fontSize,
+    color: t.color,
+    bold: t.bold,
+    align: t.align,
+    fontFamily: t.fontFamily,
+  );
+
+  @override
+  PageClockElement copyWith({
+    String? id,
+    Rect? rect,
+    PageClockSpec? spec,
+    PageTextElement? look,
+    int? appear,
+    int? disappear,
+    double? rot,
+    PageAnim? animIn,
+    PageAnim? animOut,
+  }) => PageClockElement(
+    id: id ?? this.id,
+    rect: rect ?? this.rect,
+    spec: spec ?? this.spec,
+    look: look == null ? this.look : _lookOf(look),
+    appear: appear ?? this.appear,
+    disappear: disappear ?? this.disappear,
+    rot: rot ?? this.rot,
+    animIn: PageElement._anim(animIn, this.animIn),
+    animOut: PageElement._anim(animOut, this.animOut),
+  );
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'type': 'clock',
+    'id': id,
+    'rect': _rectJson,
+    ...spec.toJson(),
+    ...look._textJson..remove('text'),
+    ..._appearJson,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is PageClockElement &&
+      other.id == id &&
+      other.rect == rect &&
+      other.spec == spec &&
+      other.look == look &&
+      other.appear == appear &&
+      other.disappear == disappear &&
+      other.rot == rot &&
+      other.animIn == animIn &&
+      other.animOut == animOut;
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    rect,
+    spec,
+    look,
+    appear,
+    disappear,
+    rot,
+    animIn,
+    animOut,
+  );
+}
+
+/// 구운 PNG 에 들어가는 요소만(시계·타이머 빼고).
+List<PageElement> bakedElements(Iterable<PageElement> elements) => [
+  for (final e in elements)
+    if (e is! PageClockElement) e,
+];
 
 /// 그리기·글꼴·이름처럼 '보이는 조각'이 필요한 곳: 표를 칸·테두리 도형으로 펼친다. 표가 없으면 그대로.
 List<PageElement> flatElements(Iterable<PageElement> elements) => [

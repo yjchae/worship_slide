@@ -16,6 +16,7 @@ import '../domain/shape_geometry.dart';
 import 'page_rich_text.dart';
 import '../domain/slide_background.dart';
 import 'lyrics_overlay_renderer.dart';
+import 'page_clock_view.dart';
 
 /// 슬라이드 편집 페이지 한 장을 그린다: 배경 색 → 배경 그림(cover) → 요소(뒤 요소가 위).
 ///
@@ -78,7 +79,11 @@ class PageCanvas extends StatelessWidget {
                       filterQuality: FilterQuality.high,
                     ),
                   ),
-                for (final element in flatElements(elements))
+                // 시계·타이머는 발표 창에서도 늘 구운 그림 위에 얹힌다 — 편집 창에서도 맨 위에.
+                for (final element in [
+                  ...flatElements(bakedElements(elements)),
+                  ...elements.whereType<PageClockElement>(),
+                ])
                   Positioned(
                     // 배경 그림이 늦게 읽혀 앞 칸이 늘어도 편집기 상태(커서·한글 조합)가 남게.
                     key: ValueKey(element.id),
@@ -94,6 +99,10 @@ class PageCanvas extends StatelessWidget {
                       ),
                       PageShapeElement() => _shape(element),
                       PageTextElement() => _text(element),
+                      PageClockElement() => PageClockFace(
+                        element: element,
+                        fontScale: fontScale,
+                      ),
                       // 표는 flatElements 가 칸·선 도형으로 펼쳤다.
                       PageTableElement() ||
                       PageUnknownElement() => const SizedBox.shrink(),
@@ -608,6 +617,8 @@ class PageComposer {
     required ExportStyle style,
     bool transparent = false,
   }) async {
+    // 시계·타이머는 굽지 않는다(시간이 굳는다). 키에도 안 들어가 옮겨도 다시 굽지 않는다.
+    elements = bakedElements(elements);
     final ({Color color, String? imagePath}) bg = transparent
         ? (color: const Color(0x00000000), imagePath: null)
         : backgroundOf(background, style);
