@@ -748,7 +748,7 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
     행·열 넣기/삭제·칸 합치기/나누기·고른 칸 테두리는 순수 함수 `page_table_ops.dart`(열 = 표를 뒤집어 행 함수, 테두리는 칸 변마다 풀었다가 다시 합침), 버튼은 오른쪽 속성 패널. 고른 행·열 수만큼 넣고, 넘치면 왼쪽·위로 당긴 뒤 줄인다. 칸 300개까지(`maxTableCells`), 모든 행·열을 지우면 표 삭제
     새 표 = 리본 '표 ▾' 격자(10행×8열까지, `_TableMenuButton` → `newTable`: 흰 칸·검정 24pt·회색 1pt 테두리) → 첫 칸 편집. v1.2.51 이하 앱은 표를 보존하지만 안 그린다(다시 편집해 완료하면 화면에서 빠짐)
   - **시계·타이머** (리본 '시계 ▾'): `PageClockElement`(type `clock`, `clock`: clock|countdown|until|countup + `seconds`·`hour12`·`duration`(초)·`target`(분)·`design`·`accent` + 글꼴·크기·색·굵게·정렬). 한 페이지에 몇 개든 넣는다(`newClock` 이 마지막 시계의 모양을 이어받아 비켜 놓는다).
-    디자인 `PageClockDesign` 6종: 글자만·둥근 판·숫자 카드·진행 막대·원형 링·원판(시계 = 바늘 시계, 타이머 = 남은 만큼 찬 판). 꾸밈 색 `accent` 는 디자인을 바꾸면 그 디자인 기본색으로. 모르는 종류는 `PageUnknownElement` 로 보존, 모르는 디자인은 글자만.
+    디자인 `PageClockDesign` 7종: 글자만·둥근 판·숫자 카드·진행 막대·원형 링·원판 `dial`(시계 = 바늘 시계, 타이머 = 남은 만큼 찬 판)·숫자판 `face`(1~12 가 있는 바늘 시계, 시계만 — 타이머로 바꾸면 `dial`). 메뉴 '아날로그 시계' = 시계 + `face`(`PageClockSpec.isAnalog`). 꾸밈 색 `accent` 는 디자인을 바꾸면 그 디자인 기본색으로. 모르는 종류는 `PageUnknownElement` 로 보존, 모르는 디자인은 글자만.
     **PNG 에 굽지 않는다**(`bakedElements`) — 앱 화면은 `PageClockLayer`, 발표 창은 배경 영상과 같은 미디어 레이어(`SlideBackdrop(videoPath: null)`, key `clock`) 위 canvas 에 JS 로 그린다. 글자는 Dart 가 구운 글자 그림(`ov_c_<해시>.png`)이라 발표 창에 글꼴이 없어도 같다.
     글·모양 규칙이 두 군데다: `PageClockSpec.read`·`PageClockGlyphs.paint`(Dart) = `reading`·`drawClock`(`slide_backdrop.dart` JS). 하나를 고치면 둘 다 고치고 CLOCK_LAYER_OUT 으로 비교한다.
     타이머(countdown·countup)는 그 페이지가 관객 화면에 처음 나갈 때 시작하고 다른 페이지에 갔다 와도 이어서 흐른다(`_pageTimers`, 발표 시작·종료 때 비움). 발표 보기 `PageTimerBar` 에서 타이머마다 멈춤·계속·처음부터.

@@ -69,58 +69,82 @@ PageTextElement newTextBox(
         );
 }
 
+/// 둥근 시계의 기본 크기: 화면에서 정사각형, 가로로 셋이 나란히 들어간다.
+const _roundClockSize = Size(0.54 * 9 / 16, 0.54);
+
 /// '시계 ▾' 로 넣을 새 시계·타이머(한 페이지에 몇 개든). 이미 있으면 마지막 시계의 모양·크기·디자인을 이어받아
 /// 겹치지 않게 비켜 놓고, 없으면 가운데에 마지막 글 상자의 글꼴·색으로.
+/// [analog] = 바늘 시계(정사각형 상자·초침). 바늘 시계 ↔ 디지털로 바뀌면 디자인·크기는 새로 시작한다.
 @visibleForTesting
-PageClockElement newClock(List<PageElement> elements, PageClockKind kind) {
+PageClockElement newClock(
+  List<PageElement> elements,
+  PageClockKind kind, {
+  bool analog = false,
+}) {
   final last = elements.whereType<PageClockElement>().lastOrNull;
   final from = elements
       .whereType<PageTextElement>()
       .where((e) => e is! PageShapeElement)
       .lastOrNull;
+  // 디자인·크기를 이어받을 시계.
+  final like =
+      last != null &&
+          (kind != PageClockKind.clock || last.spec.isAnalog == analog)
+      ? last
+      : null;
+  final spec =
+      like?.spec.copyWith(
+        kind: kind,
+        duration: PageClockSpec.defaultDuration,
+        target: PageClockSpec.defaultTarget,
+      ) ??
+      PageClockSpec(
+        kind: kind,
+        showSeconds: analog,
+        design: analog ? PageClockDesign.face : PageClockDesign.plain,
+      );
   const look = PageClockElement.defaultLook;
-  if (last == null) {
-    return PageClockElement(
-      id: PageElement.newId(),
-      rect: const Rect.fromLTWH(0.25, 0.38, 0.5, 0.24),
-      spec: PageClockSpec(kind: kind),
-      look: from == null
-          ? look
-          : look.copyWith(color: from.color, fontFamily: from.fontFamily),
-    );
-  }
+  final size =
+      like?.rect.size ?? (analog ? _roundClockSize : const Size(0.5, 0.24));
+  final r = Rect.fromCenter(
+    center: last?.rect.center ?? const Offset(0.5, 0.5),
+    width: size.width,
+    height: size.height,
+  );
   final taken = [
     for (final e in elements)
       if (e is PageClockElement) e.rect.deflate(0.001),
   ];
-  final r = last.rect;
   bool free(Rect box) =>
       box.top >= 0 &&
       box.bottom <= 1 &&
       box.left >= 0 &&
       box.right <= 1 &&
       !taken.any(box.overlaps);
-  // 아래 → 위 → 오른쪽 → 왼쪽. 다 막혔으면 복제처럼 조금 비켜서.
-  final spot = [
-    for (final n in [1, 2, 3]) ...[
-      r.translate(0, r.height * n),
-      r.translate(0, -r.height * n),
-      r.translate(r.width * n, 0),
-      r.translate(-r.width * n, 0),
-    ],
-  ].where(free).firstOrNull;
-  return PageClockElement(
+  // 아래 → 위 → 오른쪽 → 왼쪽 → 아무 빈 자리. 다 막혔으면 복제처럼 조금 비켜서.
+  final spot = last == null
+      ? r
+      : [
+          for (final n in [1, 2, 3]) ...[
+            r.translate(0, r.height * n),
+            r.translate(0, -r.height * n),
+            r.translate(r.width * n, 0),
+            r.translate(-r.width * n, 0),
+          ],
+          for (var y = 0; y < 20; y++)
+            for (var x = 0; x < 20; x++) Offset(x / 20, y / 20) & size,
+        ].where(free).firstOrNull;
+  final clock = PageClockElement(
     id: PageElement.newId(),
-    rect: spot ?? last.fitRect(r.translate(0.03, 0.03)),
-    spec: PageClockSpec(
-      kind: kind,
-      showSeconds: last.spec.showSeconds,
-      hour12: last.spec.hour12,
-      design: last.spec.design,
-      accent: last.spec.accent,
-    ),
-    look: last.look,
+    rect: r,
+    spec: spec,
+    look:
+        last?.look ??
+        (from == null
+            ? look
+            : look.copyWith(color: from.color, fontFamily: from.fontFamily)),
   );
+  return clock.copyWith(rect: spot ?? clock.fitRect(r.translate(0.03, 0.03)));
 }
 
 /// 시계 설정을 바꾼다. 둥근 디자인(링·원판)으로 처음 바꿀 때 상자가 납작하면 제자리에서 정사각형으로 키운다
@@ -131,7 +155,7 @@ PageClockElement withClockSpec(PageClockElement e, PageClockSpec spec) {
   if (!spec.design.isRound || e.spec.design.isRound || e.rect.height >= 0.5) {
     return next;
   }
-  const h = 0.6, w = h * 9 / 16;
+  final Size(width: w, height: h) = _roundClockSize;
   final box = Rect.fromCenter(center: e.rect.center, width: w, height: h);
   return next.copyWith(
     rect: box.shift(
@@ -458,7 +482,7 @@ String pageAutoName(List<PageElement> elements) {
     }
   }
   if (elements.whereType<PageClockElement>().firstOrNull case final clock?) {
-    return clock.spec.kind.label;
+    return clock.spec.label;
   }
   return '슬라이드 편집 페이지';
 }
@@ -1828,9 +1852,9 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
   }
 
   /// 새 시계·타이머를 가운데에 넣고 고른다(종류·시간은 오른쪽 속성에서).
-  void _addClock(PageClockKind kind) {
+  void _addClock(PageClockSpec picked) {
     if (_editingId != null) _exitEdit();
-    final clock = newClock(_elements, kind);
+    final clock = newClock(_elements, picked.kind, analog: picked.isAnalog);
     _commit([..._elements, clock]);
     _select([clock.id]);
     setState(() => _panelTab = _EditorPanelTab.properties);
@@ -2813,7 +2837,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
           '한 번 더 클릭: 칸 고르기 · 더블클릭·Enter: 칸 글 고치기 · 칸 경계 끌기: 열 너비·행 높이 · 방향키: 옮기기(Shift = 크게)';
     }
     if (_selected case PageClockElement(:final spec)) {
-      return '${spec.kind.label} 고름   오른쪽 속성: 종류·시간 · 디자인 · 위 리본: 글자 서식 · 방향키: 옮기기(Shift = 크게)';
+      return '${spec.label} 고름   오른쪽 속성: 종류·시간 · 디자인 · 위 리본: 글자 서식 · 방향키: 옮기기(Shift = 크게)';
     }
     final c = count(_elements);
     return '그림 ${c.images} · 글 상자 ${c.texts} · 도형 ${c.shapes}${c.tables}   '
@@ -3369,7 +3393,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
               .take(1)
               .map(head),
         ].join(', '),
-        PageClockElement(:final spec) => '시계: ${spec.kind.label}',
+        PageClockElement(:final spec) => '시계: ${spec.label}',
         PageUnknownElement(:final type) => '알 수 없는 요소: $type',
       },
       selected: isSelected,
@@ -3932,8 +3956,8 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
             '${cols.length}열 × ${rows.length}행',
           ),
           PageClockElement(:final spec) => (
-            pageClockIcon(spec.kind),
-            spec.kind.label,
+            pageClockIcon(spec),
+            spec.label,
             '',
           ),
           PageUnknownElement() => (Icons.layers_outlined, '요소', ''),

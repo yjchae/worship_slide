@@ -7,7 +7,8 @@ import 'page_clock_view.dart';
 import 'style_fields.dart';
 
 /// 종류마다의 아이콘(리본 메뉴·요소 목록 공용).
-IconData pageClockIcon(PageClockKind kind) => switch (kind) {
+IconData pageClockIcon(PageClockSpec spec) => switch (spec.kind) {
+  PageClockKind.clock when !spec.isAnalog => Icons.watch_outlined,
   PageClockKind.clock => Icons.schedule_rounded,
   PageClockKind.countdown => Icons.hourglass_bottom_rounded,
   PageClockKind.until => Icons.event_available_outlined,
@@ -67,7 +68,7 @@ class _DesignTile extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: '디자인: ${spec.design.label}',
+      label: '디자인: ${spec.designLabel}',
       excludeSemantics: true,
       child: InkWell(
         key: ValueKey('clock-design-${spec.design.json}'),
@@ -100,7 +101,7 @@ class _DesignTile extends StatelessWidget {
             ),
             const SizedBox(height: 3),
             Text(
-              spec.design.label,
+              spec.designLabel,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -231,15 +232,16 @@ class _PageClockFieldsState extends State<PageClockFields> {
           PageClockKind.clock => Column(
             children: [
               toggle(
-                '초 보이기',
+                spec.isAnalog ? '초침 보이기' : '초 보이기',
                 spec.showSeconds,
                 (v) => widget.onChanged(spec.copyWith(showSeconds: v)),
               ),
-              toggle(
-                '오전·오후 12시간제',
-                spec.hour12,
-                (v) => widget.onChanged(spec.copyWith(hour12: v)),
-              ),
+              if (!spec.isAnalog)
+                toggle(
+                  '오전·오후 12시간제',
+                  spec.hour12,
+                  (v) => widget.onChanged(spec.copyWith(hour12: v)),
+                ),
             ],
           ),
           PageClockKind.countdown || PageClockKind.until => Row(
@@ -272,12 +274,14 @@ class _PageClockFieldsState extends State<PageClockFields> {
           physics: const NeverScrollableScrollPhysics(),
           children: [
             for (final design in PageClockDesign.values)
-              _DesignTile(
-                spec: spec.copyWith(design: design),
-                look: widget.look,
-                selected: spec.design == design,
-                onTap: () => widget.onChanged(spec.copyWith(design: design)),
-              ),
+              if (design != PageClockDesign.face ||
+                  spec.kind == PageClockKind.clock)
+                _DesignTile(
+                  spec: spec.copyWith(design: design),
+                  look: widget.look,
+                  selected: spec.design == design,
+                  onTap: () => widget.onChanged(spec.copyWith(design: design)),
+                ),
           ],
         ),
         if (spec.design != PageClockDesign.plain) ...[

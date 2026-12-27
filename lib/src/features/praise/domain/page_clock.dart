@@ -28,7 +28,10 @@ enum PageClockDesign {
   cards('cards', '숫자 카드', Color(0xFF1F2937)),
   bar('bar', '진행 막대', Color(0xFFFFB020)),
   ring('ring', '원형 링', Color(0xFFFFB020)),
-  dial('dial', '원판', Color(0xFFFF5A4F));
+  dial('dial', '원판', Color(0xFFFF5A4F)),
+
+  /// 1~12 숫자가 있는 바늘 시계. 시계에만 있다(타이머로 바꾸면 [dial]).
+  face('face', '숫자판', Color(0xFF1F2937));
 
   const PageClockDesign(this.json, this.label, this.defaultAccent);
 
@@ -37,7 +40,7 @@ enum PageClockDesign {
   final Color defaultAccent;
 
   /// 둥근 디자인은 상자 짧은 변이 지름이라 넓적한 상자에서는 작아진다.
-  bool get isRound => this == ring || this == dial;
+  bool get isRound => this == ring || this == dial || this == face;
 }
 
 /// 어느 순간의 시계·타이머: 보일 글 + 꾸밈이 쓰는 값.
@@ -84,6 +87,21 @@ class PageClockSpec {
 
   /// 꾸밈 색(판·카드·막대·링·초침). null 이면 디자인 기본색.
   final Color? accent;
+
+  /// 바늘 시계인지.
+  bool get isAnalog =>
+      kind == PageClockKind.clock &&
+      (design == PageClockDesign.dial || design == PageClockDesign.face);
+
+  /// 목록·상태 줄에 보일 이름.
+  String get label => isAnalog ? '아날로그 시계' : kind.label;
+
+  /// 이 종류에서 [design] 을 부르는 이름.
+  String get designLabel =>
+      design == PageClockDesign.dial && kind == PageClockKind.clock
+      ? '바늘 시계'
+      : design.label;
+
   Color get effectiveAccent => accent ?? design.defaultAccent;
 
   /// [accent] 는 지울 수 없다 — 디자인을 바꾸면([design]) 새 디자인 기본색으로 돌아간다.
@@ -95,17 +113,22 @@ class PageClockSpec {
     int? target,
     PageClockDesign? design,
     Color? accent,
-  }) => PageClockSpec(
-    kind: kind ?? this.kind,
-    showSeconds: showSeconds ?? this.showSeconds,
-    hour12: hour12 ?? this.hour12,
-    duration: (duration ?? this.duration).clamp(1, maxDuration),
-    target: (target ?? this.target).clamp(0, 24 * 60 - 1),
-    design: design ?? this.design,
-    accent:
-        accent ??
-        (design == null || design == this.design ? this.accent : null),
-  );
+  }) {
+    final nextKind = kind ?? this.kind;
+    var nextDesign = design ?? this.design;
+    if (nextDesign == PageClockDesign.face && nextKind != PageClockKind.clock) {
+      nextDesign = PageClockDesign.dial;
+    }
+    return PageClockSpec(
+      kind: nextKind,
+      showSeconds: showSeconds ?? this.showSeconds,
+      hour12: hour12 ?? this.hour12,
+      duration: (duration ?? this.duration).clamp(1, maxDuration),
+      target: (target ?? this.target).clamp(0, 24 * 60 - 1),
+      design: nextDesign,
+      accent: accent ?? (nextDesign == this.design ? this.accent : null),
+    );
+  }
 
   Map<String, dynamic> toJson() => {
     'clock': kind.json,

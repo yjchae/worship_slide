@@ -694,8 +694,8 @@ class PageInsertRow extends StatelessWidget {
   /// '표 ▾' 격자에서 고른 행·열 수.
   final void Function(int rows, int cols) onAddTable;
 
-  /// '시계 ▾' 에서 고른 종류.
-  final ValueChanged<PageClockKind> onAddClock;
+  /// '시계 ▾' 에서 고른 것(종류와 아날로그 여부만 쓴다).
+  final ValueChanged<PageClockSpec> onAddClock;
 
   /// 고른 요소 수(맞춤 메뉴 머리 — 1 이면 '슬라이드 기준').
   final int alignCount;
@@ -764,15 +764,21 @@ class PageInsertRow extends StatelessWidget {
           ),
           _ShapeMenuButton(cs: cs, onPick: onPickShape),
           _TableMenuButton(cs: cs, onPick: onAddTable),
-          _menuButton<PageClockKind>(
+          _menuButton<PageClockSpec>(
             cs: cs,
             icon: Icons.schedule_rounded,
             label: '시계',
             tooltip: '시계·타이머 추가 (관객 화면에서 흐릅니다)',
             header: '시계·타이머',
             items: [
-              for (final kind in PageClockKind.values)
-                (kind, pageClockIcon(kind), kind.label),
+              for (final (spec, label) in const [
+                (PageClockSpec(), '디지털 시계'),
+                (PageClockSpec(design: PageClockDesign.face), '아날로그 시계'),
+                (PageClockSpec(kind: PageClockKind.countdown), '카운트다운'),
+                (PageClockSpec(kind: PageClockKind.until), '시각까지 남은 시간'),
+                (PageClockSpec(kind: PageClockKind.countup), '스톱워치'),
+              ])
+                (spec, pageClockIcon(spec), label),
             ],
             onSelected: onAddClock,
           ),

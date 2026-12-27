@@ -209,6 +209,12 @@ class PageClockGlyphs {
       -math.cos(turn * math.pi * 2) * r * length,
     );
     final isClock = spec.kind == PageClockKind.clock;
+    final face = spec.design == PageClockDesign.face;
+    // 숫자판은 꾸밈 색이 판이라 초침은 늘 빨강.
+    final second = face
+        ? (Paint()..color = PageClockDesign.dial.defaultAccent)
+        : fill;
+    if (face) canvas.drawCircle(Offset.zero, r * 0.97, fill);
     if (!isClock && now.fraction > 0) {
       if (now.fraction >= 1) {
         canvas.drawCircle(Offset.zero, r * 0.78, fill);
@@ -226,11 +232,37 @@ class PageClockGlyphs {
     for (var i = 0; i < 12; i++) {
       canvas.drawLine(
         at(i / 12, 0.88),
-        at(i / 12, i % 3 == 0 ? 0.76 : 0.82),
+        at(
+          i / 12,
+          face
+              ? 0.87
+              : i % 3 == 0
+              ? 0.76
+              : 0.82,
+        ),
         line(ink, i % 3 == 0 ? 0.045 : 0.025),
       );
     }
     if (!isClock) return;
+    if (face) {
+      // 숫자 높이(글꼴 줄 높이) = 반지름의 0.27.
+      final k = r * 0.27 / height;
+      for (var n = 1; n <= 12; n++) {
+        final chars = '$n'.split('');
+        final width = chars.fold(0.0, (w, c) => w + (_advance[c] ?? 0));
+        final center = at(n / 12, 0.67);
+        canvas
+          ..save()
+          ..translate(center.dx, center.dy)
+          ..scale(k);
+        var x = -width / 2;
+        for (final c in chars) {
+          _paintGlyph(canvas, c, Offset(x, -height / 2));
+          x += _advance[c] ?? 0;
+        }
+        canvas.restore();
+      }
+    }
     final s = now.daySeconds;
     canvas
       ..drawLine(Offset.zero, at(s / 43200, 0.48), line(ink, 0.08))
@@ -239,10 +271,10 @@ class PageClockGlyphs {
       canvas.drawLine(
         at(s / 60 + 0.5, 0.15),
         at(s / 60, 0.76),
-        line(fill.color, 0.025),
+        line(second.color, 0.025),
       );
     }
-    canvas.drawCircle(Offset.zero, r * 0.06, fill);
+    canvas.drawCircle(Offset.zero, r * 0.06, second);
   }
 
   void _paintGlyph(Canvas canvas, String char, Offset at) {
@@ -369,7 +401,7 @@ class _PageClockFaceState extends State<PageClockFace> {
 
   @override
   Widget build(BuildContext context) => Semantics(
-    label: '${widget.element.spec.kind.label} ${_reading.text}',
+    label: '${widget.element.spec.label} ${_reading.text}',
     child: CustomPaint(
       size: Size.infinite,
       painter: _ClockPainter(_glyphs, _reading, widget.element),

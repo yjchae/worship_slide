@@ -265,6 +265,25 @@ void main() {
     expect(all.map((e) => e.id).toSet(), hasLength(4));
   });
 
+  test('아날로그 시계: 정사각형으로 넣고, 디지털·타이머와 섞여도 안 겹친다', () {
+    final a = newClock(const [], PageClockKind.clock, analog: true);
+    expect(a.spec.design, PageClockDesign.face);
+    expect(a.spec.label, '아날로그 시계');
+    expect(a.spec.showSeconds, isTrue);
+    expect(a.rect.height * 1080, closeTo(a.rect.width * 1920, 0.01));
+
+    final digital = newClock([a], PageClockKind.clock);
+    expect(digital.spec.design, PageClockDesign.plain);
+    final again = newClock([a], PageClockKind.clock, analog: true);
+    expect(again.rect.deflate(0.001).overlaps(a.rect.deflate(0.001)), isFalse);
+    expect(again.rect.right, lessThanOrEqualTo(1));
+
+    // 타이머에는 숫자판이 없다 — 남은 만큼 찬 원판으로.
+    final timer = newClock([a], PageClockKind.countdown);
+    expect(timer.spec.design, PageClockDesign.dial);
+    expect(PageClockSpec.fromJson(a.spec.toJson()), a.spec);
+  });
+
   test('둥근 디자인으로 바꾸면 납작한 상자를 키운다', () {
     final e = _clock(const PageClockSpec());
     final ring = withClockSpec(
@@ -354,9 +373,10 @@ void main() {
       for (final (i, design) in PageClockDesign.values.indexed) {
         for (final (j, base) in specs.indexed) {
           final spec = base.copyWith(design: design);
+          if (spec.design != design) continue; // 숫자판은 시계만
           final e = PageClockElement(
             id: '$i-$j',
-            rect: Rect.fromLTWH(0.02 + j * 0.33, 0.01 + i * 0.165, 0.3, 0.15),
+            rect: Rect.fromLTWH(0.02 + j * 0.33, 0.005 + i * 0.142, 0.3, 0.135),
             spec: spec,
             look: PageClockElement.defaultLook.copyWith(
               fontSize: 50,
