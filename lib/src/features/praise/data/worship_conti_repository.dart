@@ -222,6 +222,7 @@ class WorshipContiRepository {
             'bible_text': item.text,
             'bible_sub_text': item.subText,
             'bible_extra_text': item.extraText,
+            'bible_verse_range': item.verseRange,
           };
         } else if (item is ImageStagingItem) {
           row = {
@@ -479,6 +480,7 @@ class WorshipContiRepository {
             text: text,
             subText: row['bible_sub_text'] as String? ?? '',
             extraText: row['bible_extra_text'] as String? ?? '',
+            verseRange: row['bible_verse_range'] as String? ?? '',
           ),
         ));
       } else if (type == 'image') {

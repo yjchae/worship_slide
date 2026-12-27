@@ -469,19 +469,19 @@ class PythonBridge {
             'extra_lyrics': song.extraLyrics,
           },
           BibleStagingItem(
-            :final reference,
+            :final slideTitle,
             :final text,
             :final subText,
             :final extraText,
           ) =>
             {
               'type': 'bible',
-              'title': reference,
+              'title': slideTitle,
               'lyrics': text,
               'english_lyrics': subText,
               'extra_lyrics': extraText,
               ..._bibleLabels(
-                reference,
+                slideTitle,
                 subText,
                 extraText,
                 style,

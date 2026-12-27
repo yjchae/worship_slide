@@ -144,6 +144,34 @@ void main() {
     await settle(tester);
     expect(order(tester), ['나곡', '라곡', '가곡', '다곡']);
 
+    // 손잡이가 아니라 줄 글자를 잡아도 끌린다(고른 둘이 같이 맨 앞으로).
+    final from = tester.getCenter(inList('가곡'));
+    final first = tester.getRect(
+      find.ancestor(of: inList('나곡'), matching: find.byType(InkWell)).first,
+    );
+    final row = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
+    await row.moveTo(from + const Offset(0, -8));
+    await row.moveTo(Offset(first.center.dx, first.top + 4));
+    await tester.pump();
+    await row.up();
+    await settle(tester);
+    expect(order(tester), ['가곡', '다곡', '나곡', '라곡']);
+
+    // 누르다 몇 px 흔들린 것은 끌기가 아니라 클릭이다.
+    final wiggle = await tester.startGesture(
+      tester.getCenter(inList('나곡')),
+      kind: PointerDeviceKind.mouse,
+    );
+    await wiggle.moveBy(const Offset(2, 3));
+    await wiggle.up();
+    await settle(tester);
+    expect(
+      [for (final t in titles) selected(tester, t)],
+      [false, true, false, false],
+    );
+    await tapWith(tester, '가곡');
+    await tapWith(tester, '다곡', key: LogicalKeyboardKey.controlLeft);
+
     // Delete = 확인 뒤 고른 둘 삭제
     await tester.sendKeyEvent(LogicalKeyboardKey.delete);
     await settle(tester);

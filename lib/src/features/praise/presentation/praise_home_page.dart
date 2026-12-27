@@ -139,8 +139,11 @@ class _SlideInfo {
     this.pageFormat,
     this.formText = '',
     this.bibleHeader,
+    this.pageReference = '',
     this.clocks = const [],
   });
+  // 성경 페이지에 실제로 든 절의 참조. 제목([title])은 고른 범위 전체라 '제목' 찾기에서 같이 본다.
+  final String pageReference;
   // 슬라이드 편집 페이지의 이 단계에 보이는 시계·타이머.
   final List<PageClockEntry> clocks;
   final int stagingUid;
@@ -1265,7 +1268,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
             );
       final undo = _VoiceUndo.capture(this);
       setState(() {
-        final newItem = BibleStagingItem(
+        final newItem = item.copyWith(
           reference: switched.reference,
           text: switched.text,
           subText: sub,
@@ -1341,12 +1344,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       if (sub == item.subText && extra == item.extraText) continue;
       updated[entry.uid] = (
         item,
-        BibleStagingItem(
-          reference: item.reference,
-          text: item.text,
-          subText: sub,
-          extraText: extra,
-        ),
+        item.copyWith(subText: sub, extraText: extra),
       );
     }
     if (updated.isEmpty || !mounted) return;
@@ -1506,13 +1504,14 @@ class _PraiseHomePageState extends State<PraiseHomePage>
             mainText: item.text,
             englishText: item.subText,
             extraText: item.extraText,
-            title: item.reference,
+            title: item.slideTitle,
+            pageReference: item.reference,
             isBible: true,
             pageIndexInItem: 0,
             background: background,
             pageFormat: format?.forText(item.text),
             bibleHeader: bibleHeaderFor(
-              reference: item.reference,
+              reference: item.slideTitle,
               subText: item.subText,
               extraText: item.extraText,
               style: _style,
@@ -3093,8 +3092,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
 
       newItem = SongStagingItem(_songWithPages(song, pairs));
     } else if (item is BibleStagingItem) {
-      newItem = BibleStagingItem(
-        reference: item.reference,
+      newItem = item.copyWith(
         text: newMain,
         subText: newEnglish,
         extraText: newExtra,
@@ -3207,8 +3205,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
           extraLyrics: normalizeEditableLyrics(newExtra),
         ),
       ),
-      BibleStagingItem(:final reference) => BibleStagingItem(
-        reference: reference,
+      BibleStagingItem() => item.copyWith(
         text: newMain,
         subText: newSub,
         extraText: newExtra,
@@ -10199,125 +10196,134 @@ class _StagingPanel extends StatelessWidget {
       if (context.mounted) _openTranspose(context, chords!.uid, chords.song);
     }
 
-    return ContiSongLine(
-      number: row.number,
-      arrow: ContiSongArrow(
-        title: title,
-        count: uids.length,
-        expanded: row.expanded,
-        onToggle: () => onToggleSong(song),
-        focusNode: songFocusUid == row.uid ? songFocus : null,
-      ),
-      head: (narrow) => [
-        if (firstSong == null) _KindTag(_kindOf(first)!),
-        if (!narrow)
-          if (shown.length > 1)
-            const Padding(
-              padding: EdgeInsets.only(right: 6),
-              child: SongMixedChip(
-                '배경 섞임',
-                tooltip: '조각마다 배경이 달라요. 펼치면 볼 수 있어요',
-              ),
-            )
-          else if (shown.firstOrNull case final background?)
-            _BackgroundBadge(background: background),
-        _title(firstSong == null ? _nameOf(first.item) : title),
-        if (ordinal case (:final n, :final total))
-          _ordinal(cs, n, total, isSong: firstSong != null),
-        if (chords != null && !narrow)
-          if (mixedKey)
-            SongMixedChip(
-              '조 섞임',
-              tooltip: '조각마다 조가 달라요. 눌러서 하나로 맞출 수 있어요',
-              onTap: transpose,
-            )
-          else
-            // 어긋난 코드 수는 아래에서 조각을 합쳐 따로 보이므로 칩 자체에는 안 뜨게 한다.
-            ChordKeyChip(
-              song: chords.song.copyWith(
-                lyrics: stripChords(chords.song.chordLyrics!),
-              ),
-              onTap: transpose,
-            ),
-        if (hidden > 0 && !narrow) ChordCheckChip(count: hidden),
-        if (overflow > 0) _songOverflow(cs, overflow, narrow),
-      ],
-      preview: [
-        if (kinds.isNotEmpty) '${kinds.join('·')} 포함',
-        if (_previewOf(first) case final text when text.isNotEmpty) text,
-      ].join(' · '),
-      form: [
-        for (final e in songPieces)
-          if (_formSummary(e.song) case final text when text.isNotEmpty) text,
-      ].join('·'),
-      actions: [
-        if (songPieces.isNotEmpty)
-          (
-            minWidth: songLineNarrow,
-            button: onlySong != null
-                ? _editButton(
-                    '이 콘티에서만 내용 수정',
-                    () => onEditText(onlySong),
-                    _songIcon,
-                  )
-                : row.expanded
-                ? _editButton('아래 조각에서 수정하세요', null, _songIcon)
-                : _editButton('조각을 펼쳐 수정', () => onToggleSong(song), _songIcon),
-          ),
-        if (offeringUids.isNotEmpty)
-          (
-            minWidth: songLineWide,
-            button: _offeringButton(
-              cs,
-              isOffering,
-              '곡 전체를 헌금송으로 표시',
-              () => onSongOffering(song),
-              _songIcon,
-            ),
-          ),
-        if (backgroundUids.isNotEmpty)
-          (
-            minWidth: songLineWide,
-            button: _backgroundButton(
-              cs,
-              shown.any((b) => b != null),
-              shown.any((b) => b != null) ? '곡 전체 배경 수정' : '곡 전체 배경 바꾸기',
-              () => onSongBackground(song),
-              _songIcon,
-            ),
-          ),
-      ],
-      menu: [
-        (
-          label: row.expanded ? '조각 접기' : '조각 펼치기',
-          onTap: () => onToggleSong(song),
+    return ContiRowDraggable(
+      data: drag.data,
+      title: drag.title,
+      dragging: dragging,
+      child: ContiSongLine(
+        number: row.number,
+        arrow: ContiSongArrow(
+          title: title,
+          count: uids.length,
+          expanded: row.expanded,
+          onToggle: () => onToggleSong(song),
+          focusNode: songFocusUid == row.uid ? songFocus : null,
         ),
-        if (onlySong != null)
-          (label: '내용 수정', onTap: () => onEditText(onlySong)),
-        if (chords != null) (label: '조 바꾸기…', onTap: transpose),
-        if (offeringUids.isNotEmpty)
+        head: (narrow) => [
+          if (firstSong == null) _KindTag(_kindOf(first)!),
+          if (!narrow)
+            if (shown.length > 1)
+              const Padding(
+                padding: EdgeInsets.only(right: 6),
+                child: SongMixedChip(
+                  '배경 섞임',
+                  tooltip: '조각마다 배경이 달라요. 펼치면 볼 수 있어요',
+                ),
+              )
+            else if (shown.firstOrNull case final background?)
+              _BackgroundBadge(background: background),
+          _title(firstSong == null ? _nameOf(first.item) : title),
+          if (ordinal case (:final n, :final total))
+            _ordinal(cs, n, total, isSong: firstSong != null),
+          if (chords != null && !narrow)
+            if (mixedKey)
+              SongMixedChip(
+                '조 섞임',
+                tooltip: '조각마다 조가 달라요. 눌러서 하나로 맞출 수 있어요',
+                onTap: transpose,
+              )
+            else
+              // 어긋난 코드 수는 아래에서 조각을 합쳐 따로 보이므로 칩 자체에는 안 뜨게 한다.
+              ChordKeyChip(
+                song: chords.song.copyWith(
+                  lyrics: stripChords(chords.song.chordLyrics!),
+                ),
+                onTap: transpose,
+              ),
+          if (hidden > 0 && !narrow) ChordCheckChip(count: hidden),
+          if (overflow > 0) _songOverflow(cs, overflow, narrow),
+        ],
+        preview: [
+          if (kinds.isNotEmpty) '${kinds.join('·')} 포함',
+          if (_previewOf(first) case final text when text.isNotEmpty) text,
+        ].join(' · '),
+        form: [
+          for (final e in songPieces)
+            if (_formSummary(e.song) case final text when text.isNotEmpty) text,
+        ].join('·'),
+        actions: [
+          if (songPieces.isNotEmpty)
+            (
+              minWidth: songLineNarrow,
+              button: onlySong != null
+                  ? _editButton(
+                      '이 콘티에서만 내용 수정',
+                      () => onEditText(onlySong),
+                      _songIcon,
+                    )
+                  : row.expanded
+                  ? _editButton('아래 조각에서 수정하세요', null, _songIcon)
+                  : _editButton(
+                      '조각을 펼쳐 수정',
+                      () => onToggleSong(song),
+                      _songIcon,
+                    ),
+            ),
+          if (offeringUids.isNotEmpty)
+            (
+              minWidth: songLineWide,
+              button: _offeringButton(
+                cs,
+                isOffering,
+                '곡 전체를 헌금송으로 표시',
+                () => onSongOffering(song),
+                _songIcon,
+              ),
+            ),
+          if (backgroundUids.isNotEmpty)
+            (
+              minWidth: songLineWide,
+              button: _backgroundButton(
+                cs,
+                shown.any((b) => b != null),
+                shown.any((b) => b != null) ? '곡 전체 배경 수정' : '곡 전체 배경 바꾸기',
+                () => onSongBackground(song),
+                _songIcon,
+              ),
+            ),
+        ],
+        menu: [
           (
-            label: isOffering ? '헌금송 높낮이·디자인 수정' : '헌금송으로 표시',
-            onTap: () => onSongOffering(song),
+            label: row.expanded ? '조각 접기' : '조각 펼치기',
+            onTap: () => onToggleSong(song),
           ),
-        if (backgroundUids.isNotEmpty)
-          (label: '곡 전체 배경 바꾸기', onTap: () => onSongBackground(song)),
-        null,
-        (label: '묶음 풀기', onTap: () => onUnbindSong(song)),
-        (label: '곡 전체 제거', onTap: () => onRemove(uids.toSet())),
-      ],
-      close: _closeButton('곡 전체 제거', uids.toSet(), _songIcon),
-      handle: ContiDragHandle(
-        data: drag.data,
-        title: drag.title,
-        dragging: dragging,
+          if (onlySong != null)
+            (label: '내용 수정', onTap: () => onEditText(onlySong)),
+          if (chords != null) (label: '조 바꾸기…', onTap: transpose),
+          if (offeringUids.isNotEmpty)
+            (
+              label: isOffering ? '헌금송 높낮이·디자인 수정' : '헌금송으로 표시',
+              onTap: () => onSongOffering(song),
+            ),
+          if (backgroundUids.isNotEmpty)
+            (label: '곡 전체 배경 바꾸기', onTap: () => onSongBackground(song)),
+          null,
+          (label: '묶음 풀기', onTap: () => onUnbindSong(song)),
+          (label: '곡 전체 제거', onTap: () => onRemove(uids.toSet())),
+        ],
+        close: _closeButton('곡 전체 제거', uids.toSet(), _songIcon),
+        handle: ContiDragHandle(
+          data: drag.data,
+          title: drag.title,
+          dragging: dragging,
+        ),
+        selected: selectedUids.containsAll(uids),
+        flash: !row.expanded && uids.any(flashUids.contains),
+        onTap: () => onSelect(row),
+        semanticLabel:
+            '${row.number}번, $title, 조각 ${uids.length}개로 된 곡, '
+            '${row.expanded ? '펼침' : '접힘'}',
       ),
-      selected: selectedUids.containsAll(uids),
-      flash: !row.expanded && uids.any(flashUids.contains),
-      onTap: () => onSelect(row),
-      semanticLabel:
-          '${row.number}번, $title, 조각 ${uids.length}개로 된 곡, '
-          '${row.expanded ? '펼침' : '접힘'}',
     );
   }
 
@@ -10353,59 +10359,64 @@ class _StagingPanel extends StatelessWidget {
     final canTranspose = otherSong && song.hasChords;
     void transpose() => _openTranspose(context, uid, song!);
     final drag = _dragOf([uid], '$title $label', song: run);
-    return ContiSongLine(
-      head: (narrow) => [
-        Padding(
-          padding: const EdgeInsets.only(right: 6),
-          child: Tooltip(message: '이 곡 안에서 센 쪽 번호예요', child: _title(label)),
-        ),
-        if (kind != null) _KindTag(kind),
-        if (background != null && !narrow)
-          _BackgroundBadge(background: background),
-        if (name.isNotEmpty) _title(name),
-        if (canTranspose && !narrow)
-          ChordKeyChip(song: song, onTap: transpose)
-        else if (hidden > 0 && !narrow)
-          ChordCheckChip(count: hidden),
-        if (overflow > 0) _songOverflow(cs, overflow, narrow),
-      ],
-      preview: _previewOf(entry),
-      actions: _itemActions(cs, entry, _songIcon, piece: true),
-      menu: [
-        if (item is ImageStagingItem && !_isFreePage(entry)) ...[
-          if (item.sourcePath != null) ...[
-            (label: '원본 열어 수정', onTap: () => onOpenSource(uid)),
-            (label: '원본에서 다시 불러오기', onTap: () => onReloadSource(uid)),
-          ],
-        ] else
-          (label: '이 조각 내용 수정', onTap: () => onEditText(uid)),
-        if (canTranspose) (label: '조 바꾸기…', onTap: transpose),
-        if (_canOffer(entry))
-          (
-            label: background?.isOffering == true
-                ? '헌금송 높낮이·디자인 수정'
-                : '이 조각만 헌금송으로 표시',
-            onTap: () => onOffering(uid),
+    return ContiRowDraggable(
+      data: drag.data,
+      title: drag.title,
+      dragging: dragging,
+      child: ContiSongLine(
+        head: (narrow) => [
+          Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: Tooltip(message: '이 곡 안에서 센 쪽 번호예요', child: _title(label)),
           ),
-        (label: '이 조각만 배경 바꾸기', onTap: () => onEditBackground(uid)),
-        null,
-        (label: '이 조각만 제거', onTap: () => onRemove({uid})),
-      ],
-      close: _closeButton('이 조각만 제거', {uid}, _songIcon),
-      handle: ContiDragHandle(
-        data: drag.data,
-        title: drag.title,
-        dragging: dragging,
+          if (kind != null) _KindTag(kind),
+          if (background != null && !narrow)
+            _BackgroundBadge(background: background),
+          if (name.isNotEmpty) _title(name),
+          if (canTranspose && !narrow)
+            ChordKeyChip(song: song, onTap: transpose)
+          else if (hidden > 0 && !narrow)
+            ChordCheckChip(count: hidden),
+          if (overflow > 0) _songOverflow(cs, overflow, narrow),
+        ],
+        preview: _previewOf(entry),
+        actions: _itemActions(cs, entry, _songIcon, piece: true),
+        menu: [
+          if (item is ImageStagingItem && !_isFreePage(entry)) ...[
+            if (item.sourcePath != null) ...[
+              (label: '원본 열어 수정', onTap: () => onOpenSource(uid)),
+              (label: '원본에서 다시 불러오기', onTap: () => onReloadSource(uid)),
+            ],
+          ] else
+            (label: '이 조각 내용 수정', onTap: () => onEditText(uid)),
+          if (canTranspose) (label: '조 바꾸기…', onTap: transpose),
+          if (_canOffer(entry))
+            (
+              label: background?.isOffering == true
+                  ? '헌금송 높낮이·디자인 수정'
+                  : '이 조각만 헌금송으로 표시',
+              onTap: () => onOffering(uid),
+            ),
+          (label: '이 조각만 배경 바꾸기', onTap: () => onEditBackground(uid)),
+          null,
+          (label: '이 조각만 제거', onTap: () => onRemove({uid})),
+        ],
+        close: _closeButton('이 조각만 제거', {uid}, _songIcon),
+        handle: ContiDragHandle(
+          data: drag.data,
+          title: drag.title,
+          dragging: dragging,
+        ),
+        selected: selectedUids.contains(uid),
+        flash: flashUids.contains(uid),
+        onTap: () => onSelect(row),
+        semanticLabel: [
+          '$title 조각 ${row.index - run.start + 1}',
+          label,
+          ?kind,
+          if (name.isNotEmpty) name,
+        ].join(', '),
       ),
-      selected: selectedUids.contains(uid),
-      flash: flashUids.contains(uid),
-      onTap: () => onSelect(row),
-      semanticLabel: [
-        '$title 조각 ${row.index - run.start + 1}',
-        label,
-        ?kind,
-        if (name.isNotEmpty) name,
-      ].join(', '),
     );
   }
 
@@ -10690,141 +10701,148 @@ class _StagingPanel extends StatelessWidget {
                               rejectOf(data, rowIndex, zone),
                           onDrop: (data, zone) =>
                               onRowDrop(data, rowIndex, zone),
-                          child: Material(
-                            color: isSelected
-                                ? cs.secondaryContainer
-                                : flashUids.contains(entry.uid)
-                                ? cs.primary.withValues(alpha: 0.14)
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(
-                              AppRadius.control,
-                            ),
-                            child: InkWell(
+                          child: ContiRowDraggable(
+                            data: drag.data,
+                            title: drag.title,
+                            dragging: dragging,
+                            child: Material(
+                              color: isSelected
+                                  ? cs.secondaryContainer
+                                  : flashUids.contains(entry.uid)
+                                  ? cs.primary.withValues(alpha: 0.14)
+                                  : Colors.transparent,
                               borderRadius: BorderRadius.circular(
                                 AppRadius.control,
                               ),
-                              focusNode: songFocusUid == entry.uid
-                                  ? songFocus
-                                  : null,
-                              onTap: () => onSelect(row),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 4,
-                                  vertical: 6,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.control,
                                 ),
-                                child: Row(
-                                  children: [
-                                    SizedBox(
-                                      width: 28,
-                                      child: Center(
-                                        child: Text(
-                                          '${row.number}',
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w600,
-                                            color: cs.onSurfaceVariant,
-                                            fontFeatures: const [
-                                              FontFeature.tabularFigures(),
-                                            ],
+                                focusNode: songFocusUid == entry.uid
+                                    ? songFocus
+                                    : null,
+                                onTap: () => onSelect(row),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 6,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      SizedBox(
+                                        width: 28,
+                                        child: Center(
+                                          child: Text(
+                                            '${row.number}',
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                              color: cs.onSurfaceVariant,
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
                                           ),
                                         ),
                                       ),
-                                    ),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              if (kind != null) _KindTag(kind),
-                                              // 편집 페이지는 늘 배경을 갖고 있어 표시가 뜻이 없다.
-                                              if (background != null &&
-                                                  !isFreePage)
-                                                _BackgroundBadge(
-                                                  background: background,
-                                                ),
-                                              Flexible(
-                                                child: Text(
-                                                  _nameOf(item),
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                    fontSize: 13,
-                                                    fontWeight: FontWeight.w500,
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Row(
+                                              children: [
+                                                if (kind != null)
+                                                  _KindTag(kind),
+                                                // 편집 페이지는 늘 배경을 갖고 있어 표시가 뜻이 없다.
+                                                if (background != null &&
+                                                    !isFreePage)
+                                                  _BackgroundBadge(
+                                                    background: background,
+                                                  ),
+                                                Flexible(
+                                                  child: Text(
+                                                    _nameOf(item),
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: const TextStyle(
+                                                      fontSize: 13,
+                                                      fontWeight:
+                                                          FontWeight.w500,
+                                                    ),
                                                   ),
                                                 ),
-                                              ),
-                                              if (ordinals[index] case (
-                                                :final n,
-                                                :final total,
-                                              ))
-                                                _ordinal(
-                                                  cs,
-                                                  n,
-                                                  total,
-                                                  isSong:
-                                                      item is SongStagingItem,
-                                                ),
-                                              if (item is SongStagingItem &&
-                                                  item.song.hasChords)
-                                                ChordKeyChip(
-                                                  song: item.song,
-                                                  onTap: () => _openTranspose(
-                                                    context,
-                                                    entry.uid,
-                                                    item.song,
+                                                if (ordinals[index] case (
+                                                  :final n,
+                                                  :final total,
+                                                ))
+                                                  _ordinal(
+                                                    cs,
+                                                    n,
+                                                    total,
+                                                    isSong:
+                                                        item is SongStagingItem,
                                                   ),
+                                                if (item is SongStagingItem &&
+                                                    item.song.hasChords)
+                                                  ChordKeyChip(
+                                                    song: item.song,
+                                                    onTap: () => _openTranspose(
+                                                      context,
+                                                      entry.uid,
+                                                      item.song,
+                                                    ),
+                                                  ),
+                                                if (overflowCounts[entry.uid]
+                                                    case final count?)
+                                                  _overflowChip(count),
+                                              ],
+                                            ),
+                                            if (previewText.isNotEmpty)
+                                              Text(
+                                                previewText,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  color: cs.onSurfaceVariant,
                                                 ),
-                                              if (overflowCounts[entry.uid]
-                                                  case final count?)
-                                                _overflowChip(count),
-                                            ],
-                                          ),
-                                          if (previewText.isNotEmpty)
-                                            Text(
-                                              previewText,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                color: cs.onSurfaceVariant,
                                               ),
-                                            ),
-                                          // 송폼 요약 `Intro·V1·C ×2` — 보일 라벨이 없으면 줄도 없다.
-                                          if (item is SongStagingItem &&
-                                              _formSummary(
-                                                item.song,
-                                              ).isNotEmpty)
-                                            Text(
-                                              _formSummary(item.song),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 12,
-                                                color: cs.onSurfaceVariant,
+                                            // 송폼 요약 `Intro·V1·C ×2` — 보일 라벨이 없으면 줄도 없다.
+                                            if (item is SongStagingItem &&
+                                                _formSummary(
+                                                  item.song,
+                                                ).isNotEmpty)
+                                              Text(
+                                                _formSummary(item.song),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  color: cs.onSurfaceVariant,
+                                                ),
                                               ),
-                                            ),
-                                        ],
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                                    for (final a in _itemActions(
-                                      cs,
-                                      entry,
-                                      compactIcon,
-                                    ))
-                                      a.button,
-                                    const SizedBox(width: 4),
-                                    _closeButton('제거', {
-                                      entry.uid,
-                                    }, compactIcon),
-                                    ContiDragHandle(
-                                      data: drag.data,
-                                      title: drag.title,
-                                      dragging: dragging,
-                                    ),
-                                  ],
+                                      for (final a in _itemActions(
+                                        cs,
+                                        entry,
+                                        compactIcon,
+                                      ))
+                                        a.button,
+                                      const SizedBox(width: 4),
+                                      _closeButton('제거', {
+                                        entry.uid,
+                                      }, compactIcon),
+                                      ContiDragHandle(
+                                        data: drag.data,
+                                        title: drag.title,
+                                        dragging: dragging,
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -11310,6 +11328,7 @@ Future<List<BibleStagingItem>> _bibleItemsFor({
         text: page.map((v) => '${v.verse}. ${v.text}').join('\n'),
         subText: versesText(page, subTextsByChapter[key]),
         extraText: versesText(page, extraTextsByChapter[key]),
+        verseRange: bibleVerseRange(page, verses),
       ),
     );
   }
@@ -14110,14 +14129,14 @@ class _PreviewBox extends StatelessWidget {
         isBible = false;
       case BibleStagingItem(
         :final text,
-        :final reference,
+        :final slideTitle,
         :final subText,
         :final extraText,
       ):
         sampleText = text;
         sampleEnglishText = subText;
         sampleExtraText = extraText;
-        titleText = reference;
+        titleText = slideTitle;
         isBible = true;
       case BlankStagingItem(
         :final mainText,
@@ -14162,7 +14181,7 @@ class _PreviewBox extends StatelessWidget {
               clocks: clocks,
               bibleHeader: switch (previewItem) {
                 final BibleStagingItem b => bibleHeaderFor(
-                  reference: b.reference,
+                  reference: b.slideTitle,
                   subText: b.subText,
                   extraText: b.extraText,
                   style: style,
@@ -17175,7 +17194,9 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
       return switch (_view.searchScope) {
         // 한 곡의 여러 페이지 중 첫 페이지만 결과로 친다.
         SlideSearchScope.title =>
-          slide.pageIndexInItem == 0 && norm(slide.title ?? '').contains(q),
+          slide.pageIndexInItem == 0 &&
+              (norm(slide.title ?? '').contains(q) ||
+                  norm(slide.pageReference).contains(q)),
         SlideSearchScope.lyrics => norm(
           '${slide.mainText} ${slide.englishText} ${slide.extraText}',
         ).contains(q),

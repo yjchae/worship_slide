@@ -145,6 +145,32 @@ List<List<BibleVerse>> bibleVersePages(List<BibleVerse> verses, int perPage) {
   return pages;
 }
 
+/// 절 번호를 `1-10`, `9,11`, 섞이면 `1-3,5` 로 줄여 쓴다(정렬·중복 제거). [dash] = 이어진 절 사이 기호.
+String compactVerses(List<int> verses, {String dash = '-'}) {
+  final sorted = verses.toSet().toList()..sort();
+  final parts = <String>[];
+  for (var i = 0; i < sorted.length; i++) {
+    var j = i;
+    while (j + 1 < sorted.length && sorted[j + 1] == sorted[j] + 1) {
+      j++;
+    }
+    parts.add(i == j ? '${sorted[i]}' : '${sorted[i]}$dash${sorted[j]}');
+    i = j;
+  }
+  return parts.join(',');
+}
+
+/// 한 번에 고른 [selected] 중 [page] 와 같은 책·장의 절 전체(`1-10`). 발표 제목에 쓴다.
+/// 한 페이지에 다 들어가면 참조와 같으므로 ''.
+String bibleVerseRange(List<BibleVerse> page, List<BibleVerse> selected) {
+  final first = page.first;
+  final range = compactVerses([
+    for (final v in selected)
+      if (v.bookName == first.bookName && v.chapter == first.chapter) v.verse,
+  ]);
+  return range == compactVerses([for (final v in page) v.verse]) ? '' : range;
+}
+
 /// 다른 역본(보조·추가 역본) 본문을 [page] 의 절 순서대로 `절. 본문` 줄로 잇는다.
 /// 그 역본에 없는 절은 뺀다. [texts] 가 null(역본을 안 골랐거나 못 찾음)이면 빈 문자열.
 String versesText(List<BibleVerse> page, Map<int, String>? texts) =>
@@ -181,17 +207,16 @@ BibleReference? parseBibleReference(String reference, List<String> versions) {
   final match = RegExp(r'^(.+) (\d+):([\d,-]+)$').firstMatch(rest);
   if (match == null) return null;
   final verseStr = match.group(3)!;
-  final List<int> verses;
-  final range = RegExp(r'^(\d+)-(\d+)$').firstMatch(verseStr);
-  if (range != null) {
+  final verses = <int>[];
+  for (final part in verseStr.split(',')) {
+    final range = RegExp(r'^(\d+)(?:-(\d+))?$').firstMatch(part);
+    if (range == null) return null;
     final from = int.parse(range.group(1)!);
-    final to = int.parse(range.group(2)!);
+    final to = int.parse(range.group(2) ?? range.group(1)!);
     if (to < from) return null;
-    verses = [for (var v = from; v <= to; v++) v];
-  } else {
-    final parts = verseStr.split(',').map(int.tryParse).toList();
-    if (parts.any((v) => v == null)) return null;
-    verses = parts.cast<int>();
+    for (var v = from; v <= to; v++) {
+      verses.add(v);
+    }
   }
   return (
     version: version,
@@ -229,18 +254,7 @@ String buildBibleReference(
 String bibleDisplayTitle(String book, int chapter, List<int> verses) {
   book = composeHangul(book);
   final korean = RegExp('[가-힣]').hasMatch(book);
-  final sorted = verses.toSet().toList()..sort();
-  final dash = korean ? '~' : '-';
-  final parts = <String>[];
-  for (var i = 0; i < sorted.length; i++) {
-    var j = i;
-    while (j + 1 < sorted.length && sorted[j + 1] == sorted[j] + 1) {
-      j++;
-    }
-    parts.add(i == j ? '${sorted[i]}' : '${sorted[i]}$dash${sorted[j]}');
-    i = j;
-  }
-  final verseStr = parts.join(',');
+  final verseStr = compactVerses(verses, dash: korean ? '~' : '-');
   if (!korean) {
     return verseStr.isEmpty ? '$book $chapter' : '$book $chapter:$verseStr';
   }
