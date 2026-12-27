@@ -25,6 +25,7 @@ flutter test test/song_search_test.dart  # 찬양 검색(searchSongs) 띄어쓰�
 flutter test test/bible_line_spacing_test.dart # 성경 줄 간격(bible_line_spacing) 저장·미리보기 줄 높이·넘침 + 찬양 낱말 단위 줄바꿈
 flutter test test/song_line_spacing_test.dart # 찬양 줄 간격(song_line_spacing)·언어 간격(song_block_gap): 저장·미리보기 틈·넘침
 flutter test test/bible_panel_layout_test.dart test/bible_display_title_test.dart # 성경 '역본 나란히': 넘침·제목 크기·절 사이 틈·굵기·제목·보조·추가 색·리본 제목 크기·색 칸·보조 색 칸 + 제목(`이사야 19장 1~2절`·시편 `편`·`Isaiah 19:1-2`)·bible_layout/bible_accent_color JSON·PPTX payload 이름표
+flutter test test/bible_verse_range_test.dart # 나눠 담은 성경 제목 = 고른 절 전체: 범위 계산·PPTX 제목·저장 왕복
 flutter test test/bible_voice_parse_test.dart # 성경 음성 검색: 말 → 역본·책·장·절 (한글 수사·범위·이어 말하기·SRGS 문법)
 flutter test test/move_pages_test.dart # 발표 보기 페이지 옮기기·나누기
 flutter test test/conti_text_parse_test.dart # 콘티 한번에 넣기: 콘티 글 → 번호·제목·조·(or 곡) + 곡 찾기
@@ -446,6 +447,9 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
   절 사이 틈 = 그 블록 글자 크기 × 0.4(둘째 절부터·번호 있는 줄만, PPTX `spcBef`). 굵기: 제목·본문·절 번호는 보통(w400), 역본 이름표만 굵게(미리보기·발표 w600, PPTX bold).
   리본 성경 탭: '레이아웃' 묶음 = 모양·강조색(panel 일 때만). 제목 크기·색은 따로 칸을 두지 않고 **'제목' 묶음의 크기 칸·색 칸 하나씩**이 panel 이면 `biblePanelTitleFontSize`(16~120)·`effectiveBiblePanelTitleColor`(바꾸면 `biblePanelTitleTextColor`)를, classic 이면 `bibleTitleFontSize`(8~28)·`bibleTitleTextColor` 를 보이고 바꾼다(panel 제목은 표시 스위치와 무관하게 늘 보여 두 칸은 안 잠근다. 한 번 바꾼 panel 제목 색을 '본문 색 따르기'로 되돌리는 칸은 없다). 본문 '색상' 줄의 보조·추가 칸도 같은 방식 — panel 이면 `effectiveBiblePanelSub/ExtraColor` 를 보이고 `biblePanelSub/ExtraTextColor` 를 바꾸며, classic 이면 찬양 공통 `englishTextColor`·`extraTextColor`(칸을 새로 만들지 않는다). panel 에서 '제목' 묶음의 나머지(표시·위치·미세 조정)와 본문 위치·정렬은 흐리게 잠근다(한 번만 흐림, 안내 '역본 나란히에서는 제목 크기·색만 바꿀 수 있습니다.').
 - **발표 보기 성경 본문 역본 바꾸기** (기획 `planning/conti-tree-dnd-version/`, A 단계): 현재 슬라이드가 성경 페이지(자동 여백 제외)일 때만 머리줄 '역본 ○○ ▾' 칩이 나온다. 고르면 `_changeBibleVersion` 이 그 항목의 참조 앞 역본·본문을 새 역본 같은 장으로 다시 만들고(`switchBibleVersion`, `bible_text_search.dart` 순수 함수 — 그 역본에 없는 절은 참조에서 빼고 알림, 하나도 없으면 안 바꿈), 보조·추가 칸은 **전역** `bibleSubVersion`/`bibleExtraVersion` 기준으로 다시 읽는다(새 주 역본과 같으면 비고, 되돌리면 다시 찬다). uid·배경·메모·그룹·위치는 그대로, 보던 슬라이드는 슬라이드 키로 다시 찾고 `_sendCurrentSlide` 로 관객 화면에 반영. 66권이 아닌 역본은 메뉴에서 비활성(`_bibleBookCounts`). 손으로 고친 본문은 구별할 수 없어 확인창 대신 스낵바 '되돌리기'·⌘/Ctrl+Z 로 돌린다 — `_moveUndo`/`_undoSeq` 스택을 같이 써서(직전 1회, 그 사이 콘티가 바뀌었으면 되돌리지 않고 알림) 엉뚱한 삭제·옮기기가 먼저 돌아가지 않는다. 항목 스냅샷이 바뀔 뿐이라 저장·`.wsconti`·PPTX 는 그대로. 읽는 사이 항목이 고쳐졌으면 덮지 않는다. `test/bible_version_switch_test.dart`
+- **나눠 담은 성경 제목 = 고른 절 전체**: 한 번에 고른 절을 여러 페이지로 나눠 담으면(검색 담기·끌기·음성, `_bibleItemsFor`) 모든 페이지 제목이 `창세기 1:1-10` 처럼 전체를 보인다.
+  `BibleStagingItem.verseRange`(`1-10`, 같은 책·장끼리 `bibleVerseRange`, 한 페이지면 '')를 따로 두고 `slideTitle` 이 참조의 절 자리만 바꿔 만든다 — `reference` 는 늘 그 페이지 절이라 역본 바꾸기·콘티 목록은 그대로다.
+  발표·미리보기·panel 제목·PPTX·OBS·싱어는 `slideTitle`. DB `worship_conti_items.bible_verse_range`(스키마 20 그대로, `ensureBibleVerseRangeColumn`). 옛 콘티는 예전 제목 그대로. 성경 항목을 고칠 때는 `copyWith` 를 쓴다(범위 유지). `test/bible_verse_range_test.dart`
 - **성경 음성 검색** (기획 `planning/bible-voice-search/plan.md`): 발표 보기 툴바의 말하는 사람 아이콘. 켜 두면 계속 듣고
   "다니엘 3장 1절에서 10절"·"시편 107편 5절"·"17절"(앞 책·장 이어 말하기)을 들으면 그 구절 페이지를 **현재 페이지 바로 뒤**에 넣는다
   (붙여 넣기와 같은 `_insertItemsAfterSlide`, 관객 화면은 그대로 — 상태 줄 '바로 띄우기'·'되돌리기'). 발표 보기 탭을 떠나면 끈다.
@@ -509,6 +513,7 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
     불변식 = 한 그룹의 항목은 목록에서 이어진다 — 끌어 넣기·빼기·그룹째 이동은 목록을 실제로 재배치한다. 중첩 없음(1단계). 순수 함수는 `domain/conti_tree.dart`
     (`contiRows` 행 계산, `resolveDrop` 놓을 자리, `moveItemTo`·`moveGroupTo`·`groupStepIndex`·`createGroupWith`·`ungroup`·`renameGroup`·`uniqueGroupName`·`validGroupAt`), 목록 위젯은 `conti_tree_widgets.dart`
     (`ContiTreeList` = 스크롤 + 가장자리 자동 스크롤 + 목록 아래 빈 자리 '맨 끝에 놓기', `ContiGroupHeader`, `ContiDragHandle`, `EdgeAutoScroll`) — `ReorderableListView` 는 걷어 냈다.
+    - 끌기: 행 전체(`ContiRowDraggable`, 마우스·펜, 6px 넘게 움직여야 끌기 — 살짝 흔들린 클릭은 고르기). 손가락은 목록 스크롤이라 손잡이(`ContiDragHandle`)로만 끈다.
     - 행: 그룹 머리줄(▸/▾·폴더 아이콘·이름·항목 수 배지·⋯ 메뉴) + 소속 항목은 들여쓰고 세로 가이드선. 그룹 밖 항목은 그대로. 번호는 접어도 전체 번호를 유지한다.
     - 그룹 식별 = (이름, 구간 시작 uid)(`groupKey`, `ContiGroupRun.startUid`). 옛 콘티에서 떨어진 같은 이름은 별개 그룹이고 이름 바꾸기·풀기·삭제도 그 구간만 건드린다. 만들기·이름 바꾸기는 이미 있는 이름이면 거절한다.
       뒤에 붙이기(`_appendConti`)는 이미 있는 이름과 겹치는 붙은 그룹에 ' (2)' 를 달아 한 그룹으로 합쳐지지 않게 한다.

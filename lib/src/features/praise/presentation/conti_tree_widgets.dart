@@ -264,6 +264,97 @@ Widget _dragFeedback(ColorScheme cs, Widget child) => Transform.translate(
   ),
 );
 
+/// 행 전체를 끌 수 있게 감싼다(마우스·펜). 6px 넘게 움직여야 끌기라 클릭으로 고르기·버튼은 그대로다.
+/// 손가락으로는 목록 스크롤이 먼저라 손잡이([ContiDragHandle])로만 끈다.
+class ContiRowDraggable extends StatelessWidget {
+  const ContiRowDraggable({
+    super.key,
+    required this.data,
+    required this.title,
+    required this.dragging,
+    required this.child,
+  });
+
+  final ContiRowDrag data;
+  final String title;
+  final ValueNotifier<bool> dragging;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => _RowDraggable(
+    data: data,
+    dragAnchorStrategy: pointerDragAnchorStrategy,
+    feedback: _titleFeedback(Theme.of(context).colorScheme, title),
+    onDragStarted: () => dragging.value = true,
+    onDragEnd: (_) => dragging.value = false,
+    child: child,
+  );
+}
+
+class _RowDraggable extends Draggable<ContiRowDrag> {
+  const _RowDraggable({
+    required super.data,
+    required super.dragAnchorStrategy,
+    required super.feedback,
+    required super.onDragStarted,
+    required super.onDragEnd,
+    required super.child,
+  });
+
+  @override
+  MultiDragGestureRecognizer createRecognizer(
+    GestureMultiDragStartCallback onStart,
+  ) => _RowDragRecognizer()..onStart = onStart;
+}
+
+/// 기본 Draggable 은 마우스가 1px 만 움직여도 끌기로 봐서, 줄을 누르다 살짝 흔들리면 고르기가 안 된다.
+class _RowDragRecognizer extends MultiDragGestureRecognizer {
+  _RowDragRecognizer()
+    : super(
+        debugOwner: null,
+        supportedDevices: const {
+          PointerDeviceKind.mouse,
+          PointerDeviceKind.stylus,
+          PointerDeviceKind.invertedStylus,
+        },
+        allowedButtonsFilter: (buttons) => buttons == kPrimaryButton,
+      );
+
+  @override
+  MultiDragPointerState createNewPointerState(PointerDownEvent event) =>
+      _RowDragPointer(event.position, event.kind, gestureSettings);
+
+  @override
+  String get debugDescription => 'conti row drag';
+}
+
+class _RowDragPointer extends MultiDragPointerState {
+  _RowDragPointer(super.initialPosition, super.kind, super.gestureSettings);
+
+  static const _slop = 6.0;
+
+  @override
+  void checkForResolutionAfterMove() {
+    if (pendingDelta!.distance > _slop) {
+      resolve(GestureDisposition.accepted);
+    }
+  }
+
+  @override
+  void accepted(GestureMultiDragStartCallback starter) =>
+      starter(initialPosition);
+}
+
+Widget _titleFeedback(ColorScheme cs, String title) => _dragFeedback(
+  cs,
+  Text(
+    title,
+    maxLines: 1,
+    overflow: TextOverflow.ellipsis,
+    style: const TextStyle(fontSize: 13),
+  ),
+);
+
 /// 항목 행 끝의 끌기 손잡이. 끄는 동안 목록 가장자리 자동 스크롤이 켜진다([dragging]).
 class ContiDragHandle extends StatelessWidget {
   const ContiDragHandle({
@@ -283,15 +374,7 @@ class ContiDragHandle extends StatelessWidget {
     return Draggable<ContiRowDrag>(
       data: data,
       dragAnchorStrategy: pointerDragAnchorStrategy,
-      feedback: _dragFeedback(
-        cs,
-        Text(
-          title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 13),
-        ),
-      ),
+      feedback: _titleFeedback(cs, title),
       onDragStarted: () => dragging.value = true,
       onDragEnd: (_) => dragging.value = false,
       child: MouseRegion(

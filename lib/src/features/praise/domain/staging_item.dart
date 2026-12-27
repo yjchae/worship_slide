@@ -25,10 +25,33 @@ class BibleStagingItem extends StagingItem {
     required this.text,
     this.subText = '',
     this.extraText = '',
+    this.verseRange = '',
   });
 
+  /// 이 페이지의 절만 가리키는 참조(`개역개정 창세기 1:1-2`). 역본 바꾸기가 다시 푸는 값이다.
   final String reference;
   final String text;
+
+  /// 여러 페이지로 나눠 담았을 때 함께 고른 절 전체(`1-10`). 한 페이지뿐이거나 옛 콘티면 ''.
+  final String verseRange;
+
+  /// 발표 화면·PPTX 제목. 나눠 담았으면 모든 페이지가 고른 범위 전체를 보인다(`개역개정 창세기 1:1-10`).
+  String get slideTitle => verseRange.isEmpty
+      ? reference
+      : reference.replaceFirst(RegExp(r':[\d,-]+$'), ':$verseRange');
+
+  BibleStagingItem copyWith({
+    String? reference,
+    String? text,
+    String? subText,
+    String? extraText,
+  }) => BibleStagingItem(
+    reference: reference ?? this.reference,
+    text: text ?? this.text,
+    subText: subText ?? this.subText,
+    extraText: extraText ?? this.extraText,
+    verseRange: verseRange,
+  );
 
   /// 보조 역본 본문. 담을 때 확정되어 스냅샷처럼 남는다 (곡 가사와 같은 방식).
   final String subText;
