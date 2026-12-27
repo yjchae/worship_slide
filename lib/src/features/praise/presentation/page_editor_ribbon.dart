@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../domain/page_clock.dart';
 import '../domain/page_element.dart';
 import '../domain/shape_geometry.dart';
 import 'page_canvas.dart';
+import 'page_clock_fields.dart';
 import 'page_rich_text.dart';
 import 'style_fields.dart';
 
@@ -669,6 +671,7 @@ class PageInsertRow extends StatelessWidget {
     required this.onAddText,
     required this.onPickShape,
     required this.onAddTable,
+    required this.onAddClock,
     this.alignCount = 0,
     this.onAlign,
     this.onDuplicate,
@@ -690,6 +693,9 @@ class PageInsertRow extends StatelessWidget {
 
   /// '표 ▾' 격자에서 고른 행·열 수.
   final void Function(int rows, int cols) onAddTable;
+
+  /// '시계 ▾' 에서 고른 종류.
+  final ValueChanged<PageClockKind> onAddClock;
 
   /// 고른 요소 수(맞춤 메뉴 머리 — 1 이면 '슬라이드 기준').
   final int alignCount;
@@ -758,6 +764,18 @@ class PageInsertRow extends StatelessWidget {
           ),
           _ShapeMenuButton(cs: cs, onPick: onPickShape),
           _TableMenuButton(cs: cs, onPick: onAddTable),
+          _menuButton<PageClockKind>(
+            cs: cs,
+            icon: Icons.schedule_rounded,
+            label: '시계',
+            tooltip: '시계·타이머 추가 (관객 화면에서 흐릅니다)',
+            header: '시계·타이머',
+            items: [
+              for (final kind in PageClockKind.values)
+                (kind, pageClockIcon(kind), kind.label),
+            ],
+            onSelected: onAddClock,
+          ),
         ]),
         _divider(cs),
         group('편집', [

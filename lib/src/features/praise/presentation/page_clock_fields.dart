@@ -1,0 +1,298 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../domain/page_clock.dart';
+import '../domain/page_element.dart';
+import 'page_clock_view.dart';
+import 'style_fields.dart';
+
+/// 종류마다의 아이콘(리본 메뉴·요소 목록 공용).
+IconData pageClockIcon(PageClockKind kind) => switch (kind) {
+  PageClockKind.clock => Icons.schedule_rounded,
+  PageClockKind.countdown => Icons.hourglass_bottom_rounded,
+  PageClockKind.until => Icons.event_available_outlined,
+  PageClockKind.countup => Icons.timer_outlined,
+};
+
+/// 편집 창 오른쪽 패널의 시계·타이머 설정: 종류 + 종류마다 다른 칸.
+/// 숫자는 Enter 나 바깥을 누를 때 한 번에 바뀐다(되돌리기 한 번).
+class PageClockFields extends StatefulWidget {
+  const PageClockFields({
+    super.key,
+    required this.spec,
+    required this.look,
+    required this.onChanged,
+  });
+
+  final PageClockSpec spec;
+
+  /// 글자 모양(디자인 견본이 같은 글꼴·색으로 보인다).
+  final PageTextElement look;
+  final ValueChanged<PageClockSpec> onChanged;
+
+  @override
+  State<PageClockFields> createState() => _PageClockFieldsState();
+}
+
+const _accents = [
+  Color(0xFF1F2937),
+  Color(0xFF000000),
+  Color(0xFFFFFFFF),
+  Color(0xFFFFB020),
+  Color(0xFFFF5A4F),
+  Color(0xFF22C55E),
+  Color(0xFF38BDF8),
+  Color(0xFF6366F1),
+];
+
+/// 디자인 견본 한 칸(고른 글꼴·색으로 실제 모습).
+class _DesignTile extends StatelessWidget {
+  const _DesignTile({
+    required this.spec,
+    required this.look,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final PageClockSpec spec;
+  final PageTextElement look;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    // 흰 글자도 검은 글자도 보이게 글자 색과 반대 밝기 바탕.
+    final dark = look.color.computeLuminance() > 0.4;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '디자인: ${spec.design.label}',
+      excludeSemantics: true,
+      child: InkWell(
+        key: ValueKey('clock-design-${spec.design.json}'),
+        borderRadius: BorderRadius.circular(8),
+        onTap: onTap,
+        child: Column(
+          children: [
+            Expanded(
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: dark ? const Color(0xFF475569) : Colors.white,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: selected ? cs.primary : cs.outlineVariant,
+                    width: selected ? 2 : 1,
+                  ),
+                ),
+                child: PageClockFace(
+                  element: PageClockElement(
+                    id: '',
+                    rect: const Rect.fromLTWH(0, 0, 1, 1),
+                    spec: spec,
+                    look: look.copyWith(fontSize: 18, align: TextAlign.center),
+                  ),
+                  fontScale: 1,
+                ),
+              ),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              spec.design.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                color: selected ? cs.primary : cs.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PageClockFieldsState extends State<PageClockFields> {
+  final _major = TextEditingController();
+  final _minor = TextEditingController();
+  final _majorFocus = FocusNode();
+  final _minorFocus = FocusNode();
+
+  bool get _isUntil => widget.spec.kind == PageClockKind.until;
+
+  /// 카운트다운은 (분, 초), 시각까지는 (시, 분).
+  int get _total => _isUntil ? widget.spec.target : widget.spec.duration;
+
+  @override
+  void initState() {
+    super.initState();
+    _sync();
+    for (final focus in [_majorFocus, _minorFocus]) {
+      focus.addListener(() {
+        if (!focus.hasFocus) _submit();
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(PageClockFields old) {
+    super.didUpdateWidget(old);
+    if (old.spec != widget.spec) _sync();
+  }
+
+  @override
+  void dispose() {
+    _major.dispose();
+    _minor.dispose();
+    _majorFocus.dispose();
+    _minorFocus.dispose();
+    super.dispose();
+  }
+
+  void _sync() {
+    if (!_majorFocus.hasFocus) _major.text = '${_total ~/ 60}';
+    if (!_minorFocus.hasFocus) {
+      _minor.text = (_total % 60).toString().padLeft(2, '0');
+    }
+  }
+
+  void _submit() {
+    if (!mounted) return;
+    int read(TextEditingController c, int fallback) =>
+        int.tryParse(c.text.trim()) ?? fallback;
+    final total = read(_major, _total ~/ 60) * 60 + read(_minor, _total % 60);
+    final next = _isUntil
+        ? widget.spec.copyWith(target: total)
+        : widget.spec.copyWith(duration: total);
+    if (next != widget.spec) {
+      widget.onChanged(next);
+    } else {
+      _sync();
+    }
+  }
+
+  Widget _number(String label, TextEditingController c, FocusNode focus) =>
+      Expanded(
+        child: TextField(
+          controller: c,
+          focusNode: focus,
+          keyboardType: TextInputType.number,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(4),
+          ],
+          decoration: InputDecoration(
+            labelText: label,
+            isDense: true,
+            border: const OutlineInputBorder(),
+          ),
+          onSubmitted: (_) => _submit(),
+          onTapOutside: (_) => focus.unfocus(),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = widget.spec;
+    final cs = Theme.of(context).colorScheme;
+    Widget toggle(String label, bool value, ValueChanged<bool> onChanged) =>
+        SwitchListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          title: Text(label),
+          value: value,
+          onChanged: onChanged,
+        );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<PageClockKind>(
+          key: ValueKey(spec.kind),
+          initialValue: spec.kind,
+          isDense: true,
+          isExpanded: true,
+          decoration: const InputDecoration(
+            labelText: '종류',
+            border: OutlineInputBorder(),
+            isDense: true,
+          ),
+          items: [
+            for (final kind in PageClockKind.values)
+              DropdownMenuItem(value: kind, child: Text(kind.label)),
+          ],
+          onChanged: (kind) => widget.onChanged(spec.copyWith(kind: kind)),
+        ),
+        const SizedBox(height: 10),
+        switch (spec.kind) {
+          PageClockKind.clock => Column(
+            children: [
+              toggle(
+                '초 보이기',
+                spec.showSeconds,
+                (v) => widget.onChanged(spec.copyWith(showSeconds: v)),
+              ),
+              toggle(
+                '오전·오후 12시간제',
+                spec.hour12,
+                (v) => widget.onChanged(spec.copyWith(hour12: v)),
+              ),
+            ],
+          ),
+          PageClockKind.countdown || PageClockKind.until => Row(
+            children: [
+              _number(_isUntil ? '시 (0~23)' : '분', _major, _majorFocus),
+              const SizedBox(width: 8),
+              _number(_isUntil ? '분' : '초', _minor, _minorFocus),
+            ],
+          ),
+          PageClockKind.countup => const SizedBox.shrink(),
+        },
+        const SizedBox(height: 8),
+        Text(switch (spec.kind) {
+          PageClockKind.clock => '이 PC 의 시계를 따릅니다.',
+          PageClockKind.countdown || PageClockKind.countup =>
+            '발표에서 이 페이지가 나올 때 시작합니다. 멈춤·처음부터는 발표 보기에서 합니다.',
+          PageClockKind.until =>
+            '예: 11시 00분이면 11시 정각에 00:00 이 됩니다. 12시간 넘게 남았으면 지난 시각으로 보고 00:00 입니다.',
+        }, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+        const SizedBox(height: 16),
+        Text('디자인', style: Theme.of(context).textTheme.labelLarge),
+        const SizedBox(height: 8),
+        GridView.count(
+          crossAxisCount: 3,
+          childAspectRatio: 0.92,
+          mainAxisSpacing: 6,
+          crossAxisSpacing: 6,
+          shrinkWrap: true,
+          primary: false,
+          physics: const NeverScrollableScrollPhysics(),
+          children: [
+            for (final design in PageClockDesign.values)
+              _DesignTile(
+                spec: spec.copyWith(design: design),
+                look: widget.look,
+                selected: spec.design == design,
+                onTap: () => widget.onChanged(spec.copyWith(design: design)),
+              ),
+          ],
+        ),
+        if (spec.design != PageClockDesign.plain) ...[
+          const SizedBox(height: 12),
+          Text('꾸밈 색', style: Theme.of(context).textTheme.labelLarge),
+          const SizedBox(height: 8),
+          ColorField(
+            dialogTitle: '꾸밈 색',
+            color: spec.effectiveAccent,
+            colors: _accents,
+            onSelected: (color) =>
+                widget.onChanged(spec.copyWith(accent: color)),
+          ),
+        ],
+      ],
+    );
+  }
+}

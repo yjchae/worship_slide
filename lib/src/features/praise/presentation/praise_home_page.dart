@@ -54,6 +54,7 @@ import '../domain/obs_caption.dart';
 import '../domain/offering_design.dart';
 import '../domain/page_element.dart';
 import '../domain/page_anim.dart';
+import '../domain/page_clock.dart';
 import '../domain/page_format.dart';
 import '../domain/ppt_layout.dart';
 import '../domain/praise_song.dart';
@@ -72,10 +73,12 @@ import 'obs_overlay_dialog.dart';
 import 'offering_dialog.dart';
 import 'offering_overlay_painter.dart';
 import 'page_canvas.dart';
+import 'page_clock_view.dart';
 import 'page_to_free.dart';
 import 'page_editor_dialog.dart';
 import 'page_format_editor.dart';
 import 'page_template_dialog.dart';
+import 'page_timer_bar.dart';
 import 'presenter_pin_dialog.dart';
 import 'page_rich_text.dart' show pageFontFamilies;
 import 'ppt_layout_dialog.dart';
@@ -136,7 +139,10 @@ class _SlideInfo {
     this.pageFormat,
     this.formText = '',
     this.bibleHeader,
+    this.clocks = const [],
   });
+  // 슬라이드 편집 페이지의 이 단계에 보이는 시계·타이머.
+  final List<PageClockEntry> clocks;
   final int stagingUid;
   final String mainText;
   final String englishText;
@@ -879,6 +885,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     _presenterView.autoAdvance.dispose();
     _exitListener.dispose();
     _mediaPlayback.dispose();
+    _pageTimers.dispose();
     _remoteSyncTimer?.cancel();
     _messageTimer?.cancel();
     _singerWeb.stop();
@@ -1455,9 +1462,15 @@ class _PraiseHomePageState extends State<PraiseHomePage>
           );
         }
       } else if (item is ImageStagingItem) {
+        final clocks = _clocksByStep(
+          entry.uid,
+          background,
+          item.imagePaths.length,
+        );
         for (var j = 0; j < item.imagePaths.length; j++) {
           tryAdd(
             _SlideInfo(
+              clocks: clocks[j],
               stagingUid: entry.uid,
               mainText: '',
               englishText: '',
@@ -1592,6 +1605,30 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     }
   }
 
+  /// 발표 중 페이지 타이머(카운트다운·스톱워치) 상태.
+  final PageTimers _pageTimers = PageTimers();
+
+  /// 편집 페이지 [uid] 의 단계(PNG)마다 보이는 시계·타이머. 없거나 장 수가 단계와 안 맞으면 빈 목록들.
+  List<List<PageClockEntry>> _clocksByStep(
+    int uid,
+    SlideBackground? background,
+    int pages,
+  ) {
+    final all = [...?background?.pageElements?.whereType<PageClockElement>()];
+    if (all.isEmpty) return List.filled(pages, const []);
+    final levels = pageStepLevels(background!.pageElements!);
+    if (levels.length != pages) return List.filled(pages, const []);
+    final group = _mediaGroupOf(uid);
+    return [
+      for (final level in levels)
+        [
+          for (final e in all)
+            if (e.visibleAt(level))
+              (element: e, key: '$group/${e.id}', timers: _pageTimers),
+        ],
+    ];
+  }
+
   int _findFirstSlideForStaging(int stagingUid) {
     final slides = _allSlides;
     for (var i = 0; i < slides.length; i++) {
@@ -1635,6 +1672,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       mediaGroup: slide == null ? null : _mediaGroupOf(slide.stagingUid),
       backdrop: _backdropFor(slide, checkFile: true),
       bibleHeader: slide?.bibleHeader,
+      clocks: slide?.clocks ?? const [],
     );
   }
 
@@ -1642,6 +1680,9 @@ class _PraiseHomePageState extends State<PraiseHomePage>
   /// (못 구우면 평소 슬라이드). 다음 페이지 것도 미리 굽기 시작한다 — 넘길 때 기다리지 않게.
   /// 성경 '역본 나란히' 페이지도 같은 PNG(투명 바탕)로 구워 그림 페이지로 보낸다 — 발표 창은 이 모양을
   /// 모르고, 그림 페이지는 배경 색·그림 위에 얹힌다. 못 구우면 기본 모양 글 페이지.
+  ///
+  /// 시계·타이머가 있는 편집 페이지는 구운 그림을 레이어에 올리고 그 위에서 매초 다시 그린다.
+  /// 처음 나가는 타이머는 여기서 흐르기 시작한다.
   ///
   /// [isStale] 이 있으면 아직 안 구운 페이지는 잠깐 기다렸다가, 그 사이 더 새 요청이 왔으면
   /// 굽지 않고 null — 디자인 슬라이더를 끄는 동안 값마다 1920x1080 PNG 를 굽지 않게.
@@ -1653,7 +1694,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     final page = _buildSlidePageData(index, slides);
     final backdrop = page.backdrop;
     bool baked(SlidePageData p) =>
-        p.backdrop != null || SlideTextLayout.isPanel(p);
+        p.backdrop != null || _hasClocks(p) || SlideTextLayout.isPanel(p);
     if (!baked(page)) return page;
     if (isStale != null && !_lyricsOverlays.isCached(page)) {
       await Future<void>.delayed(const Duration(milliseconds: 60));
@@ -1664,6 +1705,20 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       final next = _buildSlidePageData(index + 1, slides);
       if (baked(next)) unawaited(_overlayFor(next));
     }
+    if (_hasClocks(page) && overlay != null) {
+      if (isStale?.call() ?? false) return null;
+      _pageTimers.ensureStarted([
+        for (final c in page.clocks)
+          if (c.element.spec.kind.isTimer) c.key,
+      ]);
+      return page.withBackdrop(
+        (backdrop ?? const SlideBackdrop(videoPath: null, dim: 0)).withOverlay(
+          overlay,
+          clocks: await _lyricsOverlays.clocks(page.clocks),
+        ),
+      );
+    }
+    if (_hasClocks(page) && backdrop == null) return page;
     if (backdrop == null) {
       if (overlay == null) {
         unawaited(
@@ -1677,11 +1732,15 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     );
   }
 
+  /// 발표 창 레이어가 시계를 그릴 페이지인지. 페이지 자체 동영상(PPT 에서 가져온 것)이 레이어를 쓰면 못 그린다.
+  static bool _hasClocks(SlidePageData page) =>
+      page.clocks.isNotEmpty && page.media == null;
+
   /// 영상 위에 얹을 투명 PNG. 편집 페이지는 이미 투명하게 구운 페이지 그림을 가사 PNG 폴더로
   /// 복사해 쓴다(Windows 레이어는 그 폴더 하나만 읽는다 — 같은 영상 곡에서 넘어와도 이어 튼다).
   Future<String?> _overlayFor(SlidePageData page) {
     final image = page.imagePath;
-    if (page.backdrop != null && image != null) {
+    if ((page.backdrop != null || _hasClocks(page)) && image != null) {
       return _lyricsOverlays.adopt(image);
     }
     return _lyricsOverlays.render(page);
@@ -1749,6 +1808,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       return;
     }
     try {
+      _pageTimers.clear();
       final pageData = (await _presentablePage(
         _currentSlideIndex,
         _allSlides,
@@ -1777,6 +1837,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       // 휴대폰은 다시 찍지 않아도 저절로 다시 붙는다.
       if (_mobileWebWanted) unawaited(_restartMobileWeb());
     } catch (e) {
+      _pageTimers.clear();
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
@@ -1788,6 +1849,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     if (_isPresentationOpen) _presenterView.timer.stop();
     // 발표가 끝나면 자동 넘기기도 멈춘다(다음 발표에서 저절로 넘어가지 않게).
     _presenterView.autoAdvance.stop();
+    _pageTimers.clear();
     _isPresentationOpen = false;
     _slideJumpBuffer = '';
     _isBlackout = false;
@@ -2691,8 +2753,11 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     if (item is! ImageStagingItem || item.imagePaths.length != levels.length) {
       return null;
     }
-    final step = item.imagePaths.indexOf(image);
-    if (step < 0) return null;
+    // 시계만 나타나는 단계는 앞 장과 PNG 가 같아 경로로는 못 찾는다.
+    final step = info.pageIndexInItem;
+    if (step >= item.imagePaths.length || item.imagePaths[step] != image) {
+      return null;
+    }
     final sameItem = prev.stagingUid == info.stagingUid && !prev.isAutoSpacer;
     if (step == 0
         ? sameItem
@@ -4120,6 +4185,17 @@ class _PraiseHomePageState extends State<PraiseHomePage>
   /// 불러온 콘티의 편집 페이지 PNG 가 하나라도 없거나(지웠거나 다른 PC) 장 수가 클릭 단계 수와 다르면
   /// 요소 목록으로 모든 단계를 다시 굽는다. 글꼴은 main 에서 FontLibrary.load 로 이미 올라와 있다.
   Future<void> _restoreFreePages() async {
+    // 시계 글꼴은 굽지 않고 화면에 바로 그리므로, 다시 구울 게 없어도 이 PC 글꼴을 올려 둔다.
+    final clockFonts = {
+      for (final b in _itemBackgrounds.values)
+        ...?b.pageElements?.whereType<PageClockElement>().map(
+          (e) => e.look.fontFamily,
+        ),
+    };
+    if (clockFonts.isNotEmpty) {
+      await FontLibrary.ensureFamilies(clockFonts);
+      if (!mounted) return;
+    }
     final missing = [
       for (final entry in _stagingItems)
         if (entry.item case ImageStagingItem(:final imagePaths)
@@ -8533,6 +8609,8 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                               ),
                               style: _style,
                               isPresentationOpen: _isPresentationOpen,
+                              pageTimers: _pageTimers,
+                              onPageTimersChanged: _sendCurrentSlide,
                               isBlackout: _isBlackout,
                               insertFlash: _insertFlash,
                               notes: _slideNotes,
@@ -8714,6 +8792,16 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                                       ),
                                       previewItem: previewItem,
                                       bibleVersions: _bibleVersions,
+                                      clocks: switch (previewItem) {
+                                        ImageStagingItem(:final imagePaths) =>
+                                          _clocksByStep(
+                                                previewEntry!.uid,
+                                                previewBackground,
+                                                imagePaths.length,
+                                              ).firstOrNull ??
+                                              const [],
+                                        _ => const [],
+                                      },
                                     ),
                               offeringDesign: _offeringDesign,
                               onEditOffering: _editOfferingDesign,
@@ -9803,10 +9891,12 @@ class _StagingPanel extends StatelessWidget {
     if (texts.isNotEmpty) return texts.join(' · ');
     final shapes = elements.whereType<PageShapeElement>().length;
     final tables = elements.whereType<PageTableElement>().length;
+    final clocks = elements.whereType<PageClockElement>().length;
     return [
       '그림 ${elements.whereType<PageImageElement>().length}장',
       if (shapes > 0) '도형 $shapes개',
       if (tables > 0) '표 $tables개',
+      if (clocks > 0) '시계·타이머 $clocks개',
     ].join(' · ');
   }
 
@@ -13983,10 +14073,14 @@ class _PreviewBox extends StatelessWidget {
     required this.style,
     required this.previewItem,
     this.bibleVersions = const [],
+    this.clocks = const [],
   });
 
   final ExportStyle style;
   final StagingItem? previewItem;
+
+  /// 편집 페이지 첫 장의 시계·타이머.
+  final List<PageClockEntry> clocks;
   // 성경 '역본 나란히' 제목·이름표를 풀 역본 목록. 비면 제목 = 참조, 이름표 없음.
   final List<String> bibleVersions;
 
@@ -14065,6 +14159,7 @@ class _PreviewBox extends StatelessWidget {
               totalPages: 1,
               style: style,
               imagePath: imagePath,
+              clocks: clocks,
               bibleHeader: switch (previewItem) {
                 final BibleStagingItem b => bibleHeaderFor(
                   reference: b.reference,
@@ -16289,6 +16384,8 @@ class _PresenterConsole extends StatefulWidget {
     required this.currentIndex,
     required this.style,
     required this.isPresentationOpen,
+    required this.pageTimers,
+    required this.onPageTimersChanged,
     required this.isBlackout,
     this.insertFlash,
     required this.notes,
@@ -16349,6 +16446,10 @@ class _PresenterConsole extends StatefulWidget {
   final List<String?> slideGroups;
   final int currentIndex;
   final ExportStyle style;
+
+  /// 페이지 타이머 상태. 멈춤·처음부터를 누르면 [onPageTimersChanged] 가 관객 화면에 다시 보낸다.
+  final PageTimers pageTimers;
+  final VoidCallback onPageTimersChanged;
   final bool isPresentationOpen;
   final bool isBlackout;
   // 방금 붙여 넣거나 옮기거나 음성으로 넣은 페이지(8초 강조).
@@ -17262,6 +17363,7 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
       media: info.media,
       backdrop: _backdropFor(info),
       bibleHeader: info.bibleHeader,
+      clocks: info.clocks,
     );
   }
 
@@ -17304,11 +17406,24 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
         .media;
   }
 
+  /// 발표 중 지금 페이지의 타이머(카운트다운·스톱워치). 있으면 헤더 아래 타이머 줄이 붙는다.
+  List<PageClockEntry> get _currentTimers {
+    if (!widget.isPresentationOpen || widget.slides.isEmpty) return const [];
+    final slide =
+        widget.slides[widget.currentIndex.clamp(0, widget.slides.length - 1)];
+    if (slide.media != null) return const [];
+    return [
+      for (final c in slide.clocks)
+        if (c.element.spec.kind.isTimer) c,
+    ];
+  }
+
   /// 썸네일 줄이 가질 수 있는 가장 큰 높이. 헤더와 현재 슬라이드 최소 높이를 뺀 나머지.
   double _maxStripHeight(BoxConstraints constraints) {
     final headerHeight =
         58.0 +
         (_currentMedia != null ? _MediaBar.height : 0) +
+        (_currentTimers.isNotEmpty ? PageTimerBar.height : 0) +
         (widget.voice.value != null
             ? _VoiceBar.height
             : 0); // 헤더(+재생바·음성 줄) + 아래 여백
@@ -17335,6 +17450,12 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
             playback: widget.mediaPlayback,
             onToggle: widget.onToggleMedia,
             onSeek: widget.onSeekMedia,
+          ),
+        if (_currentTimers case final timers when timers.isNotEmpty)
+          PageTimerBar(
+            clocks: timers,
+            timers: widget.pageTimers,
+            onChanged: widget.onPageTimersChanged,
           ),
         if (widget.voice.value != null)
           _VoiceBar(

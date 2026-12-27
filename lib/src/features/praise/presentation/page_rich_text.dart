@@ -527,4 +527,6 @@ Set<String> pageFontFamilies(Iterable<PageElement> elements) => {
         for (final span in line.spans)
           if (span.attrs['font'] case final String font) font,
     ],
+  for (final e in elements)
+    if (e is PageClockElement) e.look.fontFamily,
 };

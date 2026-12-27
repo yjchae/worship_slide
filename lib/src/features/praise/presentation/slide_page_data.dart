@@ -7,6 +7,7 @@ import '../data/font_library.dart';
 import '../domain/export_style.dart';
 import '../domain/slide_media.dart';
 import 'media_player_html.dart';
+import 'page_clock_view.dart';
 import 'slide_backdrop.dart';
 
 /// 성경 '역본 나란히' 머리 정보: 제목(`이사야 19장 1~2절`)과 역본 이름표(본문·보조·추가, '' = 이름표 없음).
@@ -59,7 +60,11 @@ class SlidePageData {
     this.originalOnly = false,
     this.bibleHeader,
     this.anim,
+    this.clocks = const [],
   });
+
+  /// 편집 페이지의 시계·타이머. 앱 화면은 그림 위에 바로 그리고, 발표 창에는 [SlideBackdrop.clocks] 로 간다.
+  final List<PageClockEntry> clocks;
 
   /// 편집 페이지 단계로 한 칸 넘어갈 때만: 바탕 PNG + 움직이는 요소 층(`pageAnimJson`). 발표 창은 재생 뒤 [imagePath] 로 바꿔 끼운다.
   final Map<String, dynamic>? anim;
@@ -180,5 +185,6 @@ class SlidePageData {
     originalOnly: originalOnly,
     bibleHeader: bibleHeader,
     anim: anim,
+    clocks: clocks,
   );
 }

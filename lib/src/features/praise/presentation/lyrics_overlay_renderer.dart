@@ -10,6 +10,10 @@ import 'package:path_provider/path_provider.dart';
 import '../data/app_logger.dart';
 import '../data/atomic_file.dart';
 import '../data/fnv_hash.dart';
+import '../data/font_library.dart';
+import '../domain/export_style.dart' show colorToHex;
+import '../domain/page_element.dart';
+import 'page_clock_view.dart';
 import 'slide_page_data.dart';
 import 'slide_render_view.dart';
 
@@ -58,7 +62,8 @@ class LyricsOverlayRenderer {
   final _done = <String, String>{};
 
   /// 이번 실행에서 이미 구운 페이지인지(기다리지 않고 바로 보낼 수 있는지).
-  bool isCached(SlidePageData page) => page.backdrop != null &&
+  bool isCached(SlidePageData page) =>
+      (page.backdrop != null || page.clocks.isNotEmpty) &&
           page.imagePath != null
       ? _adopted.containsKey(page.imagePath)
       : _done.containsKey(_keyOf(page));
@@ -92,6 +97,71 @@ class LyricsOverlayRenderer {
       await AppLogger.instance.error('[overlay] 편집 페이지 PNG 복사 실패', e, st);
       return null;
     }
+  }
+
+  // 글자 모양 → 구운 글자 그림과 칸 정보.
+  final _atlases = <String, Future<Map<String, Object>?>>{};
+
+  /// 발표 창 레이어가 그릴 시계·타이머 [entries]. 글자 그림을 못 구운 것은 뺀다.
+  Future<List<Map<String, dynamic>>> clocks(
+    List<PageClockEntry> entries,
+  ) async => [
+    for (final c in entries)
+      if (await _atlas(c.element) case final atlas?)
+        {
+          ...atlas,
+          ...c.element.spec.toJson(),
+          'accent': colorToHex(c.element.spec.effectiveAccent),
+          'ink': colorToHex(c.element.look.color),
+          'rect': [
+            c.element.rect.left,
+            c.element.rect.top,
+            c.element.rect.width,
+            c.element.rect.height,
+          ],
+          'rot': c.element.rot,
+          'align': c.element.look.align.name,
+          'accumulated': c.timers?[c.key]?.accumulated.inMilliseconds ?? 0,
+          'since': c.timers?[c.key]?.since?.millisecondsSinceEpoch,
+        },
+  ];
+
+  Future<Map<String, Object>?> _atlas(PageClockElement e) {
+    final json = PageClockElement(
+      id: '',
+      rect: Rect.zero,
+      look: e.look,
+    ).toJson();
+    final key = fnvHex(utf8.encode('1|${e.spec.alphabet}|${jsonEncode(json)}'));
+    return _atlases.putIfAbsent(key, () async {
+      try {
+        await FontLibrary.ensureFamilies({e.look.fontFamily});
+        final glyphs = PageClockGlyphs(e, height / 540);
+        final (:image, :cells, :pad) = await glyphs.bakeAtlas();
+        try {
+          final file = File(p.join((await _ensureDir()).path, 'ov_c_$key.png'));
+          final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+          await atomicWrite(
+            file,
+            (temp) => temp.writeAsBytes(bytes!.buffer.asUint8List()),
+            overwrite: false,
+          );
+          return {
+            'atlas': file.path,
+            'cells': cells,
+            'pad': pad,
+            'height': glyphs.height,
+          };
+        } finally {
+          image.dispose();
+          glyphs.dispose();
+        }
+      } catch (e, st) {
+        _atlases.remove(key); // 다음에 다시 해 본다
+        await AppLogger.instance.error('[overlay] 시계 글자 굽기 실패', e, st);
+        return null;
+      }
+    });
   }
 
   /// [page] 의 가사 PNG 경로. 굽지 못하면 null(발표 창은 평소 슬라이드를 낸다).
