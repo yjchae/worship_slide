@@ -86,10 +86,12 @@ PageClockElement newClock(
       .whereType<PageTextElement>()
       .where((e) => e is! PageShapeElement)
       .lastOrNull;
-  // 디자인·크기를 이어받을 시계.
+  // 디자인·크기를 이어받을 시계. 원판 타이머를 이어받은 시계는 바늘 시계가 되므로 바뀐 뒤 모습도 본다.
   final like =
       last != null &&
-          (kind != PageClockKind.clock || last.spec.isAnalog == analog)
+          (kind != PageClockKind.clock ||
+              last.spec.isAnalog == analog &&
+                  last.spec.copyWith(kind: kind).isAnalog == analog)
       ? last
       : null;
   final spec =

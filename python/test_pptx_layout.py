@@ -1032,9 +1032,17 @@ def check_auto_number(tmp):
         ppr.set("marL", "514350"), ppr.set("indent", "-514350")
         etree.SubElement(etree.SubElement(ppr, qn("a:buClr")), qn("a:srgbClr"), val="FFFFFF")
         etree.SubElement(ppr, qn("a:buAutoNum"), type="arabicPeriod", startAt="30")
+    # 번호 문단 안 줄바꿈(<a:br>) 뒷줄도 번호 뒤에 맞춘다. 상자보다 긴 낱말로 시작해도 빈 줄이 안 생긴다.
+    for width, text in ((8, "첫 줄\v이어진 줄"), (1.2, "가\v아버지의집으로")):
+        tf = textbox(slide, 1, 1, width, 4, "").text_frame
+        tf.word_wrap = True
+        tf.text = text
+        ppr = tf.paragraphs[0]._p.get_or_add_pPr()
+        ppr.set("marL", "514350"), ppr.set("indent", "-514350")
+        etree.SubElement(ppr, qn("a:buAutoNum"), type="arabicPeriod", startAt="7")
     path = tmp / "auto_number.pptx"
     prs.save(str(path))
-    first, second, verses = pptx_layout.layout_presentation(path, tmp / "out_auto_number")["slides"][0]["elements"]
+    first, second, verses, broken, narrow = pptx_layout.layout_presentation(path, tmp / "out_auto_number")["slides"][0]["elements"]
     assert first["text"] == "5. 가\n\n6. 나\na) 하위\n7. 다\n이어\n제목\n5. 라", first["text"]
     assert second["text"] == "16 a\n③ b\nIV. c\n(1) d", second["text"]
     lines = verses["text"].split("\n")
@@ -1043,6 +1051,10 @@ def check_auto_number(tmp):
     ops = json.loads(verses["rich"])
     assert ops[0]["insert"].startswith("30.") and "color" not in ops[0].get("attributes", {}), ops
     assert verses["color"] == "#FFFFFF" and ops[1] == {"insert": "아버지", "attributes": {"color": "#FFC000"}}, ops
+    for element in (broken, narrow):
+        head, *rest = element["text"].split("\n")
+        assert head.startswith("7.") and rest, element["text"]
+        assert all(line.startswith("   ") and line.strip() for line in rest), element["text"]
     assert "ordered" not in (first.get("rich") or "") + (second.get("rich") or "")
 
 

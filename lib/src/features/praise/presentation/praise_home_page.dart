@@ -1737,10 +1737,13 @@ class _PraiseHomePageState extends State<PraiseHomePage>
 
   /// 영상 위에 얹을 투명 PNG. 편집 페이지는 이미 투명하게 구운 페이지 그림을 가사 PNG 폴더로
   /// 복사해 쓴다(Windows 레이어는 그 폴더 하나만 읽는다 — 같은 영상 곡에서 넘어와도 이어 튼다).
-  Future<String?> _overlayFor(SlidePageData page) {
+  Future<String?> _overlayFor(SlidePageData page) async {
     final image = page.imagePath;
-    if ((page.backdrop != null || _hasClocks(page)) && image != null) {
+    if (page.backdrop != null && image != null) {
       return _lyricsOverlays.adopt(image);
+    }
+    if (_hasClocks(page) && image != null) {
+      return _lyricsOverlays.adopt(await clockPageImage(page));
     }
     return _lyricsOverlays.render(page);
   }
@@ -16344,6 +16347,31 @@ class _ItemBackgroundDialogState extends State<_ItemBackgroundDialog> {
         ),
       ],
     );
+  }
+}
+
+/// 시계만 얹는 레이어(바탕이 단색)에 깔 그림. 배경 영상 파일이 없어진 편집 페이지는 PNG 가 투명이라
+/// 그대로 쓰면 배경 그림이 레이어에 가려진다 — 배경 그림까지 한 장으로 굽는다.
+@visibleForTesting
+Future<String> clockPageImage(SlidePageData page) async {
+  final image = page.imagePath!;
+  if (page.style.backgroundImagePath == null) return image;
+  try {
+    return await const PageComposer().compose(
+      elements: [
+        PageImageElement(
+          id: 'page',
+          rect: const Rect.fromLTWH(0, 0, 1, 1),
+          path: image,
+        ),
+      ],
+      background: SlideBackground.fromStyle(page.style),
+      style: page.style,
+    );
+  } catch (e, st) {
+    // 여기서 던지면 발표 보내기가 통째로 실패한다 — 배경 그림만 포기한다.
+    await AppLogger.instance.error('[overlay] 시계 페이지 배경 굽기 실패', e, st);
+    return image;
   }
 }
 
