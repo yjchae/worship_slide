@@ -1857,7 +1857,10 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
     final clock = newClock(_elements, picked.kind, analog: picked.isAnalog);
     _commit([..._elements, clock]);
     _select([clock.id]);
-    setState(() => _panelTab = _EditorPanelTab.properties);
+    setState(() {
+      _panelTab = _EditorPanelTab.properties;
+      _showDesktopProperties = true;
+    });
     _canvasFocus.requestFocus();
   }
 

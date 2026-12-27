@@ -63,7 +63,9 @@ void main() {
     await settle(tester);
     await tester.tap(find.text('카운트다운').last);
     await settle(tester);
-    await tester.tap(find.byKey(const ValueKey('clock-design-ring')));
+    final design = find.byKey(const ValueKey('clock-design-dots'));
+    await tester.ensureVisible(design);
+    await tester.tap(design);
     await settle(tester);
     await tester.tap(find.text('확인'));
     await settle(tester);
@@ -94,7 +96,7 @@ void main() {
     expect(media()['key'], 'clock');
     final running = media()['overlay_js']! as String;
     expect(running, contains('countdown'));
-    expect(running, contains(r'\"design\":\"ring\"'));
+    expect(running, contains(r'\"design\":\"dots\"'));
     expect(running, isNot(contains(r'\"since\":null')));
 
     await tester.tap(find.byTooltip('카운트다운 멈춤'));

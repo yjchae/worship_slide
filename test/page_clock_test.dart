@@ -303,6 +303,7 @@ void main() {
     );
     expect(PageClockSpec.fromJson(s.toJson()), s);
     expect(s.copyWith(hour12: true).accent, c);
+    expect(s.copyWith(resetAccent: true).accent, isNull);
     expect(
       s.copyWith(design: PageClockDesign.ring).effectiveAccent,
       PageClockDesign.ring.defaultAccent,
@@ -311,6 +312,19 @@ void main() {
       PageClockSpec.fromJson({'clock': 'clock', 'design': 'hologram'})!.design,
       PageClockDesign.plain,
     );
+  });
+
+  test('각 디자인의 저장·복원 및 아날로그 디자인의 타이머 전환', () {
+    for (final design in PageClockDesign.values) {
+      final clock = PageClockSpec(design: design);
+      final restored = PageClockSpec.fromJson(clock.toJson())!;
+      expect(restored, clock);
+      expect(restored.isAnalog, design.hasHands);
+      expect(
+        restored.copyWith(kind: PageClockKind.countdown).design,
+        design.clockOnly ? PageClockDesign.dial : design,
+      );
+    }
   });
 
   testWidgets('편집 창: 넣기 → 시간·종류·글자 서식 → 되돌리기 → 완료', (tester) async {
@@ -323,6 +337,11 @@ void main() {
         tester.widget<PageCanvas>(find.byType(PageCanvas).first).elements.single
             as PageClockElement;
     expect(now().spec.kind, PageClockKind.countdown);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, '3분'));
+    await tester.pumpAndSettle();
+    expect(now().spec.duration, 3 * 60);
+    expect(find.byKey(const ValueKey('clock-design-minimal')), findsNothing);
 
     await tester.enterText(find.widgetWithText(TextField, '분'), '12');
     await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -344,6 +363,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(now().spec.kind, PageClockKind.until);
     expect(find.widgetWithText(TextField, '시 (0~23)'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, '분 (0~59)'), '99');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(now().spec.target, 11 * 60 + 59);
 
     await tester.tap(find.text('확인'));
     await tester.pumpAndSettle();
@@ -362,7 +385,7 @@ void main() {
       final entries = <Map<String, dynamic>>[];
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(recorder)
-        ..drawColor(const Color(0xFF1E325A), BlendMode.src);
+        ..drawColor(_style.backgroundColor, BlendMode.src);
       final at = DateTime(2026, 1, 4, 13, 5, 9);
       const elapsed = Duration(seconds: 100);
       const specs = [
@@ -373,10 +396,16 @@ void main() {
       for (final (i, design) in PageClockDesign.values.indexed) {
         for (final (j, base) in specs.indexed) {
           final spec = base.copyWith(design: design);
-          if (spec.design != design) continue; // 숫자판은 시계만
+          if (spec.design != design) continue; // 시계 전용 디자인
+          final rowHeight = 0.99 / PageClockDesign.values.length;
           final e = PageClockElement(
             id: '$i-$j',
-            rect: Rect.fromLTWH(0.02 + j * 0.33, 0.005 + i * 0.142, 0.3, 0.135),
+            rect: Rect.fromLTWH(
+              0.02 + j * 0.33,
+              0.005 + i * rowHeight,
+              0.3,
+              rowHeight - 0.005,
+            ),
             spec: spec,
             look: PageClockElement.defaultLook.copyWith(
               fontSize: 50,
