@@ -308,7 +308,7 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
 - `layout <pptx|ppt> <작업 폴더>` — 슬라이드마다 편집 페이지 요소(`page_elements` 형식) + 요소를 지우고 구운 배경 PNG(`python/pptx_layout.py`).
   계약은 `planning/ppt-style-editor/shapes-contract.md`. 그림·배경은 작업 폴더에 생기고 앱이 `page_images/` 로 복사한 뒤 지운다. `{"error": "libreoffice_missing"}`.
   stderr 에 진행 줄 `{"progress": "read", "n", "total"}`·`render`·`fonts`·`convert`. SIGTERM 을 받으면(`Cancelled`) 자식 프로세스 그룹(`_run_child`)을 죽이고 임시 폴더를 지운 뒤 130 으로 나간다
-  글: 문단 `pPr/defRPr` 서식도 읽는다. 앱 목록·이 PC 에 없는 글꼴은 PPT 에 심은 것을 풀어 `fonts_installed` 에 싣는다(`_embedded_fonts`, 다시 켠 뒤엔 Dart `embeddedFontFiles` 가 캐시에서 찾는다).
+  글: 문단 `pPr/defRPr` 서식도 읽는다. 자동 번호(`buAutoNum`)는 앱 번호 목록(늘 1부터)이 아니라 PPT 에 보이던 번호(시작 번호·모양) 그대로 글자로 넣는다(`_auto_number` — 성경 절 번호). 번호 색은 `buClr`, 내어쓰기는 감긴 줄 앞 빈칸으로 맞춘다(`_keep_words`, 왼쪽 정렬만). 앱 목록·이 PC 에 없는 글꼴은 PPT 에 심은 것을 풀어 `fonts_installed` 에 싣는다(`_embedded_fonts`, 다시 켠 뒤엔 Dart `embeddedFontFiles` 가 캐시에서 찾는다).
   Flutter 는 한글을 음절에서 끊어서, 감기는 한글 줄은 낱말 앞에서 **진짜 줄바꿈으로 나눠** 싣고(`_keep_words`, 글 상자·사각형만 — 표 칸·특수 모양은 아직) 글에 맞춘 상자(spAutoFit)는 높이로 PowerPoint 줄 수를 알아내 폭을 넓힌다(`_fit_grow`).
   사진의 EXIF 회전 표시는 1로 지운다(`_without_orientation` — PowerPoint 는 무시, Flutter 는 또 돌린다).
   애니메이션은 클릭 순서 + 나타내기·끝내기 효과(`anim_in`·`anim_out`, 아래 편집 페이지 '움직이는 효과')를 살린다: 요소에 클릭 단계 `appear`(나타남)·`disappear`(사라짐, > appear)를 싣는다(0 이면 키 없음). 단계 s 에서 보임 = appear ≤ s < disappear.

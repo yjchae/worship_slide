@@ -333,13 +333,34 @@ def _has_text_effect(rpr):
     )
 
 
+def _auto_number(kind, n):
+    """PPT 자동 번호(buAutoNum type) n 번째에 보이는 글자. 모르는 모양은 아라비아 숫자."""
+    if kind.startswith("circleNum") and 1 <= n <= 20:
+        return chr(0x2460 + n - 1)
+    text = str(n)
+    if kind.startswith("alpha"):
+        text = chr(ord("a") + (n - 1) % 26) * ((n - 1) // 26 + 1)
+    elif kind.startswith("roman"):
+        text, rest = "", n
+        for value, mark in ((1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"),
+                            (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")):
+            text += mark * (rest // value)
+            rest %= value
+    if kind.startswith(("alphaUc", "romanUc")):
+        text = text.upper()
+    if kind.endswith("ParenBoth"):
+        return f"({text})"
+    return text + (")" if kind.endswith("ParenR") else "." if kind.endswith("Period") else "")
+
+
 def _read_text(ctx, el, font_scale, size_scale):
-    """도형 글 → (줄 목록 [(spans, list)], 첫 문단 정렬, 효과 있음). span = (글, 서식 dict)."""
+    """도형 글 → (줄 목록 [(spans, list)], list = "bullet" | 감긴 줄 앞 빈칸 수(번호 줄) | None, 첫 문단 정렬, 효과 있음). span = (글, 서식 dict)."""
     body = el.find(f"{_P}txBody")
     if body is None:
         return [], "left", False
     style_ref = el.find(f"{_P}style/{_A}fontRef")
     lines, align, effect = [], None, False
+    counters = {}  # 자동 번호: 수준 → (모양, 시작 번호, 지금 번호)
     for para in body.findall(f"{_A}p"):
         ppr = para.find(f"{_A}pPr")
         level = min(_int(ppr.get("lvl") if ppr is not None else 0), 8)
@@ -347,7 +368,7 @@ def _read_text(ctx, el, font_scale, size_scale):
         pnodes = [ppr, *levels]
         # 문단에 바로 적힌 defRPr 도 PowerPoint 가 쓴다(python-pptx 로 만든 PPT 의 제목 색·굵기).
         defs = [node.find(f"{_A}defRPr") for node in pnodes if node is not None]
-        bullet = None
+        bullet = auto = None
         for node in pnodes:
             if node is None:
                 continue
@@ -355,7 +376,7 @@ def _read_text(ctx, el, font_scale, size_scale):
             if "buNone" in kinds:
                 break
             if "buAutoNum" in kinds:
-                bullet = "ordered"
+                auto = node.find(f"{_A}buAutoNum")
                 break
             if kinds & {"buChar", "buBlip"}:
                 bullet = "bullet"
@@ -417,6 +438,28 @@ def _read_text(ctx, el, font_scale, size_scale):
         has_text = any(t.strip() for seg in segments for t, _ in seg)
         if align is None and has_text:
             align = _ALIGN.get(_first_attr(pnodes, "algn"), "left")
+        # 자동 번호는 PPT 에 보이던 숫자 그대로 글자로 넣는다 — 앱 번호 목록은 늘 1부터라 성경 절 번호(startAt)가 바뀐다.
+        # 글이 없는 문단은 번호가 안 보이고 세지도 않는다. 번호 없는 문단은 그 수준부터 아래 번호를 끊는다.
+        if auto is None or has_text:
+            counters = {k: v for k, v in counters.items() if k < level or (auto is not None and k == level)}
+        if auto is not None and has_text:
+            key = (auto.get("type") or "arabicPeriod", _int(auto.get("startAt"), 1))
+            last = counters.get(level)
+            number = last[2] + 1 if last and last[:2] == key else key[1]
+            counters[level] = (*key, number)
+            attrs = next(a for seg in segments for t, a in seg if t.strip())
+            mark = next((c for n in pnodes if n is not None for c in n if _local(c.tag) in ("buClr", "buClrTx")), None)
+            color = ctx.colors.first(mark) if mark is not None and _local(mark.tag) == "buClr" else None
+            attrs = {**attrs, "color": color[0] if color else attrs["color"],
+                     "underline": False, "strike": False, "background": None}
+            text = _auto_number(key[0], number)
+            # 내어쓰기(indent < 0): 글은 번호 뒤 그 자리에서 시작하고 감긴 줄도 거기 맞춘다. 번호가 더 넓으면 바로 붙는다.
+            # ponytail: 빈칸 개수로 맞춰 반 칸까지 어긋난다. 정확히 하려면 글 상자 모델에 줄 들여쓰기가 필요하다.
+            em = lambda t: sum(_char_em(ch, attrs["font"], attrs["bold"]) for ch in t) * attrs["size"]
+            hang = -_int(_first_attr(pnodes, "indent")) / EMU_PER_PT * size_scale
+            gap = max(0, round((hang - em(text)) / em(" "))) if hang > 0 else 1
+            bullet = round((hang if hang > 0 else em(text + " ")) / em(" ")) if align == "left" else None
+            segments[0].insert(0, (text + " " * gap, attrs))
         for i, seg in enumerate(segments):
             # 줄바꿈(<a:br>)으로 이어진 줄은 첫 줄만 목록 기호.
             lines.append((seg, bullet if (i == 0 and has_text) else None))
@@ -469,7 +512,7 @@ def _text_fields(lines, align):
             if a["font"] and a["font"] != box["font"]:
                 attrs["font"] = a["font"]
             add(text, attrs)
-        add("\n", {"list": bullet} if bullet else {})
+        add("\n", {"list": bullet} if bullet == "bullet" else {})
     fields = {
         "text": "\n".join("".join(t for t, _ in spans) for spans, _ in lines),
         "font_size": box["size"],
@@ -1074,9 +1117,10 @@ def _measure_font(path, face):
     return ImageFont.truetype(path, 100, index=face)
 
 
-def _wrap_breaks(spans, room):
+def _wrap_breaks(spans, room, rest=None):
     """폭 room(pt)에 글이 감기는 자리(다음 줄 첫 글자 번호) 목록. 한글도 낱말째 넘긴다(PowerPoint·LibreOffice).
-    하이픈·빗금 뒤, 여는 괄호 앞, 한자·가나 사이는 끊고, 상자보다 긴 낱말만 글자에서 끊는다."""
+    rest = 둘째 줄부터의 폭. 하이픈·빗금 뒤, 여는 괄호 앞, 한자·가나 사이는 끊고, 상자보다 긴 낱말만 글자에서 끊는다."""
+    rest = (room if rest is None else rest) - 0.01
     room -= 0.01  # 폭이 딱 맞으면 넘긴다(LibreOffice 와 같게)
     breaks, used, word, start = [], 0, 0, 0  # used = 이 줄에 확정된 폭, word = 아직 안 끝난 낱말 폭, start = 그 낱말 첫 글자
     for i, (ch, attrs) in enumerate((ch, attrs) for text, attrs in spans for ch in text):
@@ -1088,10 +1132,10 @@ def _wrap_breaks(spans, room):
             used, word, start = used + word, 0, i
         if used and used + word + width > room:
             breaks.append(start)
-            used = 0
+            used, room = 0, rest
         if word and word + width > room:
             breaks.append(i)
-            word, start = 0, i
+            word, start, room = 0, i, rest
         word += width
         if ch in "-/" or 0x3040 <= ord(ch) <= 0x30FF or 0x4E00 <= ord(ch) <= 0x9FFF:
             used, word, start = used + word, 0, i + 1
@@ -1104,11 +1148,18 @@ def _wrapped_lines(spans, room):
 
 def _keep_words(lines, room):
     """상자에서 감기는 한글 줄을 PowerPoint 가 감는 자리(낱말 앞)에서 미리 나눈다 — Flutter 는 한글을 음절 사이에서 끊는다.
-    목록 줄은 내어쓰기가 풀리므로, 영문만 있는 줄은 Flutter 도 낱말째 넘기므로 그대로 둔다."""
+    목록 줄은 내어쓰기가 풀리므로, 영문만 있는 줄은 Flutter 도 낱말째 넘기므로 그대로 둔다.
+    번호 줄은 영문도 나누고, 감긴 줄 앞에 빈칸을 넣어 번호 뒤에 맞춘다(내어쓰기)."""
     out = []
     for spans, bullet in lines:
         text = "".join(t for t, _ in spans)
-        breaks = [] if bullet or not _is_east_asian(text) else _wrap_breaks(spans, room)
+        number = isinstance(bullet, int)
+        if number:
+            pad = " " * bullet, spans[0][1]
+            hang = _char_em(" ", pad[1]["font"], pad[1]["bold"]) * pad[1]["size"] * bullet
+            breaks = _wrap_breaks(spans, room, max(room - hang, room / 2))
+        else:
+            breaks = [] if bullet or not _is_east_asian(text) else _wrap_breaks(spans, room)
         for a, b in zip([0, *breaks], [*breaks, len(text)]):
             part, at = [], 0
             for t, attrs in spans:
@@ -1118,7 +1169,9 @@ def _keep_words(lines, room):
                     part.append((piece, attrs))
             if b < len(text) and part:  # 넘긴 자리의 빈칸은 뺀다(가운데 정렬이 밀리지 않게)
                 part[-1] = (part[-1][0].rstrip(), part[-1][1])
-            out.append((part, bullet))
+            if number and a:
+                part.insert(0, pad)
+            out.append((part, None if number else bullet))
     return out
 
 
