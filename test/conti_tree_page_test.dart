@@ -284,7 +284,7 @@ void main() {
     // 첫째 곡을 골라 특송 ⋯ → 하위 그룹 만들기. 이름의 '/' 는 전각으로 바뀐다.
     await tester.tap(inList('첫째 곡'));
     await settle(tester);
-    await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+    await tester.tap(find.byTooltip('그룹 메뉴'));
     await settle(tester);
     await tester.tap(find.text('하위 그룹 만들기'));
     await settle(tester);
@@ -332,7 +332,8 @@ void main() {
       await tester.tap(find.text(t));
       await settle(tester);
     }
-    expect(find.byIcon(Icons.drag_handle_rounded), findsNWidgets(2));
+    expect(find.byTooltip('항목 메뉴'), findsNWidgets(2));
+    expect(find.byIcon(Icons.drag_handle_rounded), findsNothing);
 
     // 콘티에서 둘째 곡을 골라 두면 그룹 만들기에서 그 항목이 든다.
     await tester.tap(
@@ -352,18 +353,20 @@ void main() {
     expect(find.byIcon(Icons.folder_open_rounded), findsOneWidget);
 
     // 첫째 곡을 폴더 머리 아래 절반으로 끌어 넣는다.
-    final handles = find.byIcon(Icons.drag_handle_rounded);
-    final firstHandle = handles.first; // 그룹 밖 첫째 곡(머리줄 손잡이보다 위)
+    final firstRow = find.descendant(
+      of: find.byType(ContiTreeList),
+      matching: find.text('첫째 곡'),
+    );
     final header = find.ancestor(
       of: find.text('특송'),
       matching: find.byType(InkWell),
     );
     final r = tester.getRect(header.first);
     final g = await tester.startGesture(
-      tester.getCenter(firstHandle),
+      tester.getCenter(firstRow),
       kind: PointerDeviceKind.mouse,
     );
-    await g.moveTo(tester.getCenter(firstHandle) + const Offset(0, 8));
+    await g.moveTo(tester.getCenter(firstRow) + const Offset(0, 8));
     await g.moveTo(Offset(r.center.dx, r.bottom - 4));
     await tester.pump();
     await g.up();
@@ -396,12 +399,13 @@ void main() {
     );
 
     // 풀기(⋯ 메뉴): 항목은 남는다
-    await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+    await tester.tap(find.byTooltip('그룹 메뉴'));
     await settle(tester);
     await tester.tap(find.text('그룹 풀기 (항목 유지)'));
     await settle(tester);
     expect(find.text('특송'), findsNothing);
-    expect(find.byIcon(Icons.drag_handle_rounded), findsNWidgets(2));
+    expect(find.byTooltip('항목 메뉴'), findsNWidgets(2));
+    expect(find.byIcon(Icons.drag_handle_rounded), findsNothing);
 
     await tester.pumpWidget(const SizedBox());
     await settle(tester);
@@ -459,17 +463,15 @@ void main() {
     );
 
     // 첫째 곡을 빈 하위에 끌어 놓으면 특송 안 솔로로 들어가고 힌트가 사라진다.
-    final handle = find
-        .descendant(of: list, matching: find.byIcon(Icons.drag_handle_rounded))
-        .first;
+    final row = find.descendant(of: list, matching: find.text('첫째 곡'));
     final target = tester.getCenter(
       find.ancestor(of: find.text('솔로'), matching: find.byType(InkWell)).first,
     );
     final g = await tester.startGesture(
-      tester.getCenter(handle),
+      tester.getCenter(row),
       kind: PointerDeviceKind.mouse,
     );
-    await g.moveTo(tester.getCenter(handle) + const Offset(0, 8));
+    await g.moveTo(tester.getCenter(row) + const Offset(0, 8));
     await g.moveTo(target);
     await tester.pump();
     await g.up();

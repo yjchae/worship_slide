@@ -421,20 +421,16 @@ def img_staging() -> Image.Image:
             d.text((px + 100, y + 36), title, fill=(30, 35, 40), font=pf(15))
         else:
             d.text((px + 46, y + 36), title, fill=(30, 35, 40), font=pf(15))
-        # 버튼
-        d.rounded_rectangle([px + pw - 90, y + 34, px + pw - 46, y + 60],
-                              radius=5, fill=(240, 62, 62))
-        d.text((px + pw - 80, y + 39), "✕ 제거", fill=PT_WHITE, font=pf(11))
-        d.rounded_rectangle([px + pw - 40, y + 34, px + pw - 10, y + 60],
-                              radius=5, fill=(208, 215, 220))
-        d.text((px + pw - 36, y + 39), "⠿", fill=(80, 90, 95), font=pf(13))
+        for k in range(3):  # ⋯ 메뉴
+            x = px + pw - 34 + k * 7
+            d.ellipse([x, y + 45, x + 3, y + 48], fill=(80, 90, 95))
         d.line([(px + 2, y + 120), (px + pw - 2, y + 120)], fill=(232, 235, 240))
 
     # 오른쪽 설명
     rx = 580
     items = [
-        ("⠿  드래그로 순서 변경", "핸들을 위아래로 드래그"),
-        ("✕  제거 버튼", "순서에서 삭제 (검색 목록 체크 해제)"),
+        ("드래그로 순서 변경", "줄 아무 곳이나 잡고 위아래로 드래그"),
+        ("⋯ 메뉴의 제거", "순서에서 삭제 (검색 목록 체크 해제)"),
         ("클릭", "오른쪽 미리보기가 해당 곡으로 전환"),
         ("패널 접기", "헤더 접기 아이콘으로 공간 확보"),
     ]

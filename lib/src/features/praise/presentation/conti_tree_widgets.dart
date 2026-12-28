@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../../app_colors.dart';
 import '../domain/conti_tree.dart';
 import 'conti_insert_target.dart';
+import 'conti_song_row.dart';
 
 /// 썸네일을 끄는 동안([isActive]) 마우스가 목록 가장자리에 가면 그쪽으로 저절로 스크롤한다.
 /// Draggable 은 스스로 스크롤하지 않아서, 멀리 있는 PPT 중간으로 옮기려면 필요하다.
@@ -126,7 +127,7 @@ class ContiTreeList extends StatefulWidget {
 
   final int itemCount;
 
-  /// 행 하나. [dragging] 은 끌기 손잡이·머리줄이 끌기 시작·끝을 알리는 값이다.
+  /// 행 하나. [dragging] 은 항목 행·머리줄이 끌기 시작·끝을 알리는 값이다.
   final Widget Function(
     BuildContext context,
     int rowIndex,
@@ -265,7 +266,7 @@ Widget _dragFeedback(ColorScheme cs, Widget child) => Transform.translate(
 );
 
 /// 행 전체를 끌 수 있게 감싼다(마우스·펜). 6px 넘게 움직여야 끌기라 클릭으로 고르기·버튼은 그대로다.
-/// 손가락으로는 목록 스크롤이 먼저라 손잡이([ContiDragHandle])로만 끈다.
+/// 손가락으로는 목록 스크롤이라 끌지 못한다.
 class ContiRowDraggable extends StatelessWidget {
   const ContiRowDraggable({
     super.key,
@@ -354,39 +355,6 @@ Widget _titleFeedback(ColorScheme cs, String title) => _dragFeedback(
     style: const TextStyle(fontSize: 13),
   ),
 );
-
-/// 항목 행 끝의 끌기 손잡이. 끄는 동안 목록 가장자리 자동 스크롤이 켜진다([dragging]).
-class ContiDragHandle extends StatelessWidget {
-  const ContiDragHandle({
-    super.key,
-    required this.data,
-    required this.title,
-    required this.dragging,
-  });
-
-  final ContiRowDrag data;
-  final String title;
-  final ValueNotifier<bool> dragging;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Draggable<ContiRowDrag>(
-      data: data,
-      dragAnchorStrategy: pointerDragAnchorStrategy,
-      feedback: _titleFeedback(cs, title),
-      onDragStarted: () => dragging.value = true,
-      onDragEnd: (_) => dragging.value = false,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.grab,
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Icon(Icons.drag_handle_rounded, color: cs.outline),
-        ),
-      ),
-    );
-  }
-}
 
 /// 그룹 안 행을 [depth] 단계만큼 들여쓰고 단계마다 왼쪽에 세로 가이드선을 긋는다. 0 이면 그대로.
 Widget contiIndent(ColorScheme cs, int depth, Widget child) {
@@ -770,7 +738,6 @@ class _ContiGroupHeaderState extends State<ContiGroupHeader> {
     final range = h.empty
         ? '비어 있음'
         : '${h.number}~${h.number + h.unitCount - 1}번';
-    final menuDim = editing ? 0.4 : 1.0;
     final body = Material(
       color: widget.holdsSelected ? cs.secondaryContainer : Colors.transparent,
       borderRadius: BorderRadius.circular(AppRadius.control),
@@ -787,7 +754,7 @@ class _ContiGroupHeaderState extends State<ContiGroupHeader> {
                   ? ', 접힘'
                   : ', 펼침'}',
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(2, 4, 0, 4),
+            padding: const EdgeInsets.fromLTRB(2, 4, 4, 4),
             child: LayoutBuilder(
               builder: (context, box) => Row(
                 children: [
@@ -875,16 +842,10 @@ class _ContiGroupHeaderState extends State<ContiGroupHeader> {
                   const SizedBox(width: 2),
                   _plus(cs),
                   Opacity(
-                    opacity: menuDim,
-                    child: PopupMenuButton<_GroupMenu>(
-                      icon: const Icon(Icons.more_horiz_rounded, size: 20),
+                    opacity: editing ? 0.4 : 1,
+                    child: ContiMenuButton<_GroupMenu>(
+                      title: h.label,
                       tooltip: '그룹 메뉴',
-                      padding: EdgeInsets.zero,
-                      style: IconButton.styleFrom(
-                        minimumSize: const Size(32, 32),
-                        padding: EdgeInsets.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
                       onSelected: (m) => switch (m) {
                         _GroupMenu.rename => widget.onRename(),
                         _GroupMenu.sub => widget.onCreateSub(),
@@ -937,22 +898,6 @@ class _ContiGroupHeaderState extends State<ContiGroupHeader> {
                             child: Text('그룹과 항목 삭제…'),
                           ),
                       ],
-                    ),
-                  ),
-                  Opacity(
-                    opacity: menuDim,
-                    child: Tooltip(
-                      message: '끌어서 옮기기. 다른 그룹 위에 놓으면 그 안으로 들어가요',
-                      child: MouseRegion(
-                        cursor: SystemMouseCursors.grab,
-                        child: Padding(
-                          padding: const EdgeInsets.all(8),
-                          child: Icon(
-                            Icons.drag_handle_rounded,
-                            color: cs.outline,
-                          ),
-                        ),
-                      ),
                     ),
                   ),
                 ],

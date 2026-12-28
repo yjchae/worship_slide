@@ -25,8 +25,7 @@ class ChordKeyChip extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final changed = song.chordTranspose != 0;
     final hidden = hiddenChordPageCount(song.chordLyrics, song.lyrics);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+    return Wrap(
       children: [
         Tooltip(
           message: '조 바꾸기 (싱어·휴대폰·코드 보기만, 관객 화면은 그대로)',

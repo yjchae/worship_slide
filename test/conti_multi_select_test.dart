@@ -126,25 +126,25 @@ void main() {
       [false, true, false, false],
     );
 
-    // 가곡·다곡을 고르고 가곡 손잡이를 라곡 아래로 끌면 둘이 같이 간다
+    // 가곡·다곡을 고르고 가곡 번호를 잡아 라곡 아래로 끌면 둘이 같이 간다
     await tapWith(tester, '가곡');
     await tapWith(tester, '다곡', key: LogicalKeyboardKey.controlLeft);
-    final handle = find.byIcon(Icons.drag_handle_rounded).first;
+    final number = inList('1');
     final last = tester.getRect(
       find.ancestor(of: inList('라곡'), matching: find.byType(InkWell)).first,
     );
     final g = await tester.startGesture(
-      tester.getCenter(handle),
+      tester.getCenter(number),
       kind: PointerDeviceKind.mouse,
     );
-    await g.moveTo(tester.getCenter(handle) + const Offset(0, 8));
+    await g.moveTo(tester.getCenter(number) + const Offset(0, 8));
     await g.moveTo(Offset(last.center.dx, last.bottom - 4));
     await tester.pump();
     await g.up();
     await settle(tester);
     expect(order(tester), ['나곡', '라곡', '가곡', '다곡']);
 
-    // 손잡이가 아니라 줄 글자를 잡아도 끌린다(고른 둘이 같이 맨 앞으로).
+    // 줄 글자를 잡아도 끌린다(고른 둘이 같이 맨 앞으로).
     final from = tester.getCenter(inList('가곡'));
     final first = tester.getRect(
       find.ancestor(of: inList('나곡'), matching: find.byType(InkWell)).first,
@@ -169,6 +169,53 @@ void main() {
       [for (final t in titles) selected(tester, t)],
       [false, true, false, false],
     );
+    await tapWith(tester, '가곡');
+    await tapWith(tester, '다곡', key: LogicalKeyboardKey.controlLeft);
+
+    // ⋯ 를 눌러도 고르기는 그대로고, 둘을 골랐어도 '제거'는 그 줄만. ⌘/Ctrl+Z 로 돌아온다.
+    final menus = find.descendant(
+      of: find.byType(ContiTreeList),
+      matching: find.byTooltip('항목 메뉴'),
+    );
+    final picked = [true, false, true, false]; // 가곡·다곡
+    await tester.tap(menus.at(2), kind: PointerDeviceKind.mouse); // 나곡 줄
+    await settle(tester);
+    expect([for (final t in titles) selected(tester, t)], picked);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    await settle(tester); // 닫히는 애니메이션까지
+    expect(find.text('제거'), findsNothing);
+    expect([for (final t in titles) selected(tester, t)], picked);
+    // 키보드: ⋯ 에 포커스를 두고 Enter 로 열고, Esc 로 닫으면 포커스가 ⋯ 에 남는다.
+    final focus = Focus.of(
+      tester.element(
+        find.descendant(
+          of: menus.at(2),
+          matching: find.byIcon(Icons.more_horiz_rounded),
+        ),
+      ),
+    );
+    focus.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle(tester);
+    expect(find.text('제거'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    await settle(tester); // 닫히는 애니메이션까지
+    expect(find.text('제거'), findsNothing);
+    expect(focus.hasPrimaryFocus, isTrue);
+    await tester.tap(menus.first); // 가곡 줄
+    await settle(tester);
+    await tester.tap(find.text('제거'));
+    await settle(tester);
+    expect(inList('가곡'), findsNothing);
+    expect(inList('다곡'), findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settle(tester);
+    expect(order(tester), ['가곡', '다곡', '나곡', '라곡']);
     await tapWith(tester, '가곡');
     await tapWith(tester, '다곡', key: LogicalKeyboardKey.controlLeft);
 
