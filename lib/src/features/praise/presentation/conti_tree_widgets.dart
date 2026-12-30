@@ -744,8 +744,8 @@ class _ContiGroupHeaderState extends State<ContiGroupHeader> {
                           ),
                   ),
                   if (h.empty)
-                    // 좁으면 힌트는 생략한다.
-                    if (box.maxWidth >= 300)
+                    // 폭을 줄인 콘티 패널에서도 이름 칸과 끌기 힌트가 함께 들어갈 수 있게 한다.
+                    if (box.maxWidth >= 240)
                       Flexible(
                         child: Tooltip(
                           message: '빈 그룹은 저장하지 않아요. 항목을 넣으면 저장돼요.',

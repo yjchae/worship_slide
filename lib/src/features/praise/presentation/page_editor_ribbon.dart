@@ -637,7 +637,7 @@ Widget _menuButton<T extends Object>({
               children: [
                 Icon(icon, size: 18),
                 const SizedBox(width: 10),
-                Text(text),
+                Flexible(child: Text(text)),
               ],
             ),
           )
