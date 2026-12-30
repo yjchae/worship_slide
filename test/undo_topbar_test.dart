@@ -67,12 +67,16 @@ void main() {
     final undo = find.widgetWithIcon(IconButton, Icons.undo_rounded);
     expect(tester.widget<IconButton>(undo).onPressed, isNull);
 
+    await tester.tap(find.text('찬양 추가'));
+    await settle(tester);
     for (final t in ['첫째 곡', '둘째 곡']) {
       await tester.tap(find.text(t));
       await tester.pump(const Duration(milliseconds: 50));
       await tester.tap(find.text(t));
       await settle(tester);
     }
+    await tester.tap(find.byTooltip('자료 추가 닫기'));
+    await settle(tester);
 
     Future<void> makeGroup(String name) async {
       await tester.tap(find.byIcon(Icons.create_new_folder_outlined));

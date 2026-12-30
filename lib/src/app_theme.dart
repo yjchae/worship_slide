@@ -31,10 +31,10 @@ const _lightScheme = ColorScheme(
   outline: AppColors.outline,
   outlineVariant: AppColors.line,
   surfaceContainerLowest: Colors.white,
-  surfaceContainerLow: Color(0xFFFAFAFB),
+  surfaceContainerLow: Color(0xFFF8F9F5),
   surfaceContainer: AppColors.canvas,
-  surfaceContainerHigh: Color(0xFFEFEFF2),
-  surfaceContainerHighest: Color(0xFFE9E9ED),
+  surfaceContainerHigh: Color(0xFFE9EDE6),
+  surfaceContainerHighest: Color(0xFFE0E7DE),
   inverseSurface: AppColors.ink,
   onInverseSurface: Colors.white,
   shadow: Colors.black,
@@ -133,7 +133,7 @@ ColorScheme _tinted({
 
 /// 앱 화면 테마 7종. 이름 = ui_theme.txt 에 남는 값 (예전 'light'/'dark' 그대로 읽힌다).
 enum AppThemeKind {
-  light('밝은', Color(0xFFF4F5F8), Color(0xFF4D5E82)),
+  light('밝은', AppColors.canvas, AppColors.point),
   dark('어두운', Color(0xFF141417), Color(0xFF93A5CC)),
   lemon('레몬', Color(0xFFFBF8DC), Color(0xFFE0C200)),
   ivory('아이보리', Color(0xFFF6F1E4), Color(0xFFA9823F)),

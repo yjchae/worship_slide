@@ -71,6 +71,8 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const MaterialApp(home: PraiseHomePage()));
     await settle(tester);
+    await tester.tap(find.text('찬양 추가'));
+    await settle(tester);
     for (final t in ['첫째 곡', '둘째 곡', '셋째 곡']) {
       await tester.tap(find.text(t));
       await tester.pump(const Duration(milliseconds: 50));

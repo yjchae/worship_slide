@@ -2864,7 +2864,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
 
   Widget _canvasArea(ColorScheme cs) {
     return ColoredBox(
-      color: cs.surfaceContainerHigh,
+      color: Theme.of(context).scaffoldBackgroundColor,
       child: GestureDetector(
         // 틀 밖을 눌러도 선택을 푼다. onTapDown 은 요소를 누를 때도 불린다.
         behavior: HitTestBehavior.opaque,

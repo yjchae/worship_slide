@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 // ignore: depend_on_referenced_packages
 import 'package:sqflite_common/sqflite_logger.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:worship_slides/src/features/bible/data/bible_repository.dart';
 import 'package:worship_slides/src/features/praise/data/praise_repository.dart';
 import 'package:worship_slides/src/features/praise/domain/praise_song.dart';
 import 'package:worship_slides/src/features/praise/presentation/conti_tree_widgets.dart';
@@ -65,6 +66,17 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: PraiseHomePage()));
     await settle(tester);
     expect(tester.takeException(), isNull, reason: '준비 화면');
+    await tester.tap(find.text('찬양 추가'));
+    await settle(tester);
+    final firstSong = find.text('첫째 곡');
+    await tester.scrollUntilVisible(
+      firstSong,
+      48,
+      scrollable: find.descendant(
+        of: find.byKey(const ValueKey('workspace-song-results')),
+        matching: find.byType(Scrollable),
+      ),
+    );
     await tester.tap(find.text('첫째 곡'));
     await tester.pump(const Duration(milliseconds: 50));
     await tester.tap(find.text('첫째 곡'));
@@ -103,6 +115,95 @@ void main() {
     await settle(tester);
     expect(presentationCalls, contains('closeSingerWindow'));
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await settle(tester);
+  });
+
+  testWidgets('찬양·말씀을 각각 열고 바로 뒤에 담으며 발표 중에는 미리보기만 바꾼다', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(
+      () => BibleRepository().importFromJson(
+        '{"시편":{"23":{"1":"테스트 본문 하나","2":"테스트 본문 둘"}}}',
+        version: '테스트 역본',
+      ),
+    );
+    await tester.pumpWidget(const MaterialApp(home: PraiseHomePage()));
+    await settle(tester);
+    final conti = find.byType(ContiTreeList);
+
+    await tester.tap(find.text('찬양 추가'));
+    await settle(tester);
+    final song = find.ancestor(
+      of: find.text('첫째 곡'),
+      matching: find.byType(ListTile),
+    );
+    await tester.tap(song);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('자료 미리보기'), findsOneWidget);
+    final songRow = find.ancestor(
+      of: song,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Row &&
+            widget.children.any(
+              (child) => child is IconButton && child.tooltip == '찬양 담기',
+            ),
+      ),
+    );
+    await tester.tap(
+      find.descendant(of: songRow, matching: find.byTooltip('찬양 담기')),
+    );
+    await settle(tester);
+    expect(
+      find.descendant(of: conti, matching: find.text('첫째 곡')),
+      findsOneWidget,
+    );
+
+    presentationCalls.clear();
+    await tester.tap(find.byTooltip('발표 설정'));
+    await settle(tester);
+    await tester.tap(find.text('송출 없이 연습'));
+    await settle(tester);
+    expect(find.text('현재 슬라이드'), findsOneWidget);
+    expect(presentationCalls, isNot(contains('openWindow')));
+    await tester.tap(find.text('콘티 준비'));
+    await settle(tester);
+
+    await tester.tap(find.text('말씀 추가'));
+    await settle(tester);
+    expect(find.text('첫째 곡 다음에 추가'), findsOneWidget);
+    Finder field(String label) => find.byWidgetPredicate(
+      (widget) => widget is TextField && widget.decoration?.labelText == label,
+    );
+    await tester.enterText(field('성경 검색'), '시편');
+    await tester.enterText(field('장'), '23');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await settle(tester);
+    final verse = find.byType(CheckboxListTile).first;
+    await tester.tap(verse);
+    await settle(tester);
+    await tester.tap(find.text('1절 1페이지로 추가'));
+    await settle(tester);
+    expect(
+      find.descendant(of: conti, matching: find.textContaining('시편')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('발표 시작'));
+    await settle(tester);
+    await tester.tap(find.text('콘티 준비'));
+    await settle(tester);
+    presentationCalls.clear();
+    await tester.tap(find.descendant(of: conti, matching: find.text('첫째 곡')));
+    await settle(tester);
+    expect(presentationCalls, isNot(contains('updatePage')));
+    await tester.tap(find.text('선택 페이지 송출'));
+    await settle(tester);
+    expect(presentationCalls, contains('updatePage'));
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('발표 종료'));
     await tester.pumpWidget(const SizedBox());
     await settle(tester);
   });
@@ -261,12 +362,16 @@ void main() {
     addTearDown(() => FlutterError.onError = onError);
     await tester.pumpWidget(const MaterialApp(home: PraiseHomePage()));
     await settle(tester);
+    await tester.tap(find.text('찬양 추가'));
+    await settle(tester);
     for (final t in ['첫째 곡', '둘째 곡']) {
       await tester.tap(find.text(t));
       await tester.pump(const Duration(milliseconds: 50));
       await tester.tap(find.text(t));
       await settle(tester);
     }
+    await tester.tap(find.byTooltip('자료 추가 닫기'));
+    await settle(tester);
     final list = find.byType(ContiTreeList);
     Finder inList(String t) =>
         find.descendant(of: list, matching: find.text(t));
@@ -326,12 +431,16 @@ void main() {
     await settle(tester);
 
     // 곡 둘을 콘티에 담는다(검색 결과 더블클릭 = 두 번 탭).
+    await tester.tap(find.text('찬양 추가'));
+    await settle(tester);
     for (final t in ['첫째 곡', '둘째 곡']) {
       await tester.tap(find.text(t));
       await tester.pump(const Duration(milliseconds: 50));
       await tester.tap(find.text(t));
       await settle(tester);
     }
+    await tester.tap(find.byTooltip('자료 추가 닫기'));
+    await settle(tester);
     expect(find.byIcon(Icons.drag_handle_rounded), findsNWidgets(2));
 
     // 콘티에서 둘째 곡을 골라 두면 그룹 만들기에서 그 항목이 든다.
@@ -418,12 +527,16 @@ void main() {
     addTearDown(() => FlutterError.onError = onError);
     await tester.pumpWidget(const MaterialApp(home: PraiseHomePage()));
     await settle(tester);
+    await tester.tap(find.text('찬양 추가'));
+    await settle(tester);
     for (final t in ['첫째 곡', '둘째 곡']) {
       await tester.tap(find.text(t));
       await tester.pump(const Duration(milliseconds: 50));
       await tester.tap(find.text(t));
       await settle(tester);
     }
+    await tester.tap(find.byTooltip('자료 추가 닫기'));
+    await settle(tester);
     final list = find.byType(ContiTreeList);
     await tester.tap(find.descendant(of: list, matching: find.text('둘째 곡')));
     await settle(tester);

@@ -1,0 +1,951 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Worship Slides · UI 시안</title>
+<style>
+@font-face{font-family:Pretendard;src:url("../../assets/fonts/Pretendard-Regular.ttf")}
+@font-face{font-family:Pretendard;src:url("../../assets/fonts/Pretendard-SemiBold.ttf");font-weight:600}
+@font-face{font-family:NanumMyeongjo;src:url("../../assets/fonts/NanumMyeongjo-Regular.ttf")}
+:root{color-scheme:light;--ink:#202b27;--muted:#59655e;--line:#dce1d9;--paper:#fcfcf9;--desk:#edefea;--green:#265548;--tint:#e5eee8;--white:#fff;--live:#a13e35;font:14px Pretendard,"Noto Sans CJK KR",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--desk);color:var(--ink);min-width:320px}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;background:var(--white);border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-weight:600;white-space:nowrap}
+button:hover{background:var(--tint)}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid #44765f;outline-offset:2px}
+button[aria-pressed="true"]{color:var(--green)}
+button:disabled{opacity:.42;cursor:default}
+.primary{background:var(--green);color:white;border-color:var(--green)}
+.primary:hover{background:#1d4539}
+.ghost{background:transparent;border-color:transparent}
+[hidden]{display:none!important}
+.shell{height:100dvh;min-height:525px;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.top{min-height:70px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:16px;padding:12px 24px;background:var(--paper);border-bottom:1px solid var(--line);z-index:4}
+.document,.top-actions,.modes,.canvas-actions,.pager,.right-tabs{display:flex;align-items:center;gap:8px}
+.document{min-width:0}
+.brand{display:grid;place-items:center;width:35px;height:35px;flex:none;border-radius:10px;background:var(--green);color:white}
+.brand span{width:17px;height:12px;border:1px solid currentColor;border-radius:2px;position:relative}
+.brand span::after{content:"";position:absolute;width:8px;height:1px;background:currentColor;bottom:-5px;left:4px}
+.document strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
+.document small{display:block;color:var(--muted);margin-top:3px;white-space:nowrap}
+.modes,.right-tabs{padding:3px;background:#edeee9;border-radius:10px}
+.modes button,.right-tabs button{background:transparent;border-color:transparent;padding:7px 14px}
+.modes button[aria-pressed="true"],.right-tabs button[aria-pressed="true"]{background:white;border-color:#e3e7df;box-shadow:0 1px 2px #202b2710}
+.top-actions{justify-content:flex-end}
+.workspace{position:relative;display:grid;grid-template-columns:240px minmax(0,1fr) 284px;overflow:hidden}
+.side{background:var(--paper);overflow:auto;padding:22px 18px}
+.left{border-right:1px solid var(--line)}
+.right{border-left:1px solid var(--line)}
+.side-head,.field,.section-title,.scope,.tray-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+h1,h2,h3,p{margin:0}
+h1{font-size:22px;line-height:1.25}
+h2{font-size:17px}
+h3{font-size:13px}
+.meta,small{font-size:12px;color:var(--muted)}
+.side-head{margin-bottom:4px}
+.group{font-size:12px;font-weight:600;color:var(--muted);padding:22px 7px 7px}
+.entry{display:flex;gap:9px;align-items:center;width:100%;padding:9px 7px;border-color:transparent;background:transparent;text-align:left}
+.entry[aria-pressed="true"]{background:var(--tint)}
+.order{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;flex:none}
+.entry-label{overflow:hidden;text-overflow:ellipsis}
+.entry small{margin-left:auto;font-weight:400}
+.mini-list{margin:4px 0 6px 17px;border-left:1px solid var(--line);padding-left:7px}
+.mini{display:flex;align-items:center;gap:9px;width:100%;padding:5px;background:none;border-color:transparent;text-align:left}
+.mini[aria-pressed="true"]{background:#eef2ec}
+.mini[aria-pressed="true"] .thumb{outline:2px solid var(--green);outline-offset:2px}
+.thumb{background:var(--slide,#263e39);color:#fff;display:grid;place-items:center;aspect-ratio:16/9;width:63px;border-radius:3px;font:8px Georgia,serif;text-align:center;padding:2px}
+.stage{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--desk);padding:25px clamp(18px,3vw,46px) 20px;overflow:auto}
+.canvas-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.canvas-head .meta{display:block;margin-top:6px}
+.mount{min-height:180px;flex:1;display:grid;place-items:center;padding:28px 0;container-type:inline-size;overflow:hidden}
+.slide{width:min(100%,900px);aspect-ratio:16/9;max-width:min(900px,calc((100dvh - 252px) * 1.7778));min-width:min(100%,280px);position:relative;display:grid;place-content:center;text-align:center;background:var(--slide);color:#fff;border-radius:3px;box-shadow:0 15px 36px #253c3130;overflow:hidden;padding:6%;isolation:isolate}
+.slide::before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at 85% 103%,#d7edc342,transparent 61%),radial-gradient(ellipse at 14% 0,#ffffff16,transparent 55%)}
+.slide .kicker{color:#d8e7db;font-size:clamp(8px,1.45cqw,13px);letter-spacing:.17em;margin-bottom:1.3em}
+.slide .line{font-size:clamp(16px,4.65cqw,47px);font-family:NanumMyeongjo,"Noto Serif CJK KR",serif;line-height:1.42;word-break:keep-all}
+.slide .sub{font-size:clamp(9px,1.8cqw,17px);color:#dbe9df;margin-top:1.1em;line-height:1.35}
+.pager{justify-content:space-between;border-top:1px solid #d6dcd3;padding-top:12px}
+.pager .nav{display:flex;align-items:center;gap:8px}
+.nav button{min-width:34px;padding:7px 9px}
+.right-tabs{margin-bottom:20px}
+.right-tabs button{flex:1}
+.scope{background:#eef1eb;border:1px solid var(--line);border-radius:9px;padding:10px 11px;margin-bottom:14px;font-size:13px}
+.scope select{max-width:132px;border:0;background:transparent;font-weight:600}
+.property{padding:16px 0;border-top:1px solid var(--line)}
+.field{margin-top:11px;font-size:13px;color:var(--muted);min-height:30px}
+.field span:last-child,.field strong{color:var(--ink)}
+.swatches{display:flex;gap:8px;margin-top:12px}
+.swatches button{width:27px;height:27px;background:var(--sample);border-radius:50%;padding:0;border:1px solid #202b2744}
+.swatches button[aria-pressed="true"]{outline:2px solid var(--green);outline-offset:2px}
+.status{background:var(--paper);border-top:1px solid var(--line);color:var(--muted);padding:9px 24px;display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px}
+.status-dot{display:inline-block;width:7px;height:7px;background:var(--green);border-radius:50%;margin-right:6px}
+.on-air .status-dot{background:var(--live)}
+.narrow{display:none}
+.drawer-controls{justify-content:flex-end;margin-bottom:8px}
+.library input,.memo{width:100%;padding:9px 10px;background:white;border:1px solid var(--line);border-radius:8px;margin:14px 0 5px;font:inherit;color:inherit}
+.result{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 0;border-bottom:1px solid var(--line)}
+.result small{display:block;margin-top:3px}
+.insert-tools{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px}
+.editing .slide .line{outline:1px dashed #e0ede3;outline-offset:8px}
+.editing .slide .line:focus{outline:2px solid #fff}
+.presenter .stage{background:#252d2a;color:#f4f8f4}
+.presenter .stage .meta{color:#c0cdc3}
+.presenter .stage button:not(.primary){background:#35423b;color:#fff;border-color:#4c5d53}
+.presenter .pager{border-color:#4c5d53}
+.presenter .slide.is-black{background:#000}
+.slide.is-black>*,
+.slide.is-black::before{visibility:hidden}
+.preview-next{display:grid;place-items:center;text-align:center;color:white;background:var(--slide);border-radius:5px;aspect-ratio:16/9;padding:10px;margin-top:12px}
+.tray{display:flex;gap:10px;overflow:auto;margin-top:10px;padding:4px}
+.tray button{background:transparent!important;padding:4px!important;display:grid;gap:5px;justify-items:center}
+.tray button[aria-pressed="true"]{outline:2px solid #adceb9;color:white}
+.file{position:relative}
+.file summary{list-style:none;cursor:pointer;padding:8px;font-weight:600}
+.file summary::-webkit-details-marker{display:none}
+.file-menu{position:absolute;right:0;top:36px;background:var(--paper);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 20px #202b2720;padding:8px;z-index:5;min-width:145px}
+.file-menu button{display:block;width:100%;text-align:left}
+@media(max-width:1179px){
+ .workspace{grid-template-columns:225px minmax(0,1fr)}
+ .right{display:none;position:absolute;right:0;top:0;bottom:0;width:min(284px,100%);z-index:2;box-shadow:-8px 0 25px #202b2720}
+ .right.open{display:block}
+ .narrow.right-toggle{display:inline-block}
+ .drawer-controls.narrow{display:flex}
+ .stage{padding-inline:20px}
+ .presenter .slide{max-width:calc((100dvh - 340px) * 1.7778)}
+}
+@media(max-width:800px){
+ .workspace{grid-template-columns:minmax(0,1fr)}
+ .left{display:none;position:absolute;left:0;top:0;bottom:0;width:min(245px,100%);z-index:2;box-shadow:8px 0 25px #202b2720}
+ .left.open{display:block}
+ .narrow.left-toggle{display:inline-block}
+ .top{grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:8px 14px}
+ .modes{grid-column:1/-1;grid-row:2;justify-self:center}
+ .stage{padding:14px}
+ .mount{padding:14px 0;min-height:148px}
+ .status{padding-inline:14px}
+}
+@media(max-width:420px){
+ .top .brand,.status .dimension{display:none}
+ .top-actions{gap:3px}
+ .top-actions button{padding-inline:8px}
+}
+.shell{grid-template-rows:auto minmax(0,1fr) auto auto}
+.quick-add{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:18px 0 3px}
+.quick-add button{padding:8px 5px;font-size:13px;background:var(--tint);color:var(--green);border-color:#d3e3d9}
+.quick-add button:hover{background:#d6e8dd}
+.quick-add button span{margin-right:2px}
+.review{display:flex;align-items:center;gap:4px;overflow:auto;padding:6px 18px;border-top:1px solid var(--line);background:#e5e9e2}
+.review button{font-size:12px;background:transparent;padding:6px 9px;border-color:transparent}
+.review button[aria-current="page"]{background:var(--paper);color:var(--green);border-color:#cad6cc}
+.review .review-label{font-size:11px;font-weight:600;color:var(--muted);padding:0 9px;white-space:nowrap}
+.work-page{overflow:auto;padding:25px clamp(18px,3vw,48px) 20px;display:flex;flex-direction:column;gap:22px;min-width:0}
+.work-heading{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.work-heading h1{font-size:clamp(23px,3.2vw,34px);letter-spacing:-.045em}
+.work-parent{color:var(--green);font-size:12px;margin-bottom:7px;font-weight:600}
+.work-subtitle{color:var(--muted);margin-top:8px;line-height:1.45}
+.work-header-actions{display:flex;gap:6px}
+.work-footer{margin-top:auto;padding-top:14px;border-top:1px solid #d6dcd3;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.work-footer .meta{line-height:1.4}
+.work-search,.control-input{width:100%;padding:11px 13px;background:white;border:1px solid #cbd6ce;border-radius:8px;font:inherit;color:inherit}
+.search-tools{display:flex;gap:8px;margin-bottom:16px}
+.search-tools label{min-width:0;flex:1;display:grid;gap:6px;color:var(--muted);font-size:12px}
+.list-card,.setup-card,.design-card{background:var(--paper);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.list-head,.design-card header,.setup-card header{padding:13px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px}
+.list-row{display:flex;gap:13px;align-items:center;width:100%;padding:13px 16px;border:0;border-radius:0;background:transparent;text-align:left;white-space:normal}
+.list-row+.list-row{border-top:1px solid #e7ebe5}
+.list-row[aria-pressed="true"]{background:var(--tint);box-shadow:inset 3px 0 var(--green)}
+.row-icon{height:34px;min-width:35px;border-radius:7px;background:#edf1eb;display:grid;place-items:center;color:var(--green);font-weight:600;font-size:13px}
+.row-copy{min-width:0;flex:1}
+.row-copy strong,.row-copy small,.context-meta{display:block}
+.row-copy small{margin-top:3px;font-weight:400;line-height:1.35}
+.line-check{accent-color:var(--green);width:17px;height:17px;flex:none}
+.context-title{margin-bottom:6px}
+.context-meta{margin-bottom:15px}
+.context-slide{display:grid;place-items:center;background:var(--slide);color:white;border-radius:6px;aspect-ratio:16/9;padding:12px;text-align:center;white-space:pre-line;font-family:NanumMyeongjo,serif;line-height:1.45;margin:11px 0 16px}
+.context-copy{border-top:1px solid var(--line);padding-top:13px;color:var(--muted);line-height:1.55;font-size:13px}
+.context-copy strong{display:block;color:var(--ink);margin-bottom:5px}
+.form-line{display:grid;gap:6px;padding:14px 16px;border-top:1px solid var(--line)}
+.form-line:first-child{border-top:0}
+.form-line textarea{resize:vertical;min-height:62px}
+.form-line .meta{color:var(--green);font-weight:600}
+.card-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.design-card{display:flex;flex-direction:column;gap:8px;padding:12px;align-items:stretch;text-align:left}
+.design-card[aria-pressed="true"]{outline:2px solid var(--green);outline-offset:1px}
+.design-sample{height:68px;border-radius:5px;background:var(--slide);color:white;display:grid;place-items:center;font-family:NanumMyeongjo,serif}
+.setup-card+.setup-card{margin-top:12px}
+.setup-card .field{padding:0 16px 12px}
+.setup-card .field select{width:min(62%,235px)}
+.media-card .row-icon{height:52px;min-width:65px;background:#dce6de;font-size:19px}
+.workspace:has(.work-page:not([hidden])) .right{background:#f8f9f5}
+.presenter .mount{padding-block:12px}
+.presenter .slide{max-width:min(900px,calc(max(190px,100dvh - 325px) * 1.7778))}
+@media(max-width:800px){.work-page{padding:14px;gap:15px}.work-heading{flex-wrap:wrap}.search-tools{flex-wrap:wrap}.search-tools label{min-width:115px}.work-parent{margin-bottom:4px}.review{padding-inline:8px}}
+</style>
+<div class="shell" id="shell">
+  <header class="top">
+    <div class="document">
+      <div class="brand" aria-hidden="true"><span></span></div>
+      <div><strong id="document-title">주일예배 콘티</strong><small id="doc-meta">저장됨</small></div>
+    </div>
+    <nav class="modes" aria-label="작업 모드">
+      <button id="prepare" aria-pressed="true">콘티 준비</button>
+      <button id="present" aria-pressed="false">발표 보기</button>
+    </nav>
+    <div class="top-actions">
+      <details class="file" id="file"><summary>파일 ⌄</summary>
+        <div class="file-menu">
+          <button class="ghost" disabled>새 콘티</button>
+          <button class="ghost" id="open-conti">콘티 열기</button>
+          <button class="ghost" disabled>저장</button>
+          <button class="ghost" disabled>가져오기</button>
+          <button class="ghost" disabled>PPTX 내보내기</button>
+        </div>
+      </details>
+      <button id="cancel" hidden>취소</button>
+      <button class="primary" id="start">▷ &nbsp;발표 시작</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <aside class="side left" id="left" aria-label="콘티 순서">
+      <div class="side-head"><h2>콘티</h2><button class="ghost" id="add-other" aria-label="페이지와 미디어 추가">＋</button><button class="narrow left-toggle ghost" id="close-left" aria-label="콘티 닫기">×</button></div>
+      <p class="meta" id="counts"></p>
+      <div class="quick-add" id="quick-add">
+        <button id="add-song"><span aria-hidden="true">♪</span> 찬양 추가</button>
+        <button id="add-bible"><span aria-hidden="true">＋</span> 말씀 추가</button>
+      </div>
+      <div id="sequence"></div>
+    </aside>
+
+    <section class="stage" id="stage" aria-label="슬라이드 작업 공간">
+      <div class="canvas-head">
+        <div><h1 id="title"></h1><span class="meta" id="subtitle"></span></div>
+        <div class="canvas-actions">
+          <button class="narrow left-toggle" id="left-toggle" aria-controls="left" aria-expanded="false">콘티</button>
+          <button class="narrow right-toggle" id="right-toggle" aria-controls="right" aria-expanded="false">속성</button>
+          <button id="lyrics">가사 편집</button><button id="edit">페이지 편집</button>
+          <button id="black" aria-pressed="false" hidden>검은 화면</button>
+          <button class="primary" id="take" hidden>띄우기</button>
+        </div>
+      </div>
+      <div class="insert-tools" id="insert" hidden>
+        <button id="text-tool">＋ 글 상자</button><button disabled>그림</button><button disabled>도형</button><button disabled>표</button><button disabled>시계</button>
+      </div>
+      <div class="mount">
+        <div class="slide" id="slide">
+          <div class="kicker" id="slide-kicker"></div>
+          <div class="line" id="slide-line"></div>
+          <div class="sub" id="slide-sub"></div>
+        </div>
+      </div>
+      <div class="pager">
+        <div class="nav"><button id="prev" aria-label="이전 페이지">‹</button><span class="meta" id="position"></span><button id="next" aria-label="다음 페이지">›</button></div>
+        <span class="meta" id="pager-label">미리보기 · 맞춤</span>
+      </div>
+      <div class="tray" id="tray" aria-label="발표 페이지" hidden></div>
+    </section>
+
+    <section class="work-page" id="work-page" hidden aria-labelledby="screen-title">
+      <header class="work-heading">
+        <button class="narrow left-toggle" id="work-left" aria-label="콘티 열기">☰</button>
+        <div><p class="work-parent" id="work-parent"></p><h1 id="screen-title"></h1><p class="work-subtitle" id="work-subtitle"></p></div>
+        <div class="work-header-actions"><button class="narrow right-toggle" id="work-right">미리보기</button><button id="close-page">닫기</button></div>
+      </header>
+      <div id="work-body"></div>
+      <div class="work-footer" id="work-footer"></div>
+    </section>
+    <aside class="side right" id="right" aria-label="속성과 자료">
+      <div class="drawer-controls narrow drawer-close"><button class="ghost" id="close-right" aria-label="오른쪽 패널 닫기">×</button></div>
+      <div class="right-tabs" id="right-tabs" aria-label="오른쪽 패널">
+        <button id="properties-tab" aria-pressed="true">속성</button>
+        <button id="library-tab" aria-pressed="false">디자인</button>
+      </div>
+      <div id="properties"></div>
+      <section id="context" hidden aria-label="선택 항목 미리보기"></section>
+      <section id="console" hidden>
+        <div class="section-title"><h2>다음 슬라이드</h2><small id="next-number"></small></div>
+        <div class="preview-next" id="next-preview"></div>
+        <div class="property" style="margin-top:18px">
+          <div class="section-title"><h3>경과 시간</h3><strong id="timer">00:00</strong></div>
+        </div>
+        <div class="property"><label for="memo"><h3>발표 메모</h3></label><textarea id="memo" class="memo" rows="3" placeholder="이 페이지 메모"></textarea></div>
+        <div class="property"><h3>발표 도구</h3><div class="field"><span>싱어 화면 · 리모컨 · OBS</span></div></div>
+      </section>
+    </aside>
+  </main>
+
+  <nav class="review" id="review" aria-label="시안 10개 화면"></nav>
+  <footer class="status">
+    <span role="status"><i class="status-dot" aria-hidden="true"></i><span id="status-text">송출 대기</span></span>
+    <span class="dimension">와이드 슬라이드 · 16:9</span>
+
+  </footer>
+</div>
+<script>
+const groups = ['예배 시작', '찬양', '말씀과 기도'];
+const items = [
+  {group:0,title:'예배 안내',type:'안내',slides:[{line:'주일예배에 오신 것을\n환영합니다',kicker:'주일예배',sub:'예배가 곧 시작됩니다',color:'#344353'}]},
+  {group:1,title:'감사의 고백',type:'찬양',slides:[
+    {line:'오늘도 감사의 마음을\n주님께 올려 드립니다',kicker:'1절',sub:'',color:'#263e39'},
+    {line:'기쁨으로 이 자리에 모여\n한마음으로 예배합니다',kicker:'후렴',sub:'',color:'#263e39'},
+    {line:'우리의 하루를 맡기며\n감사로 주 앞에 섭니다',kicker:'2절',sub:'',color:'#263e39'}]},
+  {group:1,title:'함께 드리는 찬양',type:'찬양',slides:[
+    {line:'한마음으로 예배합니다',kicker:'1절',sub:'',color:'#514653'},
+    {line:'함께 기쁨을 나눕니다',kicker:'후렴',sub:'',color:'#514653'}]},
+  {group:2,title:'시편 23편',type:'성경',slides:[
+    {line:'주님께서 기르시니\n나에게 부족함이 없습니다',kicker:'시편 23:1',sub:'시안용 본문',color:'#384750'}]},
+  {group:2,title:'함께 드리는 기도',type:'기도',slides:[{line:'함께 기도합니다',kicker:'기도',sub:'',color:'#473f37'}]}
+];
+const palette = ['#263e39','#344353','#514653','#473f37'];
+const byId = id => document.getElementById(id);
+const state = {mode:'prepare', selected:1, page:1, candidate:null, live:false, airing:2, black:false, scope:'현재 항목', draft:null, started:0, view:null};
+const notes = new WeakMap();
+
+function node(tag, text, elementClass) {
+  const el = document.createElement(tag);
+  if (text !== undefined) el.textContent = text;
+  if (elementClass) el.className = elementClass;
+  return el;
+}
+function button(text, elementClass, handler) {
+  const el = node('button', text, elementClass);
+  el.addEventListener('click', handler);
+  return el;
+}
+function pressed(element, value) { element.setAttribute('aria-pressed', value); }
+function togglePanel(id, open) {
+  byId(id).classList.toggle('open', open);
+  byId(id + '-toggle').setAttribute('aria-expanded', open);
+}
+function allSlides() {
+  return items.flatMap((item, index) => item.slides.map((slide, page) => ({item, index, slide, page})));
+}
+function selectedIndex(slides) {
+  return slides.findIndex(ref => ref.index === state.selected && ref.page === state.page);
+}
+function selectPage(index) {
+  if (state.mode === 'edit' || state.view === 'lyrics') return;
+  if (state.mode === 'present') {
+    state.candidate = index;
+  } else {
+    const ref = allSlides()[index];
+    if (!ref) return;
+    state.selected = ref.index;
+    state.page = ref.page;
+  }
+  togglePanel('left', false);
+  render();
+}
+function takePage(index) {
+  if (index === null || !allSlides()[index]) return;
+  state.airing = index;
+  state.candidate = null;
+  render();
+}
+function makeThumb(ref) {
+  const thumb = node('span', ref.slide.kicker, 'thumb');
+  thumb.style.setProperty('--slide', ref.slide.color);
+  return thumb;
+}
+function renderSequence(slides, position) {
+  const sequence = byId('sequence');
+  sequence.replaceChildren();
+  byId('counts').textContent = '항목 ' + items.length + '개 · 슬라이드 ' + slides.length + '장';
+  groups.forEach((group, groupIndex) => {
+    sequence.append(node('h3', group, 'group'));
+    items.forEach((item, index) => {
+      if (item.group !== groupIndex) return;
+      const first = slides.findIndex(ref => ref.index === index);
+      const active = slides[position].index === index;
+      const entry = button(undefined, 'entry', () => selectPage(active ? position : first));
+      entry.append(node('span', String(index + 1).padStart(2, '0'), 'order'), node('span', item.title, 'entry-label'), node('small', item.slides.length + '장'));
+      pressed(entry, active);
+      entry.disabled = state.mode === 'edit' || state.view === 'lyrics';
+      sequence.append(entry);
+      if (!active || item.slides.length === 1) return;
+      const miniList = node('div', undefined, 'mini-list');
+      item.slides.forEach((slide, page) => {
+        const mini = button(undefined, 'mini', () => selectPage(first + page));
+        mini.append(makeThumb({slide}), node('span', slide.kicker, 'meta'));
+        pressed(mini, first + page === position);
+        mini.disabled = state.mode === 'edit' || state.view === 'lyrics';
+        miniList.append(mini);
+      });
+      sequence.append(miniList);
+    });
+  });
+}
+function propertySection(name, fields) {
+  const section = node('div', undefined, 'property');
+  section.append(node('h3', name));
+  fields.forEach(([label, value]) => {
+    const row = node('div', undefined, 'field');
+    row.append(node('span', label), node('strong', value));
+    section.append(row);
+  });
+  return section;
+}
+function renderProperties(ref) {
+  const root = byId('properties');
+  root.replaceChildren();
+  const editing = state.mode === 'edit';
+  const choices = editing ? ['선택한 글 상자'] : ['콘티 전체', '현재 항목', '현재 페이지'];
+  const scope = node('label', '적용 범위', 'scope');
+  const select = node('select');
+  select.setAttribute('aria-label','적용 범위');
+  choices.forEach(choice => select.add(new Option(choice, choice)));
+  select.value = editing ? choices[0] : state.scope;
+  select.addEventListener('change', () => { state.scope = select.value; renderProperties(ref); });
+  scope.append(select);
+  root.append(scope);
+  if (editing) {
+    root.append(propertySection('글자', [['글꼴','나눔명조'], ['정렬','가운데']]), propertySection('배치', [['위치','슬라이드 중앙']]));
+    return;
+  }
+  const background = propertySection('배경', [['유형','단색']]);
+  const swatches = node('div', undefined, 'swatches');
+  palette.forEach((color, index) => {
+    const swatch = button(undefined, '', () => {
+      if (state.scope === '콘티 전체') allSlides().forEach(page => { page.slide.color = color; });
+      if (state.scope === '현재 항목') ref.item.slides.forEach(slide => { slide.color = color; });
+      if (state.scope === '현재 페이지') ref.slide.color = color;
+      render();
+    });
+    swatch.style.setProperty('--sample', color);
+    swatch.setAttribute('aria-label', ['짙은 녹색', '청회색', '차분한 보라', '갈색'][index]);
+    pressed(swatch, ref.slide.color === color);
+    swatches.append(swatch);
+  });
+  background.append(swatches);
+  const typography = propertySection(ref.item.type === '찬양' ? '가사' : ref.item.type === '성경' ? '성경 본문' : '본문', [['글꼴','나눔명조'], ['정렬','가운데']]);
+  root.append(background, typography);
+  if (ref.item.type === '찬양') root.append(propertySection('보조 언어', [['표시','꺼짐']]));
+  if (ref.item.type === '성경') root.append(propertySection('역본', [['본문','주 역본']]));
+}
+function formatTimer() {
+  const seconds = state.live ? Math.floor((Date.now() - state.started) / 1000) : 0;
+  return [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
+}
+function renderConsole(slides, position) {
+  const following = slides[state.airing + 1];
+  byId('next-number').textContent = following ? String(state.airing + 2).padStart(2, '0') : '';
+  byId('next-preview').textContent = following ? following.slide.line : '마지막 슬라이드';
+  byId('next-preview').style.setProperty('--slide', following?.slide.color || '#263e39');
+  byId('timer').textContent = formatTimer();
+  const memo = byId('memo');
+  memo.value = notes.get(slides[state.airing].slide) || '';
+  memo.oninput = () => notes.set(slides[state.airing].slide, memo.value);
+  const tray = byId('tray');
+  tray.replaceChildren();
+  slides.forEach((ref, index) => {
+    const label = index === state.airing ? (state.live ? '송출 중' : '현재') : index === state.candidate ? '선택됨' : String(index + 1).padStart(2, '0');
+    const tile = button(undefined, '', () => {
+      state.candidate = index;
+      renderSequence(slides, index);
+      byId('take').hidden = false;
+      byId('pager-label').textContent = (index + 1) + '번 선택됨';
+      Array.from(tray.children).forEach((child, page) => {
+        pressed(child, index === page);
+        child.lastElementChild.textContent = page === state.airing
+          ? (state.live ? '송출 중' : '현재')
+          : page === index ? '선택됨' : String(page + 1).padStart(2, '0');
+        child.setAttribute('aria-label', (page + 1) + '번 슬라이드 · ' + slides[page].item.title + ' · ' + child.lastElementChild.textContent);
+      });
+    });
+    tile.append(makeThumb(ref), node('small', label));
+    tile.setAttribute('aria-label', (index + 1) + '번 슬라이드 · ' + ref.item.title + ' · ' + label);
+    pressed(tile, position === index);
+    tile.addEventListener('dblclick', () => takePage(index));
+    tray.append(tile);
+  });
+}
+function render() {
+  const slides = allSlides();
+  const editing = state.mode === 'edit';
+  const presenting = state.mode === 'present';
+  const position = presenting ? (state.candidate ?? state.airing) : selectedIndex(slides);
+  const ref = slides[presenting ? state.airing : position];
+  const slide = editing ? state.draft : ref.slide;
+  byId('shell').className = 'shell' + (editing ? ' editing' : presenting ? ' presenter' : '') + (state.live ? ' on-air' : '');
+  pressed(byId('prepare'), !presenting);
+  pressed(byId('present'), presenting);
+  byId('prepare').disabled = editing;
+  byId('present').disabled = editing;
+  byId('file').hidden = editing;
+  byId('cancel').hidden = !editing;
+  byId('start').textContent = editing ? '적용' : state.live ? '발표 종료' : '▷  발표 시작';
+  byId('start').hidden = state.view === 'setup';
+  byId('doc-meta').textContent = editing ? '페이지 편집 중' : '저장됨';
+  byId('title').textContent = presenting ? '현재 슬라이드' : editing ? '슬라이드 편집' : ref.item.title;
+  byId('subtitle').textContent = presenting || editing ? ref.item.title + ' · ' + slide.kicker : ref.item.type + '  /  ' + slide.kicker;
+  byId('slide').style.setProperty('--slide', slide.color);
+  byId('slide').classList.toggle('is-black', presenting && state.black);
+  byId('slide-kicker').textContent = slide.kicker;
+  byId('slide-line').textContent = slide.line;
+  byId('slide-line').style.whiteSpace = 'pre-line';
+  byId('slide-line').contentEditable = editing ? 'plaintext-only' : 'false';
+  byId('slide-sub').textContent = slide.sub;
+  byId('slide-sub').hidden = !slide.sub;
+  byId('insert').hidden = !editing;
+  byId('edit').hidden = state.mode !== 'prepare';
+  byId('lyrics').hidden = state.mode !== 'prepare' || ref.item.type !== '찬양';
+  byId('add-other').disabled = state.mode !== 'prepare';
+  byId('quick-add').hidden = presenting || editing;
+  byId('work-page').hidden = !state.view;
+  byId('stage').hidden = Boolean(state.view);
+  byId('cancel').textContent = editing ? '취소' : '';
+  byId('right-toggle').textContent = presenting ? '발표 도구' : '속성';
+  byId('black').hidden = !presenting;
+  byId('black').disabled = !state.live;
+  byId('black').textContent = state.black ? '검은 화면 해제' : '검은 화면';
+  pressed(byId('black'), state.black);
+  byId('take').hidden = !presenting || state.candidate === null;
+  byId('tray').hidden = !presenting;
+  byId('position').textContent = (presenting ? state.airing + 1 : position + 1) + ' / ' + slides.length;
+  byId('prev').disabled = editing || (presenting ? state.airing : position) === 0;
+  byId('next').disabled = editing || (presenting ? state.airing : position) === slides.length - 1;
+  byId('pager-label').textContent = presenting ? (state.candidate === null ? '' : (state.candidate + 1) + '번 선택됨') : '미리보기 · 맞춤';
+  byId('status-text').textContent = state.black ? '검은 화면 · 보조 모니터' : state.live ? '송출 중 · 보조 모니터' : '송출 대기';
+  byId('right-tabs').hidden = presenting || editing || Boolean(state.view);
+  byId('console').hidden = !presenting;
+  byId('properties').hidden = presenting || Boolean(state.view);
+  byId('context').hidden = !state.view;
+  renderSequence(slides, position);
+  if (presenting) renderConsole(slides, position);
+  if (state.view) renderWorkPage();
+  else if (!presenting) renderProperties(ref);
+  renderReview();
+
+}
+function setMode(mode) {
+  if (mode === 'present' && state.mode !== 'present' && !state.live) {
+    state.airing = selectedIndex(allSlides());
+  }
+  state.mode = mode;
+  state.candidate = null;
+  state.view = null;
+  togglePanel('left', false);
+  togglePanel('right', false);
+  render();
+}
+function move(delta) {
+  if (state.mode === 'edit') return;
+  if (state.mode === 'present') takePage(state.airing + delta);
+  else selectPage(selectedIndex(allSlides()) + delta);
+}
+byId('prepare').onclick = () => setMode('prepare');
+byId('present').onclick = () => setMode('present');
+byId('add-song').onclick = () => openView('songs');
+byId('add-bible').onclick = () => openView('bible');
+byId('add-other').onclick = () => openView('media');
+byId('library-tab').onclick = () => openView('design');
+byId('properties-tab').onclick = () => setMode('prepare');
+byId('lyrics').onclick = () => openView('lyrics');
+byId('open-conti').onclick = () => { byId('file').open = false; openView('conti'); };
+byId('close-page').onclick = () => closeView();
+byId('prev').onclick = () => move(-1);
+byId('next').onclick = () => move(1);
+byId('edit').onclick = () => {
+  if (state.live && !window.confirm('발표 중입니다. 선택한 페이지를 편집할까요?')) return;
+  state.draft = {...items[state.selected].slides[state.page]};
+  setMode('edit');
+};
+byId('slide-line').oninput = event => { if (state.draft) state.draft.line = event.currentTarget.innerText; };
+byId('text-tool').onclick = () => byId('slide-line').focus();
+byId('cancel').onclick = () => { state.draft = null; setMode('prepare'); };
+byId('start').onclick = () => {
+  if (state.mode === 'edit') {
+    Object.assign(items[state.selected].slides[state.page], state.draft);
+    state.draft = null;
+    setMode('prepare');
+    return;
+  }
+  if (state.live) {
+    state.live = false;
+    state.black = false;
+    render();
+    return;
+  }
+  openView('setup');
+};
+byId('black').onclick = () => { state.black = !state.black; render(); };
+byId('take').onclick = () => takePage(state.candidate);
+byId('close-right').onclick = () => { togglePanel('right', false); byId(state.view ? 'work-right' : 'right-toggle').focus(); };
+byId('close-left').onclick = () => { togglePanel('left', false); byId(state.view ? 'work-left' : 'left-toggle').focus(); };
+byId('left-toggle').onclick = () => {
+  togglePanel('right', false);
+  togglePanel('left', !byId('left').classList.contains('open'));
+};
+byId('right-toggle').onclick = () => {
+  togglePanel('left', false);
+  const open = !byId('right').classList.contains('open');
+  togglePanel('right', open);
+  render();
+};
+const screens = [
+  ['home','콘티 준비'], ['songs','찬양 추가'], ['bible','말씀 추가'], ['lyrics','가사 편집'],
+  ['edit','슬라이드 편집'], ['design','디자인'], ['media','페이지·미디어 추가'],
+  ['conti','저장된 콘티'], ['setup','발표 설정'], ['live','발표 보기']
+];
+const songs = [
+  {title:'감사의 고백', detail:'G장조 · 3장', lines:items[1].slides.map(slide => slide.line)},
+  {title:'함께 드리는 찬양', detail:'D장조 · 2장', lines:items[2].slides.map(slide => slide.line)},
+  {title:'기쁨의 고백', detail:'A장조 · 2장', lines:['기쁨으로 함께 모였습니다','감사를 나누며 예배합니다']},
+  {title:'감사의 예배', detail:'C장조 · 1장', lines:['감사로 예배합니다']}
+];
+const verses = [
+  '주님께서 기르시니 나에게 부족함이 없습니다.',
+  '푸른 풀밭에서 쉬게 하시고 잔잔한 물가로 이끄십니다.',
+  '내 마음을 되살리시고 바른길로 인도하십니다.',
+  '어두운 길에서도 주님이 함께하십니다.'
+];
+const mediaTypes = [
+  ['▤','빈 페이지','배경과 텍스트를 직접 구성'], ['◧','설교 제목','제목과 설교자 이름을 표시'],
+  ['↥','PPT·PDF','외부 발표 자료나 문서를 페이지로 담기'], ['▷','동영상·음악','미디어 파일이나 유튜브 링크 추가']
+];
+const savedConti = [
+  ['주일예배 콘티','12월 27일 · 5개 항목'], ['성탄예배 콘티','12월 25일 · 7개 항목'], ['수요예배 콘티','12월 23일 · 4개 항목']
+];
+const sampleConti = structuredClone(items);
+const viewState = {
+  songs:{query:'',index:0}, bible:{reference:'시편 23:1–3',version:'시안용 본문',selected:new Set([0,1,2])},
+  media:{index:0}, conti:{index:0}, design:{index:0,scope:'콘티 전체'}, setup:{monitor:'보조 모니터',startAt:'선택한 슬라이드'}
+};
+
+function openView(view) {
+  if (state.mode === 'edit') state.draft = null;
+  state.mode = 'prepare';
+  state.view = view;
+  if (view === 'lyrics') {
+    const item = items[state.selected];
+    if (item.type !== '찬양') {
+      state.selected = items.findIndex(entry => entry.type === '찬양');
+      state.page = 0;
+    }
+    viewState.lyrics = items[state.selected].slides.map(slide => slide.line);
+  }
+  togglePanel('left', false);
+  togglePanel('right', false);
+  render();
+}
+function closeView() {
+  const previous = state.view;
+  setMode('prepare');
+  const target = {songs:'add-song',bible:'add-bible',media:'add-other',lyrics:'lyrics',design:'library-tab',setup:'start'}[previous];
+  if (target) {
+    if (matchMedia('(max-width: 800px)').matches && ['add-song','add-bible','add-other'].includes(target)) {
+      byId('left-toggle').focus();
+    } else byId(target).focus();
+  }
+}
+function renderReview() {
+  const current = state.view || (state.mode === 'edit' ? 'edit' : state.mode === 'present' ? 'live' : 'home');
+  const root = byId('review');
+  if (!root.children.length) {
+    root.append(node('span','디자인 시안','review-label'));
+    screens.forEach(([key,title], index) => {
+      const tab = button(title, '', () => {
+        if (key === 'home') setMode('prepare');
+        else if (key === 'edit') {
+          state.draft = {...items[state.selected].slides[state.page]};
+          setMode('edit');
+        } else if (key === 'live') {
+          if (!state.live) startDemo();
+          else setMode('present');
+        } else openView(key);
+      });
+      tab.dataset.view = key;
+      tab.title = (index + 1) + ' / ' + screens.length;
+      root.append(tab);
+    });
+  }
+  for (const tab of root.querySelectorAll('button')) {
+    if (tab.dataset.view === current) tab.setAttribute('aria-current','page');
+    else tab.removeAttribute('aria-current');
+  }
+}
+function field(label, input) {
+  const wrapper = node('label',label);
+  wrapper.append(input);
+  return wrapper;
+}
+function selectField(options, value, onChange) {
+  const select = node('select', undefined, 'control-input');
+  options.forEach(option => select.add(new Option(option,option)));
+  select.value = value;
+  select.onchange = () => onChange(select.value);
+  return select;
+}
+function listCard(title, count) {
+  const card = node('section',undefined,'list-card');
+  const head = node('header',undefined,'list-head');
+  head.append(node('h3',title),node('small',count));
+  card.append(head);
+  return card;
+}
+function listChoice(icon, title, detail, checked, action) {
+  const row = button(undefined,'list-row',action);
+  const copy = node('span',undefined,'row-copy');
+  copy.append(node('strong',title),node('small',detail));
+  row.append(node('span',icon,'row-icon'),copy);
+  pressed(row,checked);
+  return row;
+}
+function contextPreview(title, caption, line, color, detail) {
+  const context = byId('context');
+  context.replaceChildren(node('h2',title,'context-title'),node('p',caption,'meta context-meta'));
+  if (line) {
+    const preview = node('div',line,'context-slide');
+    preview.style.setProperty('--slide',color);
+    context.append(preview);
+  }
+  if (detail) context.append(node('p',detail,'context-copy'));
+}
+function footerAction(message, label, action, disabled = false) {
+  const control = button(label,'primary',action);
+  control.disabled = disabled;
+  byId('work-footer').replaceChildren(node('span',message,'meta'),control);
+}
+function insertItem(title,type,lines,color,labels) {
+  const airing = allSlides()[state.airing].slide;
+  const nextIndex = state.selected + 1;
+  const currentGroup = items[state.selected].group;
+  items.splice(nextIndex,0,{
+    group:currentGroup,title,type,
+    slides:lines.map((line,index) => ({line,kicker:labels[index] || type,sub:'',color}))
+  });
+  state.selected = nextIndex;
+  state.page = 0;
+  state.airing = allSlides().findIndex(ref => ref.slide === airing);
+  setMode('prepare');
+}
+function renderSongPage(root) {
+  const model = viewState.songs;
+  const tools = node('div',undefined,'search-tools');
+  const query = node('input',undefined,'work-search');
+  query.type = 'search';
+  query.placeholder = '찬양 제목이나 가사 검색';
+  query.value = model.query;
+  tools.append(field('찬양 검색',query));
+  const results = node('div');
+  root.append(tools,results);
+  function showResults() {
+    const matches = songs.map((song,index) => ({song,index})).filter(({song}) =>
+      [song.title,...song.lines].some(text => text.includes(model.query.trim()))
+    );
+    const selected = matches.find(entry => entry.index === model.index) || matches[0];
+    if (selected) model.index = selected.index;
+    const list = listCard('찬양 목록',matches.length + '곡');
+    if (!selected) list.append(node('p','검색 결과가 없습니다.','form-line'));
+    matches.forEach(({song,index}) => list.append(listChoice('♪',song.title,song.detail,model.index === index,() => {
+      model.index = index;
+      showResults();
+    })));
+    results.replaceChildren(list);
+    if (selected) contextPreview(selected.song.title,selected.song.detail,selected.song.lines[0],palette[0],'선택한 곡의 가사와 페이지 수를 확인할 수 있습니다.');
+    else contextPreview('찬양 미리보기','검색 결과를 선택하세요.');
+    footerAction(items[state.selected].title + ' 다음에 추가','찬양 담기',() => insertItem(selected.song.title,'찬양',selected.song.lines,palette[0],['1절','후렴','2절']),!selected);
+  }
+  query.oninput = () => { model.query = query.value; showResults(); };
+  showResults();
+}
+function renderBiblePage(root) {
+  const model = viewState.bible;
+  const tools = node('div',undefined,'search-tools');
+  const reference = node('input',undefined,'work-search');
+  reference.type = 'search';
+  reference.value = model.reference;
+  const version = selectField(['시안용 본문','쉬운 표현 예시'],model.version,value => {
+    model.version = value;
+    showVerses();
+  });
+  tools.append(field('성경 구절',reference),field('역본',version));
+  const results = node('div');
+  root.append(tools,results);
+  function showVerses() {
+    const match = /^(?:시편|시)\s*23(?::(\d)(?:\s*[-–~]\s*(\d))?)?$/.exec(model.reference.trim());
+    const start = Number(match?.[1] || 1);
+    const end = Number(match?.[2] || match?.[1] || verses.length);
+    const available = match ? verses.map((text,index) => ({text,index})).filter(({index}) => index + 1 >= start && index + 1 <= end) : [];
+    const picked = available.filter(({index}) => model.selected.has(index));
+    const list = listCard('검색 결과',available.length + '절');
+    if (!available.length) list.append(node('p','시안에서는 시편 23편 1–4절을 검색할 수 있습니다.','form-line'));
+    available.forEach(({text,index}) => {
+      const label = node('label',undefined,'list-row');
+      const check = node('input',undefined,'line-check');
+      check.type = 'checkbox';
+      check.checked = model.selected.has(index);
+      check.onchange = () => {
+        if (check.checked) model.selected.add(index);
+        else model.selected.delete(index);
+        showVerses();
+        results.querySelector('[data-verse="' + index + '"]')?.focus();
+      };
+      check.dataset.verse = index;
+      const copy = node('span',undefined,'row-copy');
+      copy.append(node('strong','23:' + (index + 1)),node('small',text));
+      label.append(check,copy);
+      list.append(label);
+    });
+    results.replaceChildren(list);
+    const label = picked.map(({index}) => index + 1).join(', ');
+    contextPreview('말씀 미리보기',picked.length ? '시편 23편 · ' + label + '절' : '구절을 선택하세요.',picked[0]?.text,palette[1],picked.length ? picked.length + '개 절을 절마다 한 페이지로 담습니다.' : '');
+    footerAction(items[state.selected].title + ' 다음에 추가','말씀 ' + picked.length + '절 담기',() =>
+      insertItem('시편 23편 ' + label + '절','성경',picked.map(({text}) => text),palette[1],picked.map(({index}) => '시편 23:' + (index + 1))),!picked.length);
+  }
+  reference.oninput = () => {
+    model.reference = reference.value;
+    model.selected = new Set(verses.keys());
+    showVerses();
+  };
+  showVerses();
+}
+function renderLyricsPage(root) {
+  const item = items[state.selected];
+  const card = listCard(item.title,item.slides.length + '장');
+  item.slides.forEach((slide,index) => {
+    const text = node('textarea',undefined,'control-input');
+    text.rows = 2;
+    text.value = viewState.lyrics[index];
+    const label = node('label',undefined,'form-line');
+    label.append(node('span',(index + 1) + ' · ' + slide.kicker,'meta'),text);
+    text.oninput = () => {
+      viewState.lyrics[index] = text.value;
+      contextPreview('가사 미리보기',item.title + ' · ' + slide.kicker,text.value,slide.color);
+    };
+    card.append(label);
+  });
+  root.append(card);
+  const first = item.slides[state.page];
+  contextPreview('가사 미리보기',item.title + ' · ' + first.kicker,viewState.lyrics[state.page],first.color);
+  footerAction(item.title + '의 가사 페이지','가사 적용',() => {
+    item.slides.forEach((slide,index) => { slide.line = viewState.lyrics[index]; });
+    setMode('prepare');
+  });
+}
+function renderDesignPage(root) {
+  const model = viewState.design;
+  const tools = node('div',undefined,'search-tools');
+  tools.append(field('적용 범위',selectField(['콘티 전체','현재 항목','현재 페이지'],model.scope,value => {
+    model.scope = value;
+    renderWorkPage();
+  })));
+  const grid = node('div',undefined,'card-grid');
+  ['포레스트','슬레이트','모브','웜 브라운'].forEach((title,index) => {
+    const tile = button(undefined,'design-card',() => {
+      model.index = index;
+      renderWorkPage();
+    });
+    const sample = node('span','예배의 자리','design-sample');
+    sample.style.setProperty('--slide',palette[index]);
+    tile.append(sample,node('strong',title));
+    pressed(tile,index === model.index);
+    grid.append(tile);
+  });
+  root.append(tools,grid);
+  const item = items[state.selected];
+  contextPreview('적용 미리보기',model.scope,item.slides[state.page].line,palette[model.index],
+    model.scope === '콘티 전체' ? '모든 슬라이드에 선택한 배경을 적용합니다.' : item.title + '에 선택한 배경을 적용합니다.');
+  footerAction(model.scope + '에 배경 적용','디자인 적용',() => {
+    const refs = model.scope === '콘티 전체' ? allSlides().map(ref => ref.slide) : model.scope === '현재 항목' ? item.slides : [item.slides[state.page]];
+    refs.forEach(slide => { slide.color = palette[model.index]; });
+    setMode('prepare');
+  });
+}
+function renderMediaPage(root) {
+  const model = viewState.media;
+  const card = listCard('페이지 유형','');
+  card.classList.add('media-card');
+  mediaTypes.forEach(([icon,title,detail],index) => card.append(listChoice(icon,title,detail,index === model.index,() => {
+    model.index = index;
+    renderWorkPage();
+  })));
+  root.append(card);
+  const [,title,detail] = mediaTypes[model.index];
+  contextPreview(title,'추가할 페이지',model.index === 0 ? ' ' : title,palette[1],detail);
+  footerAction(items[state.selected].title + ' 다음에 추가',model.index < 2 ? '페이지 추가' : '파일 선택',() => {
+    insertItem(title,model.index === 0 ? '빈 페이지' : '설교',[model.index === 0 ? '' : '설교 제목'],palette[1],[title]);
+  },model.index >= 2);
+}
+function renderContiPage(root) {
+  const model = viewState.conti;
+  const card = listCard('최근 콘티',savedConti.length + '개');
+  savedConti.forEach(([title,detail],index) => card.append(listChoice('▤',title,detail,index === model.index,() => {
+    model.index = index;
+    renderWorkPage();
+  })));
+  root.append(card);
+  const [title,detail] = savedConti[model.index];
+  contextPreview(title,detail,title,palette[0],'저장된 콘티를 열면 항목과 슬라이드가 작업 공간에 표시됩니다.');
+  footerAction('이 기기에 저장된 콘티','콘티 열기',() => {
+    items.splice(0,items.length,...structuredClone(sampleConti));
+    items[0].title = title + ' 안내';
+    byId('document-title').textContent = title;
+    state.selected = 0;
+    state.page = 0;
+    state.airing = 0;
+    state.live = false;
+    state.black = false;
+    setMode('prepare');
+  });
+}
+function renderSetupPage(root) {
+  const model = viewState.setup;
+  const monitor = node('section',undefined,'setup-card');
+  const start = node('section',undefined,'setup-card');
+  const monitorField = field('화면',selectField(['보조 모니터','송출 없이 연습'],model.monitor,value => {
+    model.monitor = value;
+    renderWorkPage();
+  }));
+  const startField = field('시작 위치',selectField(['선택한 슬라이드','첫 슬라이드'],model.startAt,value => {
+    model.startAt = value;
+    renderWorkPage();
+  }));
+  monitorField.className = 'field';
+  startField.className = 'field';
+  monitor.append(node('header','송출 대상'),monitorField);
+  start.append(node('header','시작 슬라이드'),startField);
+  root.append(monitor,start);
+  const selected = model.startAt === '첫 슬라이드' ? allSlides()[0] : allSlides()[selectedIndex(allSlides())];
+  contextPreview('첫 송출 화면',selected.item.title + ' · ' + selected.slide.kicker,selected.slide.line,selected.slide.color,
+    model.monitor === '송출 없이 연습' ? '발표 보기에서 슬라이드 이동을 연습합니다.' : '발표 시작을 누르면 이 슬라이드부터 시작합니다.');
+  footerAction(model.monitor,model.monitor === '송출 없이 연습' ? '연습 시작' : '발표 시작',startDemo);
+}
+function startDemo() {
+  state.airing = viewState.setup.startAt === '첫 슬라이드' ? 0 : selectedIndex(allSlides());
+  const rehearsing = viewState.setup.monitor === '송출 없이 연습';
+  state.live = !rehearsing;
+  state.black = false;
+  state.started = Date.now();
+  setMode('present');
+}
+const workPages = {
+  songs:['자료','콘티에 담을 찬양을 선택하세요.',renderSongPage],
+  bible:['자료','성경 구절을 찾아 필요한 절을 선택하세요.',renderBiblePage],
+  lyrics:['콘티','페이지별로 가사를 수정합니다.',renderLyricsPage],
+  design:['콘티','슬라이드 배경과 적용 범위를 선택하세요.',renderDesignPage],
+  media:['콘티','콘티에 담을 페이지 유형을 선택하세요.',renderMediaPage],
+  conti:['파일','저장된 콘티를 선택해 작업을 이어갑니다.',renderContiPage],
+  setup:['발표 보기','송출 모니터와 시작 슬라이드를 확인하세요.',renderSetupPage]
+};
+function renderWorkPage() {
+  const root = byId('work-body');
+  const [parent,subtitle,build] = workPages[state.view];
+  byId('work-parent').textContent = parent;
+  byId('screen-title').textContent = screens.find(([key]) => key === state.view)[1];
+  byId('work-subtitle').textContent = subtitle;
+  root.replaceChildren();
+  build(root);
+}
+byId('work-left').onclick = () => {
+  togglePanel('right',false);
+  togglePanel('left',!byId('left').classList.contains('open'));
+};
+byId('work-right').onclick = () => {
+  togglePanel('left',false);
+  togglePanel('right',!byId('right').classList.contains('open'));
+};
+
+setInterval(() => { if (state.mode === 'present') byId('timer').textContent = formatTimer(); }, 1000);
+render();
+</script>

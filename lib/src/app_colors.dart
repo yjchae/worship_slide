@@ -1,19 +1,18 @@
 import 'package:flutter/material.dart';
 
-/// 앱 화면 색. 무채색 바탕 + 차콜 강조 + 선·선택 표시에만 옅은 슬레이트 블루(point).
+/// 앱 화면 색. 따뜻한 회색 작업면과 짙은 녹색 강조.
 /// 기능색은 발표 중(live)만.
 /// 슬라이드·발표 창·PPTX 색과는 무관하다.
 class AppColors {
-  static const canvas = Color(0xFFF4F5F8);
-  static const surface = Color(0xFFFFFFFF);
-  // 구분선·테두리에 슬레이트 블루를 살짝 섞는다. 순회색이면 흰 바탕에서 너무 하얗게 묻힌다.
-  static const line = Color(0xFFD6DBE6);
-  static const outline = Color(0xFFB4BCCC);
-  static const point = Color(0xFF4D5E82);
-  static const ink = Color(0xFF1C1C21);
-  static const muted = Color(0xFF6E6E7A);
-  static const subtle = Color(0xFFEDEDF1);
-  static const graphite = Color(0xFF2C2E35);
+  static const canvas = Color(0xFFEDEFEA);
+  static const surface = Color(0xFFFCFCF9);
+  static const line = Color(0xFFDCE1D9);
+  static const outline = Color(0xFF9AA89E);
+  static const point = Color(0xFF265548);
+  static const ink = Color(0xFF202B27);
+  static const muted = Color(0xFF59655E);
+  static const subtle = Color(0xFFE5EEE8);
+  static const graphite = Color(0xFF265548);
   static const live = Color(0xFFE5484D);
 
   // 어두운 테마

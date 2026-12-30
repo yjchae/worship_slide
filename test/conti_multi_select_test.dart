@@ -95,12 +95,16 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: PraiseHomePage()));
     await settle(tester);
 
+    await tester.tap(find.text('찬양 추가'));
+    await settle(tester);
     for (final t in titles) {
       await tester.tap(find.text(t));
       await tester.pump(const Duration(milliseconds: 50));
       await tester.tap(find.text(t));
       await settle(tester);
     }
+    await tester.tap(find.byTooltip('자료 추가 닫기'));
+    await settle(tester);
     expect(order(tester), titles);
 
     // 클릭 = 하나, Shift = 앵커~클릭 범위

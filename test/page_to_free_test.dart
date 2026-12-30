@@ -123,6 +123,8 @@ void main() {
     addTearDown(() => FlutterError.onError = onError);
     await tester.pumpWidget(const MaterialApp(home: PraiseHomePage()));
     await settle(tester);
+    await tester.tap(find.text('찬양 추가'));
+    await settle(tester);
     await tester.tap(find.text('변환 곡'));
     await tester.pump(const Duration(milliseconds: 50));
     await tester.tap(find.text('변환 곡'));

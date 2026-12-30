@@ -103,6 +103,8 @@ import 'conti_text_import_dialog.dart';
 import 'sync_dialog.dart';
 import 'heard_bubble.dart';
 
+part 'canvas_workspace.dart';
+
 // 곡(불변)마다 한 번만 계산한다 — 콘티 목록이 다시 그려질 때마다 페이지를 짝짓지 않게.
 final _formSummaryCache = Expando<String>();
 
@@ -353,7 +355,7 @@ typedef _AutosaveState = ({
 });
 
 class _PraiseHomePageState extends State<PraiseHomePage>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   static const MethodChannel _savePanelChannel = MethodChannel(
     'worship_slides/save_panel',
   );
@@ -463,8 +465,15 @@ class _PraiseHomePageState extends State<PraiseHomePage>
   // 콘티 목록 다중 선택(⌘/Ctrl·Shift+클릭). 미리보기 항목([_previewStagingUid])이 안에 있을 때만 쓴다.
   final Set<int> _stagingSelected = {};
   int? _stagingAnchor;
-  bool _isSearchCollapsed = false;
+  bool _showResources = false;
+  bool _showWorkspaceInspector = false;
+  bool _showCompactConti = false;
+  late final TabController _resourceTabController;
+  PraiseSong? _resourceSong;
+  BibleVerse? _resourceVerse;
+  ({int uid, int page})? _workspacePage;
   bool _isRibbonCollapsed = true;
+  final _designRibbonKey = GlobalKey<_DesignRibbonState>();
   bool _isStagingCollapsed = false;
   // 최상위 탭: 0 편집(콘티·검색·디자인), 1 발표 보기
   late final TabController _mainTabController;
@@ -516,7 +525,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
   Offset _zoomCenter = const Offset(0.5, 0.5);
   // 콘솔이 트리에서 빠져도 남아야 하는 값들 (경과 시간, 분할 비율 등)
   final PresenterViewState _presenterView = PresenterViewState();
-  double _workColumnRatio = 3 / 7;
+  double _workspaceContiWidth = 372;
   String _slideJumpBuffer = '';
 
   String? _selectedFolder;
@@ -653,6 +662,11 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       vsync: this,
       animationDuration: Duration.zero,
     )..addListener(_onMainTabChanged);
+    _resourceTabController = TabController(
+      length: 2,
+      vsync: this,
+      animationDuration: Duration.zero,
+    )..addListener(_onResourceTabChanged);
     _loadSongs();
     _repository.onSongsChanged = _sync.markLocalChanged;
     // 자동으로 하는 건 켤 때 한 번 서버를 보는 것뿐이다.
@@ -905,6 +919,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     _mainTabController
       ..removeListener(_onMainTabChanged)
       ..dispose();
+    _resourceTabController.dispose();
     _presentationFocusNode.dispose();
     _songFocus.dispose();
     _searchController
@@ -2854,7 +2869,9 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     if (slides.isEmpty || _currentSlideIndex <= 0) return;
     setState(() {
       _currentSlideIndex--;
-      _previewStagingUid = slides[_currentSlideIndex].stagingUid;
+      if (!_isPresentationOpen) {
+        _previewStagingUid = slides[_currentSlideIndex].stagingUid;
+      }
     });
     await _sendCurrentSlide();
   }
@@ -2864,7 +2881,9 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     if (slides.isEmpty || _currentSlideIndex >= slides.length - 1) return;
     setState(() {
       _currentSlideIndex++;
-      _previewStagingUid = slides[_currentSlideIndex].stagingUid;
+      if (!_isPresentationOpen) {
+        _previewStagingUid = slides[_currentSlideIndex].stagingUid;
+      }
     });
     _forwardSend = true;
     await _sendCurrentSlide();
@@ -3287,7 +3306,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     if (index < 0 || index >= slides.length) return;
     setState(() {
       _currentSlideIndex = index;
-      _previewStagingUid = slides[index].stagingUid;
+      if (!_isPresentationOpen) _previewStagingUid = slides[index].stagingUid;
     });
     await _sendCurrentSlide();
   }
@@ -3675,12 +3694,54 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     );
   }
 
-  void _addBibleItem(BibleStagingItem item) {
+  void _onResourceTabChanged() => setState(() {});
+
+  void _openResources(int tab) {
+    _resourceTabController.index = tab;
     setState(() {
-      final uid = _nextUid++;
-      _stagingItems.add((uid: uid, item: item));
-      _previewStagingUid = uid;
+      _showResources = true;
+      _showCompactConti = false;
+      _isStagingCollapsed = false;
     });
+  }
+
+  void _closeResources() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _showResources = false;
+      _showWorkspaceInspector = false;
+    });
+  }
+
+  Future<void> _stageResourceSong(PraiseSong song) async {
+    final staged = await _withSubLyrics(song);
+    if (!mounted) return;
+    _stageResources([SongStagingItem(staged)]);
+  }
+
+  void _stageResources(List<StagingItem> items) {
+    if (items.isEmpty || !mounted) return;
+    final at = _indexAfterSelectedItem();
+    _insertItemsAt(items, at, _groupInside(at));
+    _closeResources();
+    setState(() {
+      _previewStagingUid = _stagingItems[at].uid;
+      _workspacePage = null;
+      _stagingSelected.clear();
+      _stagingAnchor = null;
+      if (!_isPresentationOpen) {
+        _currentSlideIndex = _findFirstSlideForStaging(_previewStagingUid!);
+      }
+    });
+  }
+
+  String get _resourceInsertLabel {
+    final at = _indexAfterSelectedItem();
+    if (at == 0 ||
+        !_stagingItems.any((entry) => entry.uid == _previewStagingUid)) {
+      return '콘티 끝에 추가';
+    }
+    return '${_stagingItems[at - 1].item.displayTitle} 다음에 추가';
   }
 
   /// 콘티 행에 끌어 놓은 찬양·성경 절을 [spot] (번호 앞 + 그룹)에 담는다.
@@ -3969,6 +4030,23 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       await _addFreePage(place, template: choice.template);
     } else if (kind == _AddPageKind.manageTemplates) {
       await _managePageTemplates();
+    } else if (kind == _AddPageKind.importPresentation) {
+      await _addPptImages();
+    } else if (kind == _AddPageKind.sermon) {
+      final result = await _showSermonDialog();
+      if (result == null || result.design == null || !mounted) return;
+      setState(() {
+        final uid = place(
+          BlankStagingItem(
+            mainText: result.title,
+            englishText: result.subtitle,
+          ),
+        );
+        _itemBackgrounds[uid] = result.design!;
+        _previewStagingUid = uid;
+      });
+      await _rememberSermonDesign(result.design!);
+      await _sendCurrentSlide();
     } else if (media != null) {
       final result = await _showMediaDialog(kind: media);
       if (result == null || !mounted) return;
@@ -7057,9 +7135,12 @@ class _PraiseHomePageState extends State<PraiseHomePage>
         ..addAll(selected);
       _stagingAnchor = anchor;
       _previewStagingUid = focus;
-      _currentSlideIndex = _findFirstSlideForStaging(focus);
+      _workspacePage = null;
+      if (!_isPresentationOpen) {
+        _currentSlideIndex = _findFirstSlideForStaging(focus);
+      }
     });
-    _sendCurrentSlide();
+    if (!_isPresentationOpen) _sendCurrentSlide();
   }
 
   /// 묶음의 조각을 펼치거나 접는다(고른 것은 그대로).
@@ -8433,10 +8514,6 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     }
     previewEntry ??= _stagingItems.isEmpty ? null : _stagingItems.first;
     final previewItem = previewEntry?.item;
-    // 미리보기는 그 항목의 배경 오버라이드까지 반영해야 실제 발표 화면과 같다.
-    final previewBackground = previewEntry == null
-        ? null
-        : _itemBackgrounds[previewEntry.uid];
 
     final slides = _allSlides;
     // 화면이 바뀌는 모든 길(삭제·불러오기·블랙아웃·발표 종료 등)이 다시 그리기를 지나므로
@@ -8453,8 +8530,6 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 6),
                 child: LayoutBuilder(
                   builder: (context, constraints) {
-                    // 디자인은 위쪽 리본으로 올라갔으므로 콘티·검색 두 열만 들어가면 된다.
-                    final isWide = constraints.maxWidth >= 580;
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -8471,6 +8546,10 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                         ],
                         _TopBar(
                           // 탭 글자가 잘리지 않게 글자 폭대로 둔다(isScrollable).
+                          documentName: _linkedConti?.name,
+                          onNewConti: _stagingItems.isEmpty ? null : _newConti,
+                          onSaveConti: _saveConti,
+                          onLoadConti: _loadContiDialog,
                           tabs: SizedBox(
                             width: 220,
                             child: TabBar(
@@ -8478,6 +8557,15 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                               isScrollable: true,
                               tabAlignment: TabAlignment.start,
                               dividerColor: Colors.transparent,
+                              indicatorSize: TabBarIndicatorSize.tab,
+                              indicator: BoxDecoration(
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.control,
+                                ),
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.primaryContainer,
+                              ),
                               tabs: const [
                                 Tab(text: '콘티 준비'),
                                 Tab(text: '발표 보기'),
@@ -8587,16 +8675,6 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                               onSelect: _onContiItemTap,
                               overflowCounts: _overflowCounts(),
                             );
-                            final presentationAndStagingColumn = Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (_isStagingCollapsed)
-                                  stagingPanel
-                                else
-                                  Expanded(child: stagingPanel),
-                              ],
-                            );
-
                             final presenterConsole = _PresenterConsole(
                               slides: slides,
                               slideGroups: [
@@ -8657,7 +8735,6 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                               onSeekMedia: _seekMedia,
                               onPrev: _prevSlide,
                               onNext: _nextSlide,
-                              onToggleBlackout: _toggleBlackout,
                               isSingerOpen: _isSingerOpen,
                               onToggleSinger: _toggleSingerWindow,
                               isMobileSingerOn: _singerWeb.isRunning,
@@ -8714,7 +8791,15 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                             final searchColumn = _SearchAndBiblePanel(
                               searchController: _searchController,
                               songs: _songs,
+                              tabController: _resourceTabController,
                               onStageSong: _addSongToStaging,
+                              onAddSongToConti: _stageResourceSong,
+                              previewSong: _resourceSong,
+                              onPreviewSong: (song) =>
+                                  setState(() => _resourceSong = song),
+                              onPreviewVerse: (verse) =>
+                                  setState(() => _resourceVerse = verse),
+                              insertionLabel: _resourceInsertLabel,
                               onDeleteSong: _deleteSong,
                               onClearAll: _clearAllSongs,
                               onAddSong: () => _openSongEditor(null),
@@ -8723,11 +8808,10 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                               bibleRepository: _bibleRepository,
                               bibleVerseCount: _bibleVerseCount,
                               bibleDataRevision: _bibleDataRevision,
-                              onAddBibleItem: _addBibleItem,
+                              onAddBibleItems: _stageResources,
                               bibleSubVersion: _style.bibleSubVersion,
                               bibleExtraVersion: _style.bibleExtraVersion,
-                              onCollapse: () =>
-                                  setState(() => _isSearchCollapsed = true),
+                              onCollapse: _closeResources,
                               searchInTitle: _searchInTitle,
                               searchInLyrics: _searchInLyrics,
                               onSearchInTitleChanged: (v) => setState(() {
@@ -8738,13 +8822,6 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                                 _searchInLyrics = v;
                                 _loadSongs();
                               }),
-                            );
-
-                            final collapsedSearchStrip = _CollapsedPanelStrip(
-                              label: '찬양 · 성경',
-                              isVertical: isWide,
-                              onExpand: () =>
-                                  setState(() => _isSearchCollapsed = false),
                             );
 
                             // 리본이 따라갈 항목 종류. 편집 탭은 콘티에서 고른 항목,
@@ -8773,6 +8850,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                             }
 
                             final designRibbon = _DesignRibbon(
+                              key: _designRibbonKey,
                               style: _style,
                               swatches: _swatches,
                               textSwatches: _textSwatches,
@@ -8783,26 +8861,6 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                               onCollapsedChanged: (v) =>
                                   setState(() => _isRibbonCollapsed = v),
                               contextTab: ribbonContext,
-                              // 발표 보기는 현재 슬라이드가 이미 크게 보인다.
-                              preview: isPresenterTab
-                                  ? null
-                                  : _PreviewBox(
-                                      style: _style.withBackground(
-                                        previewBackground,
-                                      ),
-                                      previewItem: previewItem,
-                                      bibleVersions: _bibleVersions,
-                                      clocks: switch (previewItem) {
-                                        ImageStagingItem(:final imagePaths) =>
-                                          _clocksByStep(
-                                                previewEntry!.uid,
-                                                previewBackground,
-                                                imagePaths.length,
-                                              ).firstOrNull ??
-                                              const [],
-                                        _ => const [],
-                                      },
-                                    ),
                               offeringDesign: _offeringDesign,
                               onEditOffering: _editOfferingDesign,
                               pageTemplates: _pageTemplates,
@@ -8812,50 +8870,123 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                               onResetTextLayout: _resetTextLayout,
                             );
 
-                            // ── 콘티 + 검색 (가로 크기 조절 가능) ──
-                            final workspace = isWide
-                                ? _ResizableColumnSplit(
-                                    ratio: _workColumnRatio,
-                                    onRatioChanged: (v) =>
-                                        setState(() => _workColumnRatio = v),
-                                    first: presentationAndStagingColumn,
-                                    second: searchColumn,
-                                    isSecondCollapsed: _isSearchCollapsed,
-                                    collapsedSecond: collapsedSearchStrip,
-                                  )
-                                : Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Expanded(
-                                        flex: 3,
-                                        child: presentationAndStagingColumn,
-                                      ),
-                                      const SizedBox(height: 20),
-                                      if (_isSearchCollapsed)
-                                        collapsedSearchStrip
-                                      else
-                                        Expanded(flex: 4, child: searchColumn),
-                                    ],
+                            final previewUid = previewEntry?.uid;
+                            final pages = [
+                              for (final (index, slide) in slides.indexed)
+                                if (slide.stagingUid == previewUid &&
+                                    !slide.isAutoSpacer)
+                                  index,
+                            ];
+                            final page = _workspacePage;
+                            final previewIndex = pages.firstWhere(
+                              (index) =>
+                                  page?.uid == previewUid &&
+                                  slides[index].pageIndexInItem == page?.page,
+                              orElse: () => pages.firstOrNull ?? -1,
+                            );
+                            final canvas = _PreparationCanvas(
+                              title: previewItem?.displayTitle,
+                              kind: switch (previewItem) {
+                                SongStagingItem() => '찬양',
+                                BibleStagingItem() => '말씀',
+                                ImageStagingItem() => '슬라이드',
+                                BlankStagingItem() => '페이지',
+                                null => null,
+                              },
+                              pageCount: pages.length,
+                              pageAt: (index) =>
+                                  _buildSlidePageData(pages[index], slides),
+                              selectedPage: pages.indexOf(previewIndex),
+                              onPageSelected: (index) {
+                                final globalIndex = pages[index];
+                                setState(() {
+                                  _workspacePage = (
+                                    uid: slides[globalIndex].stagingUid,
+                                    page: slides[globalIndex].pageIndexInItem,
                                   );
-
+                                  if (!_isPresentationOpen) {
+                                    _currentSlideIndex = globalIndex;
+                                  }
+                                });
+                              },
+                              onAddSong: () => _openResources(0),
+                              onAddBible: () => _openResources(1),
+                              onEditPage: previewIndex < 0
+                                  ? null
+                                  : () => _editSlide(previewIndex),
+                              onEditLyrics: previewItem is SongStagingItem
+                                  ? () => _editStagingItemText(previewUid!)
+                                  : null,
+                              onSend: _isPresentationOpen && previewIndex >= 0
+                                  ? () => _goToSlide(previewIndex)
+                                  : null,
+                            );
+                            final inspector = _WorkspaceInspector(
+                              showResources: _showResources,
+                              item: previewItem,
+                              pagePosition: pages.indexOf(previewIndex) + 1,
+                              pageCount: pages.length,
+                              onDesign: () => setState(() {
+                                _isRibbonCollapsed = !_isRibbonCollapsed;
+                              }),
+                              onBackground: previewUid == null
+                                  ? null
+                                  : () => _editItemBackground(previewUid),
+                              onEditPage: previewIndex < 0
+                                  ? null
+                                  : () => _editSlide(previewIndex),
+                              song:
+                                  _resourceTabController.index == 0 &&
+                                      _songs.any(
+                                        (song) => song.id == _resourceSong?.id,
+                                      )
+                                  ? _resourceSong
+                                  : null,
+                              verse: _resourceTabController.index == 1
+                                  ? _resourceVerse
+                                  : null,
+                              style: _style,
+                              bibleVersions: _bibleVersions,
+                            );
+                            final workspace = _CanvasWorkspace(
+                              navigatorWidth: _workspaceContiWidth,
+                              onNavigatorWidthChanged: (width) =>
+                                  setState(() => _workspaceContiWidth = width),
+                              showCompactConti: _showCompactConti,
+                              toggleCompactConti: () => setState(() {
+                                _showCompactConti = !_showCompactConti;
+                                _showWorkspaceInspector = false;
+                              }),
+                              showInspector: _showWorkspaceInspector,
+                              toggleInspector: () => setState(() {
+                                _showWorkspaceInspector =
+                                    !_showWorkspaceInspector;
+                                _showCompactConti = false;
+                              }),
+                              navigator: _ContiNavigator(
+                                onAddSong: () => _openResources(0),
+                                onAddBible: () => _openResources(1),
+                                resourceTab: _showResources
+                                    ? _resourceTabController.index
+                                    : null,
+                                isCollapsed: _isStagingCollapsed,
+                                staging: stagingPanel,
+                              ),
+                              canvas: canvas,
+                              resources: searchColumn,
+                              inspector: inspector,
+                              showResources: _showResources,
+                            );
                             return Expanded(
                               child: Column(
                                 children: [
-                                  designRibbon,
-                                  const SizedBox(height: 12),
-                                  // TabBarView 가 아니라 IndexedStack 인 이유:
-                                  // 드래그 전환은 어차피 막아 뒀고, PageView 스크롤을
-                                  // 거치지 않아야 탭 전환이 항상 즉시 먹는다.
-                                  // (디자인 패널 탭도 같은 방식)
+                                  if (isPresenterTab) designRibbon,
+                                  if (isPresenterTab) const SizedBox(height: 8),
                                   Expanded(
                                     child: IndexedStack(
                                       index: _mainTabController.index,
                                       sizing: StackFit.expand,
                                       children: [
-                                        // 숨은 탭은 그려지지 않을 뿐 살아 있다.
-                                        // 검색창/메모창에 포커스가 남으면 발표 단축키가
-                                        // 안 보이는 입력칸으로 빨려 들어가므로 잘라낸다.
                                         for (final (i, child) in [
                                           workspace,
                                           presenterConsole,
@@ -8868,6 +8999,17 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                                       ],
                                     ),
                                   ),
+                                  if (!isPresenterTab) ...[
+                                    if (!_isRibbonCollapsed)
+                                      const SizedBox(height: 8),
+                                    Offstage(
+                                      offstage: _isRibbonCollapsed,
+                                      child: ExcludeFocus(
+                                        excluding: _isRibbonCollapsed,
+                                        child: designRibbon,
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                             );
@@ -8935,23 +9077,137 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     ];
   }
 
+  Future<void> _showPresentationSetup() async {
+    var fromFirst = false;
+    final result = await showDialog<({bool start, bool first})>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, update) {
+          final slides = _allSlides;
+          final index = fromFirst || slides.isEmpty
+              ? 0
+              : _currentSlideIndex.clamp(0, slides.length - 1);
+          final slide = slides.elementAtOrNull(index);
+          return AlertDialog(
+            title: const Text('발표 설정'),
+            content: SizedBox(
+              width: 448,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Builder(
+                      builder: (anchor) => ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.desktop_windows_outlined),
+                        title: const Text('관객 화면'),
+                        subtitle: Text(_audienceScreen?.name ?? '자동'),
+                        trailing: const Icon(Icons.expand_more_rounded),
+                        onTap: () async {
+                          await _showScreenMenu(anchor);
+                          if (anchor.mounted) update(() {});
+                        },
+                      ),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('첫 슬라이드부터 시작'),
+                      value: fromFirst,
+                      onChanged: (value) => update(() => fromFirst = value),
+                    ),
+                    if (slide != null) ...[
+                      const SizedBox(height: 8),
+                      Text('${index + 1}번 · ${slide.title ?? '슬라이드'}'),
+                      const SizedBox(height: 8),
+                      _WorkspaceSlide(data: _buildSlidePageData(index, slides)),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('취소'),
+              ),
+              OutlinedButton(
+                onPressed: slide == null
+                    ? null
+                    : () => Navigator.pop(dialogContext, (
+                        start: false,
+                        first: fromFirst,
+                      )),
+                child: const Text('송출 없이 연습'),
+              ),
+              FilledButton(
+                onPressed: slide == null
+                    ? null
+                    : () => Navigator.pop(dialogContext, (
+                        start: true,
+                        first: fromFirst,
+                      )),
+                child: const Text('발표 시작'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (!mounted || result == null) return;
+    if (result.first) await _goToSlide(0);
+    if (!mounted) return;
+    if (result.start) {
+      await _openPresentation();
+    } else {
+      _mainTabController.index = 1;
+      _presentationFocusNode.requestFocus();
+    }
+  }
+
   /// 앱 바 맨 오른쪽 발표 시작/종료 버튼.
   Widget _presentationButton(List<_SlideInfo> slides) {
     final cs = Theme.of(context).colorScheme;
     return _isPresentationOpen
-        ? FilledButton.icon(
-            onPressed: _closePresentation,
-            icon: const Icon(Icons.stop_rounded, size: 17),
-            label: const Text('발표 종료'),
-            style: FilledButton.styleFrom(
-              backgroundColor: cs.errorContainer,
-              foregroundColor: cs.onErrorContainer,
-            ),
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                onPressed: _toggleBlackout,
+                icon: Icon(
+                  _isBlackout
+                      ? Icons.visibility_off_rounded
+                      : Icons.visibility_rounded,
+                  size: 18,
+                ),
+                tooltip: _isBlackout ? '검은 화면 해제 (B)' : '화면 끄기 (B)',
+                color: _isBlackout ? cs.error : cs.onSurfaceVariant,
+              ),
+              FilledButton.icon(
+                onPressed: _closePresentation,
+                icon: const Icon(Icons.stop_rounded, size: 17),
+                label: const Text('발표 종료'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: cs.errorContainer,
+                  foregroundColor: cs.onErrorContainer,
+                ),
+              ),
+            ],
           )
-        : FilledButton.icon(
-            onPressed: slides.isEmpty ? null : _openPresentation,
-            icon: const Icon(Icons.play_arrow_rounded, size: 18),
-            label: const Text('발표 시작'),
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: '발표 설정',
+                onPressed: slides.isEmpty ? null : _showPresentationSetup,
+                icon: const Icon(Icons.settings_outlined, size: 18),
+              ),
+              FilledButton.icon(
+                onPressed: slides.isEmpty ? null : _openPresentation,
+                icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                label: const Text('발표 시작'),
+              ),
+            ],
           );
   }
 }
@@ -9121,78 +9377,15 @@ class _ResizableColumnSplit extends StatelessWidget {
   }
 }
 
-class _CollapsedPanelStrip extends StatelessWidget {
-  const _CollapsedPanelStrip({
-    required this.label,
-    required this.isVertical,
-    required this.onExpand,
-  });
-
-  final String label;
-  final bool isVertical;
-  final VoidCallback onExpand;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final content = isVertical
-        ? Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              IconButton(
-                icon: const Icon(Icons.chevron_left_rounded),
-                tooltip: '$label 펼치기',
-                color: cs.onSurfaceVariant,
-                onPressed: onExpand,
-              ),
-              const SizedBox(height: 8),
-              RotatedBox(
-                quarterTurns: 1,
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: cs.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ],
-          )
-        : Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              IconButton(
-                icon: const Icon(Icons.expand_more_rounded),
-                tooltip: '$label 펼치기',
-                color: cs.onSurfaceVariant,
-                onPressed: onExpand,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: cs.onSurfaceVariant,
-                ),
-              ),
-            ],
-          );
-
-    return Card(
-      child: SizedBox(width: isVertical ? 48 : double.infinity, child: content),
-    );
-  }
-}
-
-// ── TopBar ────────────────────────────────────────────────────────────────
-
 /// 앱 바 한 줄: 제목 · 편집/발표 보기 탭 · 파일 메뉴 · 업데이트 · 발표 동작.
 /// 보관함 정보(곡 수·폴더·진행률)는 아래 [_StatusBar] 로 내렸다.
 class _TopBar extends StatelessWidget {
   const _TopBar({
     required this.tabs,
+    required this.documentName,
+    required this.onNewConti,
+    required this.onSaveConti,
+    required this.onLoadConti,
     required this.actions,
     required this.presentationButton,
     required this.isExporting,
@@ -9215,6 +9408,10 @@ class _TopBar extends StatelessWidget {
   });
 
   final Widget tabs;
+  final String? documentName;
+  final VoidCallback? onNewConti;
+  final VoidCallback onSaveConti;
+  final VoidCallback onLoadConti;
   final List<Widget> actions;
 
   /// 발표 시작/종료. 앱 바가 좁아도 가로 스크롤 밖 오른쪽 끝에 늘 보인다.
@@ -9272,12 +9469,18 @@ class _TopBar extends StatelessWidget {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
-                  Text(
-                    '예배 슬라이드',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: cs.onSurface,
+                  Icon(Icons.slideshow_rounded, size: 20, color: cs.primary),
+                  const SizedBox(width: 8),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 200),
+                    child: Text(
+                      documentName ?? '예배 슬라이드',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: cs.onSurface,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 20),
@@ -9288,6 +9491,15 @@ class _TopBar extends StatelessWidget {
                     tooltip: '파일 메뉴',
                     onSelected: (action) => action(),
                     itemBuilder: (context) => [
+                      _item(
+                        onNewConti ?? () {},
+                        Icons.note_add_outlined,
+                        '새 콘티',
+                        enabled: onNewConti != null,
+                      ),
+                      _item(onLoadConti, Icons.folder_open_outlined, '콘티 불러오기'),
+                      _item(onSaveConti, Icons.save_outlined, '콘티 저장'),
+                      const PopupMenuDivider(),
                       _item(
                         onImportPptPressed,
                         Icons.slideshow_rounded,
@@ -10500,7 +10712,8 @@ class _StagingPanel extends StatelessWidget {
                   style: compactIcon,
                   iconColor: cs.onSurfaceVariant,
                   onSelected: onAddBlank,
-                  itemBuilder: (_) => _addPageMenuItems(pageTemplates),
+                  itemBuilder: (_) =>
+                      _addPageMenuItems(pageTemplates, workspace: true),
                 ),
                 IconButton(
                   icon: const Icon(Icons.create_new_folder_outlined, size: 18),
@@ -10844,11 +11057,17 @@ class _StagingPanel extends StatelessWidget {
 
 // ── SearchAndBiblePanel (탭 패널) ─────────────────────────────────────────
 
-class _SearchAndBiblePanel extends StatefulWidget {
+class _SearchAndBiblePanel extends StatelessWidget {
   const _SearchAndBiblePanel({
     required this.searchController,
+    required this.tabController,
+    required this.previewSong,
+    required this.onPreviewSong,
+    required this.onPreviewVerse,
+    required this.insertionLabel,
     required this.songs,
     required this.onStageSong,
+    required this.onAddSongToConti,
     required this.onDeleteSong,
     required this.onClearAll,
     required this.onAddSong,
@@ -10857,7 +11076,7 @@ class _SearchAndBiblePanel extends StatefulWidget {
     required this.bibleRepository,
     required this.bibleVerseCount,
     required this.bibleDataRevision,
-    required this.onAddBibleItem,
+    required this.onAddBibleItems,
     required this.bibleSubVersion,
     this.bibleExtraVersion = '',
     required this.onCollapse,
@@ -10868,8 +11087,14 @@ class _SearchAndBiblePanel extends StatefulWidget {
   });
 
   final TextEditingController searchController;
+  final TabController tabController;
+  final PraiseSong? previewSong;
+  final ValueChanged<PraiseSong> onPreviewSong;
+  final ValueChanged<BibleVerse> onPreviewVerse;
+  final String insertionLabel;
   final List<PraiseSong> songs;
   final ValueChanged<PraiseSong> onStageSong;
+  final ValueChanged<PraiseSong> onAddSongToConti;
   final ValueChanged<PraiseSong> onDeleteSong;
   final VoidCallback onClearAll;
   final VoidCallback onAddSong;
@@ -10878,7 +11103,7 @@ class _SearchAndBiblePanel extends StatefulWidget {
   final BibleRepository bibleRepository;
   final int bibleVerseCount;
   final int bibleDataRevision;
-  final void Function(BibleStagingItem) onAddBibleItem;
+  final ValueChanged<List<BibleStagingItem>> onAddBibleItems;
   final String bibleSubVersion;
   final String bibleExtraVersion;
   final VoidCallback onCollapse;
@@ -10888,36 +11113,10 @@ class _SearchAndBiblePanel extends StatefulWidget {
   final ValueChanged<bool> onSearchInLyricsChanged;
 
   @override
-  State<_SearchAndBiblePanel> createState() => _SearchAndBiblePanelState();
-}
-
-class _SearchAndBiblePanelState extends State<_SearchAndBiblePanel>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
-
-  @override
-  void initState() {
-    super.initState();
-    // 애니메이션 0: 프레임이 끊기면(발표 창이 메인 창을 가릴 때 등) TabBarView 의
-    // 전환 애니메이션이 안 끝나 탭이 영영 안 넘어간다. 메인 탭과 같은 이유.
-    _tabController = TabController(
-      length: 2,
-      vsync: this,
-      animationDuration: Duration.zero,
-    );
-  }
-
-  @override
-  void dispose() {
-    _tabController.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tabBar = TabBar(
-      controller: _tabController,
+      controller: tabController,
       tabs: const [
         Tab(text: '찬양'),
         Tab(text: '성경'),
@@ -10925,59 +11124,85 @@ class _SearchAndBiblePanelState extends State<_SearchAndBiblePanel>
     );
 
     return Card(
+      margin: EdgeInsets.zero,
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
+            padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
             child: Row(
               children: [
                 Expanded(
                   child: Text(
-                    '자료 찾기',
+                    tabController.index == 0 ? '찬양 추가' : '말씀 추가',
                     style: TextStyle(
-                      fontSize: 15,
+                      fontSize: 20,
                       fontWeight: FontWeight.w600,
                       color: cs.onSurface,
                     ),
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.chevron_right_rounded),
-                  tooltip: '검색 패널 접기',
+                  icon: const Icon(Icons.close_rounded),
+                  tooltip: '자료 추가 닫기',
+                  visualDensity: VisualDensity.compact,
                   color: cs.onSurfaceVariant,
-                  onPressed: widget.onCollapse,
+                  onPressed: onCollapse,
                 ),
               ],
             ),
           ),
-          Row(children: [Expanded(child: tabBar)]),
+          SizedBox(height: 36, child: tabBar),
           Expanded(
-            child: TabBarView(
-              controller: _tabController,
+            child: IndexedStack(
+              index: tabController.index,
+              sizing: StackFit.expand,
               children: [
-                _SongSearchContent(
-                  controller: widget.searchController,
-                  songs: widget.songs,
-                  onStageSong: widget.onStageSong,
-                  onDeleteSong: widget.onDeleteSong,
-                  onClearAll: widget.onClearAll,
-                  onAddSong: widget.onAddSong,
-                  onEditSong: widget.onEditSong,
-                  onImportFolder: widget.onImportFolder,
-                  searchInTitle: widget.searchInTitle,
-                  searchInLyrics: widget.searchInLyrics,
-                  onSearchInTitleChanged: widget.onSearchInTitleChanged,
-                  onSearchInLyricsChanged: widget.onSearchInLyricsChanged,
+                ExcludeFocus(
+                  excluding: tabController.index != 0,
+                  child: _SongSearchContent(
+                    controller: searchController,
+                    songs: songs,
+                    previewSong: previewSong,
+                    onPreview: onPreviewSong,
+                    onStageSong: onStageSong,
+                    onAddSongToConti: onAddSongToConti,
+                    onDeleteSong: onDeleteSong,
+                    onClearAll: onClearAll,
+                    onAddSong: onAddSong,
+                    onEditSong: onEditSong,
+                    onImportFolder: onImportFolder,
+                    searchInTitle: searchInTitle,
+                    searchInLyrics: searchInLyrics,
+                    onSearchInTitleChanged: onSearchInTitleChanged,
+                    onSearchInLyricsChanged: onSearchInLyricsChanged,
+                  ),
                 ),
-                _BibleSearchPanel(
-                  bibleRepository: widget.bibleRepository,
-                  bibleVerseCount: widget.bibleVerseCount,
-                  bibleDataRevision: widget.bibleDataRevision,
-                  onAddItem: widget.onAddBibleItem,
-                  subVersion: widget.bibleSubVersion,
-                  extraVersion: widget.bibleExtraVersion,
+                ExcludeFocus(
+                  excluding: tabController.index != 1,
+                  child: _BibleSearchPanel(
+                    bibleRepository: bibleRepository,
+                    bibleVerseCount: bibleVerseCount,
+                    bibleDataRevision: bibleDataRevision,
+                    onAddItems: onAddBibleItems,
+                    onPreview: onPreviewVerse,
+                    subVersion: bibleSubVersion,
+                    extraVersion: bibleExtraVersion,
+                  ),
                 ),
               ],
+            ),
+          ),
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                insertionLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ),
           ),
         ],
@@ -10992,7 +11217,10 @@ class _SongSearchContent extends StatelessWidget {
   const _SongSearchContent({
     required this.controller,
     required this.songs,
+    required this.previewSong,
+    required this.onPreview,
     required this.onStageSong,
+    required this.onAddSongToConti,
     required this.onDeleteSong,
     required this.onClearAll,
     required this.onAddSong,
@@ -11006,8 +11234,11 @@ class _SongSearchContent extends StatelessWidget {
 
   final TextEditingController controller;
   final List<PraiseSong> songs;
+  final PraiseSong? previewSong;
+  final ValueChanged<PraiseSong> onPreview;
   // 곡 줄 더블클릭 → 콘티에 담기 (끌어 놓기는 콘티 패널의 DragTarget 이 받는다)
   final ValueChanged<PraiseSong> onStageSong;
+  final ValueChanged<PraiseSong> onAddSongToConti;
   final ValueChanged<PraiseSong> onDeleteSong;
   final VoidCallback onClearAll;
   final VoidCallback onAddSong;
@@ -11128,12 +11359,11 @@ class _SongSearchContent extends StatelessWidget {
                     ),
                   )
                 : ListView.separated(
+                    key: const ValueKey('workspace-song-results'),
                     itemCount: songs.length,
                     separatorBuilder: (_, _) => const Divider(height: 1),
                     itemBuilder: (context, index) {
                       final song = songs[index];
-                      // 더블클릭 = 담기, 끌기 = 콘티 패널에 놓아 담기. 한 번 클릭은 아무것도 안 한다
-                      // (예전 체크박스는 콘티 상태를 따라가서 '선택 삭제'가 콘티 곡을 지웠다).
                       // 아이콘 버튼은 GestureDetector 밖에 둔다 — 안에 두면 더블탭 인식이
                       // 첫 클릭을 붙잡아 버튼이 늦게 눌린다.
                       return Row(
@@ -11166,6 +11396,9 @@ class _SongSearchContent extends StatelessWidget {
                                 behavior: HitTestBehavior.opaque,
                                 onDoubleTap: () => onStageSong(song),
                                 child: ListTile(
+                                  selected: previewSong?.id == song.id,
+                                  selectedTileColor: cs.primaryContainer,
+                                  onTap: () => onPreview(song),
                                   dense: true,
                                   visualDensity: VisualDensity.compact,
                                   mouseCursor: SystemMouseCursors.grab,
@@ -11193,6 +11426,12 @@ class _SongSearchContent extends StatelessWidget {
                                 ),
                               ),
                             ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.add_rounded, size: 20),
+                            tooltip: '찬양 담기',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => onAddSongToConti(song),
                           ),
                           IconButton(
                             icon: const Icon(Icons.edit_outlined, size: 20),
@@ -11352,7 +11591,8 @@ class _BibleSearchPanel extends StatefulWidget {
     required this.bibleRepository,
     required this.bibleVerseCount,
     required this.bibleDataRevision,
-    required this.onAddItem,
+    required this.onAddItems,
+    required this.onPreview,
     required this.subVersion,
     this.extraVersion = '',
   });
@@ -11360,7 +11600,8 @@ class _BibleSearchPanel extends StatefulWidget {
   final BibleRepository bibleRepository;
   final int bibleVerseCount;
   final int bibleDataRevision;
-  final void Function(BibleStagingItem) onAddItem;
+  final ValueChanged<List<BibleStagingItem>> onAddItems;
+  final ValueChanged<BibleVerse> onPreview;
 
   /// 본문 아래 함께 담을 보조 역본. 빈 문자열이면 담지 않는다.
   final String subVersion;
@@ -11589,6 +11830,7 @@ class _BibleSearchPanelState extends State<_BibleSearchPanel>
   }
 
   Future<void> _search({bool showMessages = true}) async {
+    _searchDebounce?.cancel();
     final version = _selectedVersion;
     final book = _selectedBook;
     final chapter = int.tryParse(_chapterController.text.trim());
@@ -11801,8 +12043,8 @@ class _BibleSearchPanelState extends State<_BibleSearchPanel>
       subVersion: widget.subVersion,
       extraVersion: widget.extraVersion,
     );
-    items.forEach(widget.onAddItem);
     if (!mounted) return;
+    widget.onAddItems(items);
     setState(() => _selectedVerseIds.clear());
 
     ScaffoldMessenger.of(
@@ -11829,6 +12071,7 @@ class _BibleSearchPanelState extends State<_BibleSearchPanel>
     final lastIndex = _lastSelectedVerseIndex;
     final shouldSelectRange =
         isSelected && _isShiftPressed && lastIndex != null;
+    widget.onPreview(verses[index]);
 
     setState(() {
       if (shouldSelectRange) {
@@ -12018,8 +12261,9 @@ class _BibleSearchPanelState extends State<_BibleSearchPanel>
                 const Text('페이지당'),
                 const SizedBox(width: 8),
                 SizedBox(
-                  width: 92,
+                  width: 110,
                   child: DropdownButtonFormField<int>(
+                    isExpanded: true,
                     // '1절로 바꾸기' 로 밖에서 바꿀 때 다시 그리게.
                     key: ValueKey(_versesPerPage),
                     initialValue: _versesPerPage,
@@ -12143,95 +12387,96 @@ class _BibleSearchPanelState extends State<_BibleSearchPanel>
   }
 
   Widget _buildReferenceSearchRow() {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Expanded(flex: 2, child: _buildVersionDropdown()),
-        const SizedBox(width: 8),
-        Expanded(
-          flex: 3,
-          child: Autocomplete<String>(
-            key: ValueKey('$_selectedVersion/$_bookFieldRevision'),
-            initialValue: TextEditingValue(text: _bookController.text),
-            optionsBuilder: (textEditingValue) {
-              final query = textEditingValue.text.trim().toLowerCase();
-              if (query.isEmpty) return _bookNames;
-              return _bookNames.where(
-                (book) => bibleBookLabel(
-                  book,
-                  _bookNames,
-                ).toLowerCase().contains(query),
-              );
-            },
-            displayStringForOption: (book) => bibleBookLabel(book, _bookNames),
-            onSelected: (book) {
-              _bookController.text = book;
-              setState(() => _selectedBook = book);
-              _search(showMessages: false);
-            },
-            fieldViewBuilder:
-                (context, controller, focusNode, onFieldSubmitted) {
-                  return TextField(
-                    controller: controller,
-                    focusNode: focusNode,
-                    textAlignVertical: TextAlignVertical.center,
-                    decoration: const InputDecoration(
-                      labelText: '성경 검색',
-                      prefixIcon: Icon(Icons.search_rounded),
-                      border: OutlineInputBorder(),
-                      prefixIconConstraints: BoxConstraints(minWidth: 40),
-                      contentPadding: _inputPadding,
-                    ),
-                    onChanged: (_) {
-                      _setBookEditingValue(controller.value);
-                      _onBibleInputChanged(
-                        isComposing: _isComposing(controller.value),
-                      );
-                    },
-                    onSubmitted: (_) {
-                      _setBookEditingValue(controller.value);
-                      onFieldSubmitted();
-                      _search();
-                    },
-                  );
-                },
+    final book = Autocomplete<String>(
+      key: ValueKey('$_selectedVersion/$_bookFieldRevision'),
+      initialValue: TextEditingValue(text: _bookController.text),
+      optionsBuilder: (textEditingValue) {
+        final query = textEditingValue.text.trim().toLowerCase();
+        if (query.isEmpty) return _bookNames;
+        return _bookNames.where(
+          (book) =>
+              bibleBookLabel(book, _bookNames).toLowerCase().contains(query),
+        );
+      },
+      displayStringForOption: (book) => bibleBookLabel(book, _bookNames),
+      onSelected: (book) {
+        _bookController.text = book;
+        setState(() => _selectedBook = book);
+        _search(showMessages: false);
+      },
+      fieldViewBuilder: (context, controller, focusNode, onFieldSubmitted) {
+        return TextField(
+          controller: controller,
+          focusNode: focusNode,
+          textAlignVertical: TextAlignVertical.center,
+          decoration: const InputDecoration(
+            labelText: '성경 검색',
+            prefixIcon: Icon(Icons.search_rounded),
+            border: OutlineInputBorder(),
+            prefixIconConstraints: BoxConstraints(minWidth: 40),
+            contentPadding: _inputPadding,
           ),
-        ),
-        const SizedBox(width: 8),
-        SizedBox(
-          width: 96,
-          child: TextField(
-            controller: _chapterController,
-            keyboardType: TextInputType.number,
-            textAlign: TextAlign.center,
-            textAlignVertical: TextAlignVertical.center,
-            decoration: const InputDecoration(
-              labelText: '장',
-              border: OutlineInputBorder(),
-              contentPadding: _inputPadding,
-            ),
-            onSubmitted: (_) => _search(),
+          onChanged: (_) {
+            _setBookEditingValue(controller.value);
+            _onBibleInputChanged(isComposing: _isComposing(controller.value));
+          },
+          onSubmitted: (_) {
+            _setBookEditingValue(controller.value);
+            onFieldSubmitted();
+            _search();
+          },
+        );
+      },
+    );
+    Widget numberField(String label, TextEditingController controller) =>
+        TextField(
+          controller: controller,
+          keyboardType: TextInputType.number,
+          textAlign: TextAlign.center,
+          textAlignVertical: TextAlignVertical.center,
+          decoration: InputDecoration(
+            labelText: label,
+            border: const OutlineInputBorder(),
+            contentPadding: _inputPadding,
           ),
-        ),
-        const SizedBox(width: 8),
-        SizedBox(
-          width: 96,
-          child: TextField(
-            controller: _verseController,
-            keyboardType: TextInputType.number,
-            textAlign: TextAlign.center,
-            textAlignVertical: TextAlignVertical.center,
-            decoration: const InputDecoration(
-              labelText: '절',
-              border: OutlineInputBorder(),
-              contentPadding: _inputPadding,
-            ),
-            onSubmitted: (_) => _search(),
-          ),
-        ),
-        const SizedBox(width: 4),
-        _buildClearButton(),
-      ],
+          onSubmitted: (_) => _search(),
+        );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final versionAndBook = [
+          Expanded(flex: 2, child: _buildVersionDropdown()),
+          const SizedBox(width: 8),
+          Expanded(flex: 3, child: book),
+        ];
+        final chapter = numberField('장', _chapterController);
+        final verse = numberField('절', _verseController);
+        if (constraints.maxWidth < 420) {
+          return Column(
+            children: [
+              Row(children: versionAndBook),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(child: chapter),
+                  const SizedBox(width: 8),
+                  Expanded(child: verse),
+                  _buildClearButton(),
+                ],
+              ),
+            ],
+          );
+        }
+        return Row(
+          children: [
+            ...versionAndBook,
+            const SizedBox(width: 8),
+            SizedBox(width: 96, child: chapter),
+            const SizedBox(width: 8),
+            SizedBox(width: 96, child: verse),
+            _buildClearButton(),
+          ],
+        );
+      },
     );
   }
 
@@ -12513,6 +12758,7 @@ enum _RibbonTab {
 /// 한 줄 = `_PropertyRow`(왼쪽 라벨 + 오른쪽 컨트롤).
 class _DesignRibbon extends StatefulWidget {
   const _DesignRibbon({
+    super.key,
     required this.style,
     required this.swatches,
     required this.textSwatches,
@@ -12522,7 +12768,6 @@ class _DesignRibbon extends StatefulWidget {
     required this.isCollapsed,
     required this.onCollapsedChanged,
     required this.contextTab,
-    required this.preview,
     required this.offeringDesign,
     required this.onEditOffering,
     required this.pageTemplates,
@@ -12549,9 +12794,6 @@ class _DesignRibbon extends StatefulWidget {
 
   /// 지금 다루는 항목의 종류. 바뀌면 그 탭으로 넘어간다. null 이면 그대로 둔다.
   final _RibbonTab? contextTab;
-
-  /// 리본 왼쪽에 둘 미리보기. 발표 보기에서는 현재 슬라이드가 이미 크게 보이므로 null.
-  final Widget? preview;
 
   /// 등록된 헌금송 디자인(계좌 등). '공통' 탭의 헌금송 묶음에서 연다.
   final OfferingDesign offeringDesign;
@@ -12713,10 +12955,6 @@ class _DesignRibbonState extends State<_DesignRibbon> {
         return Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (widget.preview != null && constraints.maxWidth >= 900) ...[
-              SizedBox(width: 118 * 13.333 / 7.5, child: widget.preview),
-              VerticalDivider(width: 21, color: cs.outlineVariant),
-            ],
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -14073,14 +14311,11 @@ class _PreviewBox extends StatelessWidget {
     required this.style,
     required this.previewItem,
     this.bibleVersions = const [],
-    this.clocks = const [],
   });
 
   final ExportStyle style;
   final StagingItem? previewItem;
 
-  /// 편집 페이지 첫 장의 시계·타이머.
-  final List<PageClockEntry> clocks;
   // 성경 '역본 나란히' 제목·이름표를 풀 역본 목록. 비면 제목 = 참조, 이름표 없음.
   final List<String> bibleVersions;
 
@@ -14159,7 +14394,6 @@ class _PreviewBox extends StatelessWidget {
               totalPages: 1,
               style: style,
               imagePath: imagePath,
-              clocks: clocks,
               bibleHeader: switch (previewItem) {
                 final BibleStagingItem b => bibleHeaderFor(
                   reference: b.reference,
@@ -15230,9 +15464,26 @@ class _ContiListDialogState extends State<_ContiListDialog> {
                 separatorBuilder: (_, _) => const Divider(height: 1),
                 itemBuilder: (ctx, i) {
                   final conti = _contis[i];
+                  final cs = Theme.of(context).colorScheme;
                   return ListTile(
+                    leading: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: cs.primaryContainer,
+                        borderRadius: BorderRadius.circular(AppRadius.control),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: Icon(
+                          Icons.view_agenda_outlined,
+                          size: 18,
+                          color: cs.onPrimaryContainer,
+                        ),
+                      ),
+                    ),
                     title: Text(
                       conti.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                     subtitle: Text(
@@ -15636,6 +15887,8 @@ enum _AddPageKind {
   free,
   template,
   manageTemplates,
+  sermon,
+  importPresentation,
   video,
   audio,
   youtube;
@@ -15659,8 +15912,9 @@ enum _ThumbMenu { edit, delete, pasteAfter, addAfter }
 
 /// 빈 → 편집 → 틀들 → '페이지 틀 관리…' → 동영상·음악·유튜브.
 List<PopupMenuEntry<_AddPage>> _addPageMenuItems(
-  List<PageTemplate> templates,
-) => [
+  List<PageTemplate> templates, {
+  bool workspace = false,
+}) => [
   const PopupMenuItem(
     value: (kind: _AddPageKind.blank, template: null),
     child: ListTile(
@@ -15679,6 +15933,24 @@ List<PopupMenuEntry<_AddPage>> _addPageMenuItems(
       dense: true,
     ),
   ),
+  if (workspace) ...[
+    const PopupMenuItem(
+      value: (kind: _AddPageKind.sermon, template: null),
+      child: ListTile(
+        leading: Icon(Icons.title_rounded),
+        title: Text('설교 제목'),
+        dense: true,
+      ),
+    ),
+    const PopupMenuItem(
+      value: (kind: _AddPageKind.importPresentation, template: null),
+      child: ListTile(
+        leading: Icon(Icons.file_open_outlined),
+        title: Text('PPT · PDF 가져오기'),
+        dense: true,
+      ),
+    ),
+  ],
   const PopupMenuDivider(),
   for (final t in templates)
     PopupMenuItem(
@@ -16414,7 +16686,6 @@ class _PresenterConsole extends StatefulWidget {
     required this.onSeekMedia,
     required this.onPrev,
     required this.onNext,
-    required this.onToggleBlackout,
     required this.isSingerOpen,
     required this.onToggleSinger,
     required this.isMobileSingerOn,
@@ -16486,7 +16757,6 @@ class _PresenterConsole extends StatefulWidget {
   final ValueChanged<double> onSeekMedia;
   final VoidCallback onPrev;
   final VoidCallback onNext;
-  final VoidCallback onToggleBlackout;
   final bool isSingerOpen;
   final VoidCallback onToggleSinger;
   final bool isMobileSingerOn;
@@ -17471,7 +17741,23 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
                   builder: (context, constraints) {
                     // 좁으면 옆 패널을 아래로 내린다.
                     final isWide = constraints.maxWidth >= 620;
-                    final current = _currentStage(cs);
+                    final stageTheme = AppThemeKind.dark.theme;
+                    final current = Theme(
+                      data: stageTheme,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: stageTheme.scaffoldBackgroundColor,
+                          borderRadius: BorderRadius.circular(AppRadius.panel),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 6,
+                          ),
+                          child: _currentStage(stageTheme.colorScheme),
+                        ),
+                      ),
+                    );
                     final side = _sidePanel(cs);
                     return isWide
                         ? _ResizableColumnSplit(
@@ -17673,7 +17959,11 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  open ? '발표 중' : '발표 대기',
+                  widget.isBlackout
+                      ? '검은 화면'
+                      : open
+                      ? '발표 중'
+                      : '발표 대기',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
@@ -17855,18 +18145,6 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
                 : '영역 확대',
             color: widget.isZoomOn ? cs.primary : null,
           ),
-          // 발표 시작/종료는 탭 옆 상단 버튼이 담당한다. 여기선 화면 끄기만.
-          if (open)
-            IconButton(
-              onPressed: widget.onToggleBlackout,
-              icon: Icon(
-                widget.isBlackout
-                    ? Icons.visibility_off_rounded
-                    : Icons.visibility_rounded,
-              ),
-              tooltip: '화면 끄기 (B)',
-              color: widget.isBlackout ? cs.error : null,
-            ),
           // Windows 싱어 창 코드는 2차 — 스위치를 숨긴다(휴대폰·코드 보기는 된다).
           if (open && Platform.isMacOS)
             _ToggleChip(
@@ -17935,6 +18213,15 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   _sectionLabel(cs, '현재 슬라이드'),
+                  if (_marked.length == 1)
+                    FilledButton.tonal(
+                      onPressed: () => _onThumbDoubleTap(_marked.single),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: Text('${_marked.single + 1}번 띄우기'),
+                    ),
                   // 송폼: 현재 라벨(채움 배지)과 다음 라벨. 라벨이 없으면 자리도 안 차지한다.
                   if (current != null && current.formLabels.isNotEmpty)
                     FormBadge(labels: current.formLabels),
