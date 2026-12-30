@@ -15,7 +15,7 @@ class _CanvasWorkspace extends StatelessWidget {
     required this.showResources,
   });
 
-  final double navigatorWidth;
+  final double? navigatorWidth;
   final ValueChanged<double> onNavigatorWidthChanged;
   final bool showCompactConti;
   final VoidCallback toggleCompactConti;
@@ -37,9 +37,12 @@ class _CanvasWorkspace extends StatelessWidget {
         final dockConti = width >= 590;
         const minCenter = 278.0;
         final maxNavigator = (width - minCenter - (dockInspector ? 276 : 0))
-            .clamp(292.0, 430.0)
+            .clamp(292.0, 480.0)
             .toDouble();
-        final actualWidth = navigatorWidth
+        // 큰 창에서는 콘티 행의 편집·헌금송·배경 버튼까지 한눈에 보인다.
+        final preferredWidth =
+            navigatorWidth ?? (width >= 1600 ? 480.0 : 372.0);
+        final actualWidth = preferredWidth
             .clamp(292.0, maxNavigator)
             .toDouble();
 

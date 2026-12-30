@@ -525,7 +525,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
   Offset _zoomCenter = const Offset(0.5, 0.5);
   // 콘솔이 트리에서 빠져도 남아야 하는 값들 (경과 시간, 분할 비율 등)
   final PresenterViewState _presenterView = PresenterViewState();
-  double _workspaceContiWidth = 372;
+  double? _workspaceContiWidth;
   String _slideJumpBuffer = '';
 
   String? _selectedFolder;
