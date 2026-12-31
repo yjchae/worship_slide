@@ -1278,7 +1278,8 @@ def extract_slide_videos(pptx_path, out_dir, page_count, source_dir):
 
 # PowerPoint 로 PDF 만들기. 파일에 심은 글꼴(ppt/fonts/*.fntdata, EOT+MTX 압축)을 LibreOffice 는
 # 못 읽고 대체 글꼴로 그려서 크기·줄바꿈이 깨진다. PowerPoint 가 깔려 있으면 그걸로 먼저 굽는다.
-POWERPOINT_TIMEOUT_SECONDS = 180
+POWERPOINT_TIMEOUT_SECONDS = 180  # 작은 파일 기준. 큰 파일은 _powerpoint_timeout 이 늘린다
+POWERPOINT_MAX_TIMEOUT_SECONDS = 900
 _MAC_POWERPOINT = "/Applications/Microsoft PowerPoint.app"
 
 # 인자: 입력 경로, 출력 PDF 경로, 문서 이름. 우리가 연 문서만 닫고, 우리가 띄웠을 때만(남은 문서가
@@ -1291,7 +1292,7 @@ on run argv
 	set wasRunning to application "Microsoft PowerPoint" is running
 	set pres to missing value
 	set failure to ""
-	with timeout of %d seconds
+	with timeout of __TIMEOUT__ seconds
 		tell application "Microsoft PowerPoint"
 			-- 처음 한 번은 작업 폴더 '액세스 허용'을 묻는다. 그 창이 뒤에 숨지 않게 앞으로 띄운다.
 			activate
@@ -1313,7 +1314,23 @@ on run argv
 	end timeout
 	if failure is not "" then error failure
 end run
-""" % (POWERPOINT_TIMEOUT_SECONDS - 10)
+"""
+
+
+def _powerpoint_timeout(path):
+    """이 파일을 PowerPoint 가 PDF 로 바꾸기를 기다릴 시간(초). 200장·200MB 는 180초에 못 끝날 수 있어
+    50장·50MB 를 넘는 만큼 장마다 2초·MB 마다 1초를 더한다(최대 15분)."""
+    path = Path(path)
+    megabytes = path.stat().st_size / 1_000_000
+    slides = 0
+    try:
+        with zipfile.ZipFile(path) as archive:
+            slides = sum(1 for n in archive.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n))
+    except (OSError, zipfile.BadZipFile):
+        pass  # .ppt — 장 수를 모르니 크기로만
+    extra = max(slides - 50, 0) * 2 + max(megabytes - 50, 0)
+    return min(int(POWERPOINT_TIMEOUT_SECONDS + extra), POWERPOINT_MAX_TIMEOUT_SECONDS)
+
 
 # 취소했을 때 우리가 연 사본(이름 = argv 1)만 닫는다. PowerPoint 가 꺼져 있으면 띄우지 않는다.
 _MAC_POWERPOINT_CLOSE_SCRIPT = """
@@ -1382,6 +1399,7 @@ def powerpoint_available():
 
 def _convert_with_powerpoint(source_path, output_dir):
     """PowerPoint 로 PDF 를 만든다. 원본은 저장하지 않는다. 실패하면 예외."""
+    timeout = _powerpoint_timeout(source_path)
     if sys.platform == "darwin":
         # 사본을 고정 작업 폴더에 두고 연다(원본은 안 열린다). render 가 동시에 돌 수 있어 이름은 겹치지 않게.
         work_dir = _powerpoint_work_dir()
@@ -1391,7 +1409,7 @@ def _convert_with_powerpoint(source_path, output_dir):
         out = work_dir / f"{name}.pdf"
         shutil.copyfile(source_path, doc)
         command = ["osascript", "-", str(doc), str(out), doc.name]
-        script_input = _MAC_POWERPOINT_SCRIPT
+        script_input = _MAC_POWERPOINT_SCRIPT.replace("__TIMEOUT__", str(timeout - 10))
         flags = 0
     else:
         work_dir = output_dir / "powerpoint"
@@ -1412,7 +1430,7 @@ def _convert_with_powerpoint(source_path, output_dir):
             result = _run_child(
                 command,
                 input=script_input,
-                timeout=POWERPOINT_TIMEOUT_SECONDS,
+                timeout=timeout,
                 creationflags=flags,
             )
         except Cancelled:

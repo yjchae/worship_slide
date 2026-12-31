@@ -5820,7 +5820,10 @@ class _PraiseHomePageState extends State<PraiseHomePage>
         );
         if (installed && mounted) await _importPptAsPages(path);
       } else {
-        _showSnack('PPT 파일을 열지 못했습니다. 파일이 PowerPoint 에서 열리는지 확인해 주세요.');
+        _showSnack(
+          'PPT 파일을 가져오지 못했습니다. 파일이 PowerPoint 에서 열리는지 확인해 주세요. '
+          "자세한 까닭은 '로그 추출'에서 볼 수 있습니다.",
+        );
       }
       return;
     }
