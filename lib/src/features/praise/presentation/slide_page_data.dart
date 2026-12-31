@@ -116,6 +116,22 @@ class SlidePageData {
   final int totalPages;
   final ExportStyle style;
 
+  /// 글만 바꾼 같은 페이지(미리보기 바로 고치기가 배경만 그리거나 크기를 잴 때).
+  SlidePageData withText(String main, String sub, String extra) =>
+      SlidePageData(
+        mainText: main,
+        englishText: sub,
+        extraText: extra,
+        title: title,
+        isBible: isBible,
+        pageIndex: pageIndex,
+        totalPages: totalPages,
+        style: style,
+        backdrop: backdrop,
+        bibleHeader: bibleHeader,
+        clocks: clocks,
+      );
+
   Map<String, dynamic> toJson() => {
     'main_text': mainText,
     'english_text': englishText,

@@ -39,6 +39,7 @@ flutter test test/group_style_page_test.dart # 그룹 ⋯ '배경·음악 설정
 flutter test test/slide_group_test.dart # 발표 보기 격자 그룹 구간·머리줄 높이 계산(그룹 끝 '그룹 없음' 머리줄)
 flutter test test/conti_tree_test.dart test/conti_tree_page_test.dart # 콘티 폴더 트리: 순수 함수·불변식·끌어 넣기/빼기/그룹째/접기 위젯·실제 페이지
 flutter test test/song_parts_test.dart test/song_parts_page_test.dart # 곡 묶음(나뉜 곡을 한 곡으로 보기, `song_part`): 순수 함수·저장 / 실제 페이지(붙여 넣기·옮기기·음성·편집 변환·제거·묶기·풀기·좁은 폭)
+flutter test test/slide_inline_editor_test.dart # 준비 화면 미리보기 글자 바로 고치기: 입력칸이 미리보기 글자와 같은 자리·크기, 누른 블록에 커서
 flutter test test/thumb_click_test.dart # 썸네일 원클릭=고르기·더블클릭=이동·끌기·빈 곳 클릭 제스처가 서로 안 막는지
 flutter test test/presenter_paste_target_test.dart # 발표 보기 ⌘/Ctrl+V: 클릭한 페이지 뒤(클릭 직후 0.3초 안에 눌러도)·고른 게 없으면 현재 페이지 뒤
 flutter test test/page_image_test.dart # 슬라이드 편집 페이지: 요소 JSON·clamp·배경 page_elements·.wsconti 경로·화면 밖 PNG 굽기
@@ -157,6 +158,7 @@ lib/
       page_template_dialog.dart      -- 페이지 틀 관리 창(목록·새 틀·편집·삭제) + '틀 배경' 칩 줄 PageTemplateChips + 리본 칸
       style_fields.dart              -- 공용 입력 부품 FieldBox·ColorField·HexColorDialog·FontFamilyPicker
       slide_render_view.dart         -- 미리보기/썸네일용 Flutter 슬라이드 렌더러 (textOnly = 가사 PNG 굽기용)
+      slide_inline_editor.dart       -- 준비 화면 큰 미리보기에서 글자를 눌러 그 자리에서 고치기 SlideInlineEditor
       slide_text_layout.dart         -- 가사 상자 글자(원본→보조→추가 보조) + 넘침 측정. 렌더러와 넘침 경고가 같이 쓴다
       lyrics_editor_dialog.dart      -- 가사 수정 창: 페이지 표(좌 원본·가운데 보조·우 추가 보조) / 통째로
       conti_insert_target.dart       -- 콘티 행 위에 찬양·성경 절·콘티 항목(ContiRowDrag)을 끌어 놓을 자리(위 절반 = 앞·아래 절반 = 뒤, 삽입 선) ContiInsertTarget + 순수 판정 dropAfterHalf·insertIndexFor + BibleVerseDrag
@@ -1052,6 +1054,9 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
     발표 단축키(←/→)를 슬라이더가 가로채 슬라이드 대신 값이 바뀐다(`test/conti_tree_page_test.dart`). 예전엔 `ExcludeFocus` 였는데
     글자 크기 입력칸이 포커스를 받아야 해서 바꿨다 — 입력칸은 눌러야만 포커스를 받고 Enter·바깥 클릭이면 놓는다. 마우스 클릭은
     원래 포커스를 가져가지 않으므로 마우스 조작은 영향 없다
+- **미리보기 글자 바로 고치기** (준비 화면, `SlideInlineEditor`): 큰 미리보기의 글자를 누르면 같은 자리·글꼴·크기의 입력칸이 보이는 언어 블록마다 열리고 누른 글자에 커서가 간다.
+  바깥 클릭·Esc = 저장(취소는 ⌘/Ctrl+Z), 안 바뀌었으면 아무것도 안 한다. 저장은 '페이지 편집' 창과 같은 `_applySlideEdit`(이 콘티에서만, 라이브러리 곡은 그대로). 찬양은 빈 줄을 뺀다(페이지가 나뉘지 않게).
+  상자·글자 모양은 `SlideTextLayout.bodyBox`·`editStyles` — 렌더러의 글 자리를 바꾸면 같이 고친다. 성경은 절 번호가 글의 일부로 보여 고치는 동안 내어쓰기가 없다. 그림(PPT·편집 페이지)·미디어 페이지는 안 된다(편집 페이지는 '페이지 편집')
 - **앱 화면 테마**: 7종(`AppThemeKind`)을 앱 바 팔레트 메뉴로 고른다(`appThemeKind`, `Application Support/ui_theme.txt` 에 enum 이름 — 예전 `light`/`dark` 값도 그대로 읽힌다).
   밝은·어두운은 원래 상수 그대로, 나머지는 `_tinted()` 로 바탕·선·강조·선택색만 바꿔 만든다. `primary` 는 흰 바탕 위 아이콘·글자로도 쓰이므로 늘 진하게 둔다.
   위젯에 색을 직접 박지 말고 `colorScheme` 을 쓴다 — 그래야 모든 테마를 따라간다.
@@ -1067,7 +1072,7 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
 
 `praise_home_page.dart` `_handleKeyEvent`(발표 `FocusScope` 의 `onKeyEvent`) — F5 발표 시작(`_handleStartKey`, 역시 전역), →/↓/Space 다음, ←/↑ 이전, 숫자+Enter 해당 슬라이드로 점프, B 블랙아웃, Ctrl+F4 발표 종료(macOS 는 ⌃F4 를 시스템이 가져갈 수 있어 ⌘F4 도. ESC 는 번호 입력 취소만 — 잘못 눌러 꺼지는 사고 방지. macOS·Windows 발표 창도 같다).
 
-받는 조건은 `presenterKeysActive` — 다이얼로그·메뉴가 없고 **발표 중이거나 발표 보기 탭이 보일 때**. 편집 탭에서 발표 전이면 키를 건드리지 않는다.
+받는 조건은 `presenterKeysActive` — 다이얼로그·메뉴가 없고 **발표 중이거나 발표 보기 탭이 보일 때**. 편집 탭에서 발표 전이면 ←/→ 만 받아 고른 콘티 항목 안에서 미리보기 페이지를 옮긴다(`_handlePreviewKey`, 처음·끝에서 멈춤, 입력칸 제외). 나머지 키는 건드리지 않는다.
 발표 전에는 앱 안의 현재 페이지만 옮긴다(썸네일 클릭과 같다). B·Ctrl+F4 는 발표 중에만. 입력칸에 커서가 있으면 글자로 둔다(Ctrl+F4 만 받는다).
 **전역 핸들러로 옮기면 안 된다** — 전역 핸들러가 true 를 돌려줘도 키는 포커스 쪽으로 가서 앱 기본 Shortcuts 가 방향키로 포커스를 옮기고 Space·Enter 로 버튼을 누른다. FocusScope 의 handled 만 이걸 막는다.
 그래서 전역 핸들러(`_pullFocusToPresenter`)는 처리하지 않고 포커스만 맞춘다: 발표 단축키가 눌렸는데 포커스가 스코프 밖이고 입력칸이 아니면 `requestScopeFocus` 후 바로 적용한다. 전역 핸들러가 포커스 전달보다 먼저 돌아서 같은 키가 그대로 처리된다. Tab 같은 다른 키는 건드리지 않는다.

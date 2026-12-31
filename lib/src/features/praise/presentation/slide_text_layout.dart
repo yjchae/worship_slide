@@ -421,6 +421,57 @@ class SlideTextLayout {
     return height / ((panelBodyBottom - panelBodyTopFor(data.style)) * 72);
   }
 
+  // ── 미리보기에서 바로 고치기(SlideInlineEditor) ──
+
+  /// 본문 상자(인치). 렌더러가 글을 놓는 자리와 같다.
+  static Rect bodyBox(SlidePageData data) {
+    final style = data.style;
+    if (isPanel(data)) {
+      return Rect.fromLTRB(
+        panelSide,
+        panelBodyTopFor(style),
+        panelSide + panelBodyW,
+        panelBodyBottom,
+      );
+    }
+    return Rect.fromLTWH(
+      boxL(data.isBible),
+      lyricsBoxT +
+          clampTextOffsetY(
+            data.isBible ? style.bibleTextOffsetY : style.textOffsetY,
+          ),
+      boxW(data.isBible),
+      lyricsBoxH,
+    );
+  }
+
+  static Alignment bodyAlignment(SlidePageData data) => isPanel(data)
+      ? Alignment.topLeft
+      : switch (data.isBible
+            ? data.style.bibleTextPosition
+            : data.style.textPosition) {
+          VerticalTextPosition.top => Alignment.topCenter,
+          VerticalTextPosition.middle => Alignment.center,
+          VerticalTextPosition.bottom => Alignment.bottomCenter,
+        };
+
+  /// 보이는 언어 블록(본문 → 보조 → 추가 보조)의 글자 모양. 본문은 비어 있어도 있다.
+  static List<TextStyle> editStyles(SlidePageData data, double fontScale) {
+    final probe = data.withText('가', data.englishText, data.extraText);
+    return isPanel(data)
+        ? [for (final b in panelBlocks(probe, fontScale: fontScale)) b.text]
+        : [
+            for (final s in bodySpan(probe, fontScale: fontScale).children!)
+              s.style!,
+          ];
+  }
+
+  /// 언어 블록 사이 틈(px).
+  static double editGap(SlidePageData data, double fontScale) =>
+      (data.isBible ? data.style.bibleFontSize : data.style.fontSize) *
+      fontScale *
+      (isPanel(data) ? _panelBlockGap : _blockGap(data));
+
   static bool showsSub(SlidePageData data) =>
       data.style.includeEnglishLyrics && data.englishText.isNotEmpty;
 

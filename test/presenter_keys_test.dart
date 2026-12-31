@@ -8,7 +8,9 @@ import 'package:sqflite_common/sqflite_logger.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:worship_slides/src/features/praise/data/praise_repository.dart';
 import 'package:worship_slides/src/features/praise/domain/praise_song.dart';
+import 'package:worship_slides/src/features/praise/presentation/conti_tree_widgets.dart';
 import 'package:worship_slides/src/features/praise/presentation/praise_home_page.dart';
+import 'package:worship_slides/src/features/praise/presentation/slide_inline_editor.dart';
 
 void main() {
   bool active({bool route = true, bool open = false, bool tab = false}) =>
@@ -134,6 +136,113 @@ void main() {
       expect(called('closeWindow'), 0);
       expect(focusLabel(), 'presentation-shortcuts');
       expect(shownPage(), 10);
+      await finish(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('준비 화면: ←/→ 로 고른 곡의 페이지를 옮긴다(끝에서 멈춤·입력칸 제외·줄 스크롤)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(const MaterialApp(home: PraiseHomePage()));
+      await settle(tester);
+      await tester.tap(find.text('찬양 추가'));
+      await settle(tester);
+      await tester.tap(find.text(title));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(find.text(title));
+      await settle(tester);
+
+      // 검색 입력칸에 커서가 있으면 글자 이동으로 둔다.
+      await tester.tap(find.byType(TextField).first);
+      await settle(tester);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      await tester.tap(find.byTooltip('자료 추가 닫기'));
+      await settle(tester);
+      expect(find.text('찬양 · 1 / $pageCount'), findsOneWidget);
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ContiTreeList),
+          matching: find.text(title),
+        ),
+      );
+      await settle(tester);
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(find.text('찬양 · 1 / $pageCount'), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect(find.text('찬양 · 2 / $pageCount'), findsOneWidget);
+      for (var i = 0; i < pageCount + 2; i++) {
+        await press(tester, LogicalKeyboardKey.arrowRight);
+      }
+      expect(find.text('찬양 · $pageCount / $pageCount'), findsOneWidget);
+      final last = find.byTooltip('$pageCount페이지 미리보기');
+      expect(last.hitTestable(), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(find.text('찬양 · ${pageCount - 1} / $pageCount'), findsOneWidget);
+      expect(called('openWindow') + called('updatePage'), 0);
+      await finish(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('준비 화면: 미리보기 글자를 눌러 그 자리에서 고치고 ⌘Z 로 되돌린다', (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(const MaterialApp(home: PraiseHomePage()));
+      await settle(tester);
+      await tester.tap(find.text('찬양 추가'));
+      await settle(tester);
+      await tester.tap(find.text(title));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(find.text(title));
+      await settle(tester);
+      await tester.tap(find.byTooltip('자료 추가 닫기'));
+      await settle(tester);
+
+      final slide = find.bySemanticsLabel(RegExp('글자를 눌러 바로 수정'));
+      final editor = find.byType(SlideInlineEditor);
+      final field = find.descendant(
+        of: editor,
+        matching: find.byType(TextField),
+      );
+      Future<void> edit(String text) async {
+        await tester.tap(slide);
+        await settle(tester);
+        expect(field, findsOneWidget); // 보조 가사가 없는 곡은 본문만
+        expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+        await tester.enterText(field, text);
+        await settle(tester);
+      }
+
+      // 바깥을 누르면 저장. 빈 줄은 페이지를 나누지 않게 빠진다.
+      await edit('고친 가사\n\n둘째 줄');
+      await press(tester, LogicalKeyboardKey.arrowRight); // 글자 이동이지 페이지 이동이 아니다
+      expect(editor, findsOneWidget);
+      await tester.tap(find.text('찬양 · 1 / $pageCount'));
+      await settle(tester);
+      expect(editor, findsNothing);
+      expect(find.text('찬양 · 1 / $pageCount'), findsOneWidget);
+      await tester.tap(slide);
+      await settle(tester);
+      expect(tester.widget<TextField>(field).controller!.text, '고친 가사\n둘째 줄');
+
+      // Esc 도 저장. 고친 뒤 방향키는 다시 페이지를 옮긴다.
+      await tester.enterText(field, '또 고침');
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(editor, findsNothing);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect(find.text('찬양 · 2 / $pageCount'), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+
+      await simulateKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await press(tester, LogicalKeyboardKey.keyZ);
+      await simulateKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await settle(tester);
+      await tester.tap(slide);
+      await settle(tester);
+      expect(tester.widget<TextField>(field).controller!.text, '고친 가사\n둘째 줄');
+      expect(tester.takeException(), isNull);
       await finish(tester);
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 

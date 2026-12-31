@@ -93,6 +93,7 @@ import 'conti_insert_target.dart';
 import 'conti_song_row.dart';
 import 'conti_tree_widgets.dart';
 import 'slide_group.dart';
+import 'slide_inline_editor.dart';
 import 'slide_page_data.dart';
 import 'thumb_select.dart';
 import 'slide_render_view.dart';
@@ -3163,6 +3164,33 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     return name.isEmpty ? '$kind (비워도 됩니다)' : '$kind · $name (비워도 됩니다)';
   }
 
+  /// 미리보기에서 바로 고친 글을 담는다. 바뀐 게 없으면 아무것도 안 한다.
+  void _applyInlineEdit(
+    int slideIndex,
+    _SlideInfo info,
+    String main,
+    String sub,
+    String extra,
+  ) {
+    if (main == info.mainText &&
+        sub == info.englishText &&
+        extra == info.extraText) {
+      return;
+    }
+    // 찬양에서 빈 줄은 페이지 나눔이라, 엔터 두 번에 페이지·보조 가사 짝이 밀리지 않게 뺀다.
+    String tidy(String text) => info.isBible || info.isBlank
+        ? text
+        : text.replaceAll(RegExp(r'\n([ \t]*\n)+'), '\n').trim();
+    _applySlideEdit(
+      info,
+      tidy(main),
+      tidy(sub),
+      tidy(extra),
+      slideIndex,
+      newFormat: info.pageFormat,
+    );
+  }
+
   Future<void> _applySlideEdit(
     _SlideInfo info,
     String newMain,
@@ -3588,6 +3616,12 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     LogicalKeyboardKey.f4,
   };
 
+  /// 준비 화면에서 고른 항목의 페이지를 옮기는 키([_handlePreviewKey]).
+  static final Set<LogicalKeyboardKey> _previewKeys = {
+    LogicalKeyboardKey.arrowLeft,
+    LogicalKeyboardKey.arrowRight,
+  };
+
   bool get _presenterKeysActive => presenterKeysActive(
     isCurrentRoute: ModalRoute.of(context)?.isCurrent != false,
     isPresentationOpen: _isPresentationOpen,
@@ -3601,10 +3635,10 @@ class _PraiseHomePageState extends State<PraiseHomePage>
   /// 돌아가지 않게 스코프 자체에 준다(requestScopeFocus).
   bool _pullFocusToPresenter(KeyEvent event) {
     if (event is! KeyUpEvent &&
-        _presenterKeys.contains(event.logicalKey) &&
         !_presentationFocusNode.hasFocus &&
         !_isTextFieldFocused &&
-        _presenterKeysActive) {
+        (_presenterKeys.contains(event.logicalKey) && _presenterKeysActive ||
+            _previewKeys.contains(event.logicalKey) && _previewKeysActive)) {
       _presentationFocusNode.requestScopeFocus();
       FocusManager.instance.applyFocusChangesIfNeeded();
     }
@@ -3615,7 +3649,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
   /// 막는다.
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent || !_presenterKeysActive) {
-      return KeyEventResult.ignored;
+      return _handlePreviewKey(event);
     }
 
     final key = event.logicalKey;
@@ -8694,18 +8728,75 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     );
   }
 
+  // ── 준비 화면 미리보기 ───────────────────────────────────────────────
+
+  /// 준비 화면이 보여 주는 콘티 항목(고른 게 없으면 맨 앞).
+  ({int uid, StagingItem item})? get _previewEntry =>
+      _stagingItems
+          .where((entry) => entry.uid == _previewStagingUid)
+          .firstOrNull ??
+      _stagingItems.firstOrNull;
+
+  /// 미리보기 항목의 페이지들(슬라이드 번호)과 지금 고른 페이지(없으면 -1).
+  ({List<int> pages, int current}) _previewPages(List<_SlideInfo> slides) {
+    final uid = _previewEntry?.uid;
+    final pages = [
+      for (final (index, slide) in slides.indexed)
+        if (slide.stagingUid == uid && !slide.isAutoSpacer) index,
+    ];
+    final page = _workspacePage;
+    return (
+      pages: pages,
+      current: pages.firstWhere(
+        (index) =>
+            page?.uid == uid && slides[index].pageIndexInItem == page?.page,
+        orElse: () => pages.firstOrNull ?? -1,
+      ),
+    );
+  }
+
+  void _selectPreviewPage(int globalIndex) {
+    final slide = _allSlides[globalIndex];
+    setState(() {
+      _workspacePage = (uid: slide.stagingUid, page: slide.pageIndexInItem);
+      if (!_isPresentationOpen) _currentSlideIndex = globalIndex;
+    });
+  }
+
+  /// 준비 화면에서 ←/→ 로 고른 항목의 페이지를 옮길 수 있을 때. 발표 중에는 방향키가 관객 화면을 넘긴다.
+  bool get _previewKeysActive =>
+      !_isPresentationOpen &&
+      _mainTabController.index == 0 &&
+      _stagingItems.isNotEmpty &&
+      ModalRoute.of(context)?.isCurrent != false;
+
+  /// ←/→ = 고른 항목 안에서 이전·다음 페이지(처음·끝에서 멈춤, 누르고 있으면 계속).
+  KeyEventResult _handlePreviewKey(KeyEvent event) {
+    final keyboard = HardwareKeyboard.instance;
+    if (event is KeyUpEvent ||
+        !_previewKeys.contains(event.logicalKey) ||
+        !_previewKeysActive ||
+        _isTextFieldFocused ||
+        keyboard.isMetaPressed ||
+        keyboard.isControlPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isShiftPressed) {
+      return KeyEventResult.ignored;
+    }
+    final (:pages, :current) = _previewPages(_allSlides);
+    final next =
+        pages.indexOf(current) +
+        (event.logicalKey == LogicalKeyboardKey.arrowRight ? 1 : -1);
+    if (next >= 0 && next < pages.length) _selectPreviewPage(pages[next]);
+    // 끝에서도 삼킨다 — 앱 기본 방향키가 포커스를 옮기지 않게.
+    return KeyEventResult.handled;
+  }
+
   // ── 빌드 ────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
-    ({int uid, StagingItem item})? previewEntry;
-    for (final entry in _stagingItems) {
-      if (entry.uid == _previewStagingUid) {
-        previewEntry = entry;
-        break;
-      }
-    }
-    previewEntry ??= _stagingItems.isEmpty ? null : _stagingItems.first;
+    final previewEntry = _previewEntry;
     final previewItem = previewEntry?.item;
 
     final slides = _allSlides;
@@ -9070,19 +9161,8 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                             );
 
                             final previewUid = previewEntry?.uid;
-                            final pages = [
-                              for (final (index, slide) in slides.indexed)
-                                if (slide.stagingUid == previewUid &&
-                                    !slide.isAutoSpacer)
-                                  index,
-                            ];
-                            final page = _workspacePage;
-                            final previewIndex = pages.firstWhere(
-                              (index) =>
-                                  page?.uid == previewUid &&
-                                  slides[index].pageIndexInItem == page?.page,
-                              orElse: () => pages.firstOrNull ?? -1,
-                            );
+                            final (:pages, current: previewIndex) =
+                                _previewPages(slides);
                             final canvas = _PreparationCanvas(
                               title: previewItem?.displayTitle,
                               kind: switch (previewItem) {
@@ -9096,18 +9176,8 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                               pageAt: (index) =>
                                   _buildSlidePageData(pages[index], slides),
                               selectedPage: pages.indexOf(previewIndex),
-                              onPageSelected: (index) {
-                                final globalIndex = pages[index];
-                                setState(() {
-                                  _workspacePage = (
-                                    uid: slides[globalIndex].stagingUid,
-                                    page: slides[globalIndex].pageIndexInItem,
-                                  );
-                                  if (!_isPresentationOpen) {
-                                    _currentSlideIndex = globalIndex;
-                                  }
-                                });
-                              },
+                              onPageSelected: (index) =>
+                                  _selectPreviewPage(pages[index]),
                               onAddSong: () => _openResources(0),
                               onAddBible: () => _openResources(1),
                               onEditPage: previewIndex < 0
@@ -9115,6 +9185,24 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                                   : () => _editSlide(previewIndex),
                               onEditLyrics: previewItem is SongStagingItem
                                   ? () => _editStagingItemText(previewUid!)
+                                  : null,
+                              pageKey: (
+                                previewUid,
+                                previewIndex < 0
+                                    ? -1
+                                    : slides[previewIndex].pageIndexInItem,
+                              ),
+                              onTextEdited:
+                                  previewIndex >= 0 &&
+                                      slides[previewIndex].imagePath == null &&
+                                      slides[previewIndex].media == null
+                                  ? (main, sub, extra) => _applyInlineEdit(
+                                      previewIndex,
+                                      slides[previewIndex],
+                                      main,
+                                      sub,
+                                      extra,
+                                    )
                                   : null,
                               onSend: _isPresentationOpen && previewIndex >= 0
                                   ? () => _goToSlide(previewIndex)

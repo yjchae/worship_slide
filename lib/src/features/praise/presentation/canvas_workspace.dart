@@ -261,6 +261,57 @@ class _ContiNavigator extends StatelessWidget {
   }
 }
 
+/// 큰 미리보기. [onEdited] 가 있으면 글자를 눌러 그 자리에서 고친다. 페이지마다 key 를 달리 준다.
+class _EditableSlide extends StatefulWidget {
+  const _EditableSlide({super.key, required this.data, this.onEdited});
+
+  final SlidePageData data;
+  final void Function(String main, String sub, String extra)? onEdited;
+
+  @override
+  State<_EditableSlide> createState() => _EditableSlideState();
+}
+
+class _EditableSlideState extends State<_EditableSlide> {
+  bool _editing = false;
+  Offset? _tap;
+
+  @override
+  Widget build(BuildContext context) {
+    final onEdited = widget.onEdited;
+    if (_editing && onEdited != null) {
+      return _WorkspaceSlide(
+        data: widget.data,
+        raised: true,
+        child: SlideInlineEditor(
+          data: widget.data,
+          tapPosition: _tap,
+          onDone: (main, sub, extra) {
+            setState(() => _editing = false);
+            onEdited(main, sub, extra);
+          },
+        ),
+      );
+    }
+    final slide = _WorkspaceSlide(data: widget.data, raised: true);
+    if (onEdited == null) return slide;
+    return Semantics(
+      button: true,
+      label: '글자를 눌러 바로 수정',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.text,
+        child: GestureDetector(
+          onTapUp: (details) => setState(() {
+            _tap = details.globalPosition;
+            _editing = true;
+          }),
+          child: slide,
+        ),
+      ),
+    );
+  }
+}
+
 class _PreparationCanvas extends StatelessWidget {
   const _PreparationCanvas({
     required this.title,
@@ -274,7 +325,15 @@ class _PreparationCanvas extends StatelessWidget {
     required this.onEditPage,
     required this.onEditLyrics,
     required this.onSend,
+    required this.pageKey,
+    required this.onTextEdited,
   });
+
+  /// 지금 페이지(항목 uid + 쪽) — 바뀌면 고치던 상태를 버린다.
+  final Object pageKey;
+
+  /// 미리보기 글자를 바로 고쳤을 때. 그림(PPT·편집 페이지)·미디어 페이지면 null.
+  final void Function(String main, String sub, String extra)? onTextEdited;
 
   final String? title;
   final String? kind;
@@ -365,7 +424,11 @@ class _PreparationCanvas extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 child: Center(
-                  child: _WorkspaceSlide(data: slide, raised: true),
+                  child: _EditableSlide(
+                    key: ValueKey(pageKey),
+                    data: slide,
+                    onEdited: onTextEdited,
+                  ),
                 ),
               ),
             ),
@@ -385,7 +448,7 @@ class _PreparationCanvas extends StatelessWidget {
   }
 }
 
-class _WorkspacePageStrip extends StatelessWidget {
+class _WorkspacePageStrip extends StatefulWidget {
   const _WorkspacePageStrip({
     required this.pageCount,
     required this.pageAt,
@@ -399,8 +462,54 @@ class _WorkspacePageStrip extends StatelessWidget {
   final ValueChanged<int> onSelected;
 
   @override
+  State<_WorkspacePageStrip> createState() => _WorkspacePageStripState();
+}
+
+class _WorkspacePageStripState extends State<_WorkspacePageStrip> {
+  static const _height = 49.0;
+  static const _padding = EdgeInsets.symmetric(vertical: 5, horizontal: 2);
+  static const _gap = 7.0;
+  static const _inset = 2.0;
+  static final double _thumbWidth =
+      (_height - _padding.vertical - _inset * 2) * 16 / 9 + _inset * 2;
+
+  final _scroll = ScrollController();
+
+  @override
+  void didUpdateWidget(_WorkspacePageStrip old) {
+    super.didUpdateWidget(old);
+    if (old.selected != widget.selected) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _showSelected());
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// 고른 페이지가 줄 밖이면 양옆이 한 장쯤 보이게 스크롤한다(키보드로 옮길 때).
+  void _showSelected() {
+    if (!mounted || !_scroll.hasClients) return;
+    final position = _scroll.position;
+    final step = _thumbWidth + _gap;
+    final left = _padding.left + widget.selected * step;
+    final least = left + _thumbWidth + step - position.viewportDimension;
+    final most = left - step;
+    final target =
+        (least > most
+                ? left - (position.viewportDimension - _thumbWidth) / 2
+                : position.pixels.clamp(least, most))
+            .clamp(position.minScrollExtent, position.maxScrollExtent);
+    if (target != position.pixels) _scroll.jumpTo(target.toDouble());
+  }
+
+  @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final _WorkspacePageStrip(:pageCount, :pageAt, :selected, :onSelected) =
+        widget;
     return Row(
       children: [
         IconButton(
@@ -410,12 +519,13 @@ class _WorkspacePageStrip extends StatelessWidget {
         ),
         Expanded(
           child: SizedBox(
-            height: 49,
+            height: _height,
             child: ListView.separated(
+              controller: _scroll,
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
+              padding: _padding,
               itemCount: pageCount,
-              separatorBuilder: (_, _) => const SizedBox(width: 7),
+              separatorBuilder: (_, _) => const SizedBox(width: _gap),
               itemBuilder: (context, index) => Tooltip(
                 message: '${index + 1}페이지 미리보기',
                 child: Semantics(
@@ -436,7 +546,7 @@ class _WorkspacePageStrip extends StatelessWidget {
                         borderRadius: BorderRadius.circular(5),
                       ),
                       child: Padding(
-                        padding: const EdgeInsets.all(2),
+                        padding: const EdgeInsets.all(_inset),
                         child: ExcludeSemantics(
                           child: _WorkspaceSlide(data: pageAt(index)),
                         ),
@@ -461,7 +571,10 @@ class _WorkspacePageStrip extends StatelessWidget {
 }
 
 class _WorkspaceSlide extends StatelessWidget {
-  const _WorkspaceSlide({required this.data, this.raised = false});
+  const _WorkspaceSlide({required this.data, this.raised = false, this.child});
+
+  /// 있으면 [data] 대신 그린다(글자 고치는 중).
+  final Widget? child;
 
   final SlidePageData data;
   final bool raised;
@@ -473,7 +586,7 @@ class _WorkspaceSlide extends StatelessWidget {
       elevation: raised ? 5 : 0,
       clipBehavior: Clip.antiAlias,
       borderRadius: BorderRadius.circular(4),
-      child: ConsoleSlideView(data: data),
+      child: child ?? ConsoleSlideView(data: data),
     ),
   );
 }
