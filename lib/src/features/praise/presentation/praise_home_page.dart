@@ -9267,8 +9267,8 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                             return Expanded(
                               child: Column(
                                 children: [
-                                  if (isPresenterTab) designRibbon,
-                                  if (isPresenterTab) const SizedBox(height: 8),
+                                  designRibbon,
+                                  const SizedBox(height: 8),
                                   Expanded(
                                     child: IndexedStack(
                                       index: _mainTabController.index,
@@ -9286,17 +9286,6 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                                       ],
                                     ),
                                   ),
-                                  if (!isPresenterTab) ...[
-                                    if (!_isRibbonCollapsed)
-                                      const SizedBox(height: 8),
-                                    Offstage(
-                                      offstage: _isRibbonCollapsed,
-                                      child: ExcludeFocus(
-                                        excluding: _isRibbonCollapsed,
-                                        child: designRibbon,
-                                      ),
-                                    ),
-                                  ],
                                 ],
                               ),
                             );

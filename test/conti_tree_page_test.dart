@@ -66,6 +66,14 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: PraiseHomePage()));
     await settle(tester);
     expect(tester.takeException(), isNull, reason: '준비 화면');
+    // 디자인 줄은 두 탭에서 같은 자리(위쪽)다.
+    final designTab = find.byKey(const ValueKey('design-tab-song'));
+    final designAt = tester.getTopLeft(designTab);
+    await tester.tap(find.text('발표 보기'));
+    await settle(tester);
+    expect(tester.getTopLeft(designTab), designAt);
+    await tester.tap(find.text('콘티 준비'));
+    await settle(tester);
     await tester.tap(find.text('찬양 추가'));
     await settle(tester);
     final firstSong = find.text('첫째 곡');
@@ -77,6 +85,8 @@ void main() {
         matching: find.byType(Scrollable),
       ),
     );
+    await tester.ensureVisible(firstSong); // 목록이 낮아 반만 보일 수 있다
+    await tester.pump();
     await tester.tap(find.text('첫째 곡'));
     await tester.pump(const Duration(milliseconds: 50));
     await tester.tap(find.text('첫째 곡'));
