@@ -1073,6 +1073,65 @@ def check_auto_number(tmp):
     assert "ordered" not in (first.get("rich") or "") + (second.get("rich") or "")
 
 
+def check_big_file(tmp):
+    """큰 PPT: 굽는 사본에는 지운 그림·차트·숨긴 장의 그림이 없고, 남은 배경 그림은 있다. 제한 시간은 크기·장 수만큼 는다."""
+    import zipfile
+
+    noise = tmp / "noise.png"
+    Image.frombytes("RGB", (600, 600), os.urandom(600 * 600 * 3)).save(noise)  # 압축 안 되는 약 1MB
+    other = tmp / "other.png"
+    Image.new("RGB", (40, 40), (0, 255, 0)).save(other)
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    for hidden in (False, True):
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        slide.shapes.add_picture(str(noise), 0, 0, Inches(5), Inches(5))
+        unknown_shape(slide, 6, 1, 2, 2, "FF0000")  # 떼어 낼 자리 → 두 번 굽는다
+        if hidden:
+            slide._element.set("show", "0")
+        else:  # 배경 그림은 배경 PNG 에 필요하다 — 남아야 한다
+            _, rid = slide.part.get_or_add_image_part(str(other))
+            slide._element.cSld.insert(0, etree.fromstring(
+                f'<p:bg {_NS_DECL} xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                f'<p:bgPr><a:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>'
+                f'<a:effectLst/></p:bgPr></p:bg>'))
+    big = tmp / "big.pptx"
+    prs.save(str(big))
+    assert big.stat().st_size > 1_000_000
+    baked = []
+
+    def fake_pdf(source, folder):
+        import pymupdf
+
+        with zipfile.ZipFile(source) as archive:
+            baked.append([n for n in archive.namelist() if n.startswith("ppt/media/")])
+        assert source.stat().st_size < 200_000, source.stat().st_size
+        with pymupdf.open() as document:
+            for _ in range(2):
+                document.new_page(width=960, height=540)
+            document.save(str(folder / "x.pdf"))
+        return folder / "x.pdf"
+
+    result = pptx_layout.layout_presentation(big, tmp / "out_big", fake_pdf)
+    assert [len(names) for names in baked] == [1, 1], baked  # A·B 판 모두 배경 그림 하나만
+    pic = next(e for e in result["slides"][0]["elements"] if e["type"] == "image")
+    assert Path(pic["path"]).stat().st_size > 1_000_000  # 요소 그림은 그대로 꺼냈다
+
+    assert ppt_tool._powerpoint_timeout(big) == ppt_tool.POWERPOINT_TIMEOUT_SECONDS
+    many = tmp / "many.pptx"
+    with zipfile.ZipFile(many, "w") as archive:
+        for n in range(1, 221):
+            archive.writestr(f"ppt/slides/slide{n}.xml", "")
+            archive.writestr(f"ppt/slides/_rels/slide{n}.xml.rels", "")
+    assert ppt_tool._powerpoint_timeout(many) == 180 + 170 * 2
+    huge = tmp / "huge.ppt"
+    with open(huge, "wb") as f:
+        f.truncate(2_000_000_000)  # 빈 구멍 파일
+    assert ppt_tool._powerpoint_timeout(huge) == ppt_tool.POWERPOINT_MAX_TIMEOUT_SECONDS
+    assert [ppt_tool._powerpoint_open_timeout(f) for f in (big, huge)] == [60, 160]
+    assert "__TIMEOUT__" in ppt_tool._MAC_POWERPOINT_SCRIPT
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -1098,6 +1157,7 @@ def main():
         check_custom_handles()
         check_progress(sample, tmp)
         check_sigterm_kills_tree(tmp)
+        check_big_file(tmp)
         check_effects(tmp)
         check_word_wrap(tmp)
         check_auto_number(tmp)

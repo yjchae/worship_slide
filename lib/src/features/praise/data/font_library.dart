@@ -246,6 +246,8 @@ List<String> systemFontDirs() {
           return const <String>[];
         }
       }(),
+      // 맑은 고딕·굴림·Calibri 는 PowerPoint 앱 안에만 있다.
+      '/Applications/Microsoft PowerPoint.app/Contents/Resources/DFonts',
     ];
   }
   return const [];

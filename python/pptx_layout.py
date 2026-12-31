@@ -2024,6 +2024,7 @@ def _font_dirs():
         return [Path(p) for p in (
             "/System/Library/Fonts", "/Library/Fonts", str(home / "Library" / "Fonts"),
             *glob("/System/Library/AssetsV2/com_apple_MobileAsset_Font*"),
+            "/Applications/Microsoft PowerPoint.app/Contents/Resources/DFonts",  # ppt_tool.MAC_POWERPOINT_FONTS
         )]
     return [Path("/usr/share/fonts"), Path("/usr/local/share/fonts"), home / ".fonts", home / ".local/share/fonts"]
 
@@ -2144,6 +2145,20 @@ def _remove(elements):
             parent.remove(el)
 
 
+_BULKY_RELS = ("image", "hdphoto", "media", "video", "audio", "chart", "chartEx", "package", "oleObject")
+
+
+def _drop_unused_parts(prs):
+    """지운 도형이 쓰던 그림·동영상·차트를 사본에서 뺀다. 도형만 지우면 파일은 그대로 남아(200MB PPT 면 사본도 200MB)
+    PowerPoint 가 두 번 여는 동안 시간 초과가 난다. 남은 XML 이 가리키는 것과 레이아웃·메모는 둔다."""
+    for slide in prs.slides:
+        used = {v for node in slide._element.iter() for v in node.attrib.values()}
+        rels = slide.part.rels
+        for rid, rel in list(rels.items()):
+            if rel.reltype.rsplit("/", 1)[-1] in _BULKY_RELS and rid not in used:
+                rels.pop(rid)
+
+
 def _baked_pages(prs, folder, to_pdf, slides):
     """지금 prs 를 구워 숨기지 않은 슬라이드마다 (1920x1080 그림, slides[i])."""
     import pymupdf
@@ -2151,6 +2166,7 @@ def _baked_pages(prs, folder, to_pdf, slides):
 
     folder.mkdir()
     stripped = folder / "layout.pptx"
+    _drop_unused_parts(prs)
     prs.save(str(stripped))
     pdf_dir = folder / "pdf"
     pdf_dir.mkdir()
@@ -2206,6 +2222,9 @@ def _bake_backgrounds(prs, slides, removals, frame, out_dir, to_pdf):
         if timing is not None:
             root.remove(timing)  # 지운 도형을 가리키는 애니메이션이 남지 않게
     _remove(removals)
+    for slide, info in zip(prs.slides, slides):
+        if info["hidden"]:  # 쪽 번호만 맞추면 된다 — 그 안의 큰 그림은 구울 필요가 없다
+            _remove([el for el in slide.shapes._spTree if _local(el.tag) not in ("nvGrpSpPr", "grpSpPr", "extLst")])
     spots = {
         info["index"]: [e for e in info["elements"] if e["type"] == "_detach"]
         for info in slides if not info["hidden"]
