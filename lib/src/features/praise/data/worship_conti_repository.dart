@@ -11,6 +11,7 @@ import '../domain/chord_lyrics.dart';
 import '../domain/song_form.dart';
 import '../domain/conti_tree.dart' show maxGroupDepth, songRuns;
 import '../domain/page_element.dart' show pageVideoType;
+import '../domain/group_style.dart';
 import '../domain/page_format.dart';
 import '../domain/praise_song.dart';
 import '../domain/slide_background.dart';
@@ -30,6 +31,7 @@ class LoadContiResult {
     this.itemGroups = const {},
     this.pageFormats = const {},
     this.songParts = const {},
+    this.groupStyles = const {},
   });
   final List<({int uid, StagingItem item})> items;
   final int missingCount;
@@ -45,7 +47,17 @@ class LoadContiResult {
   final Map<int, PageFormat> pageFormats;
   // 항목 uid → 곡 묶음 번호(그 묶음 첫 항목의 uid). 유효한 묶음의 조각만 있다.
   final Map<int, int> songParts;
+  // 그룹 경로 → 그룹 배경·배경 음악. 지금 항목이 쓰는 경로(와 그 상위)만 남긴다.
+  final Map<String, GroupStyle> groupStyles;
 }
+
+/// 저장·불러오기 공통: 키를 항목 그룹과 같은 규칙으로 정리하고 쓰이지 않는 경로는 버린다.
+Map<String, GroupStyle> _usedGroupStyles(
+  Map<String, GroupStyle> styles,
+  Iterable<String> groupPaths,
+) => pruneStyles({
+  for (final e in styles.entries) ?normalizeItemGroup(e.key): e.value,
+}, groupPaths);
 
 /// 그룹 이름 정리: 앞뒤 공백 제거, 마디(글자 기준)마다 12자 초과는 자름, 빈 값 = null(그룹 없음).
 /// `상위/하위` 경로(최대 [maxGroupDepth] 단, 빈 마디 없음)는 그대로 두고, 그 밖에 `/` 가 든 이름은
@@ -116,10 +128,16 @@ class WorshipContiRepository {
     Map<int, String> itemGroups = const {},
     Map<int, PageFormat> pageFormats = const {},
     Map<int, int> songParts = const {},
+    Map<String, GroupStyle> groupStyles = const {},
     String? overwriteUid,
   }) async {
     final db = await _db.database;
     final now = DateTime.now().millisecondsSinceEpoch;
+    final stylesJson = encodeGroupStyles(
+      _usedGroupStyles(groupStyles, [
+        for (final e in stagingItems) ?normalizeItemGroup(itemGroups[e.uid]),
+      ]),
+    );
     final savedId = await db.transaction((txn) async {
       final songIds = [
         for (final e in stagingItems)
@@ -144,6 +162,7 @@ class WorshipContiRepository {
           'name': name,
           'created_at': now,
           'uid': newSongUid(),
+          'group_styles': stylesJson,
         });
       } else {
         final old = await txn.query(
@@ -159,6 +178,7 @@ class WorshipContiRepository {
           {
             'name': name,
             'created_at': max(now, (old.first['created_at'] as int) + 1),
+            'group_styles': stylesJson,
           },
           where: 'id = ?',
           whereArgs: [contiId],
@@ -284,6 +304,7 @@ class WorshipContiRepository {
     Map<int, String> itemGroups = const {},
     Map<int, PageFormat> pageFormats = const {},
     Map<int, int> songParts = const {},
+    Map<String, GroupStyle> groupStyles = const {},
     String? linkedUid,
   }) async {
     if (stagingItems.isEmpty) return clearAutosave();
@@ -310,6 +331,7 @@ class WorshipContiRepository {
       itemGroups: itemGroups,
       pageFormats: pageFormats,
       songParts: songParts,
+      groupStyles: groupStyles,
       overwriteUid: autosaveUid,
     );
   }
@@ -373,6 +395,12 @@ class WorshipContiRepository {
 
   Future<LoadContiResult> loadConti(int contiId, int startUid) async {
     final db = await _db.database;
+    // 칸 이름을 적지 않는다 — onOpen 을 안 거친 옛 DB 엔 group_styles 가 없고 그러면 null(그룹 스타일 없음).
+    final contiRows = await db.query(
+      'worship_contis',
+      where: 'id = ?',
+      whereArgs: [contiId],
+    );
 
     final itemRows = await db.query(
       'worship_conti_items',
@@ -547,6 +575,12 @@ class WorshipContiRepository {
         for (final song in songs)
           for (final u in song.uids) u: song.uids.first,
       },
+      groupStyles: contiRows.isEmpty
+          ? const {}
+          : _usedGroupStyles(
+              decodeGroupStyles(contiRows.first['group_styles']),
+              itemGroups.values,
+            ),
     );
   }
 
@@ -606,6 +640,10 @@ class WorshipContiRepository {
       'version': 1,
       'name': contiRows.first['name'],
       'created_at': contiRows.first['created_at'],
+      'group_styles': _portableGroupStyles(
+        contiRows.first['group_styles'],
+        pack,
+      ),
     };
     await Isolate.run(() {
       final files = <String, String>{};
@@ -697,6 +735,9 @@ class WorshipContiRepository {
     return _UnpackedConti(
       name: data['name'] is String ? data['name'] as String : '가져온 콘티',
       createdAt: data['created_at'] is int ? data['created_at'] as int : null,
+      groupStyles: data['group_styles'] is String
+          ? data['group_styles'] as String
+          : null,
       items: [
         for (final item in data['items'] is List ? data['items'] as List : [])
           if (item is Map)
@@ -738,6 +779,7 @@ class WorshipContiRepository {
         'name': data.name,
         'created_at': cloud ? (data.createdAt ?? now) : now,
         'uid': uid,
+        'group_styles': _portableGroupStyles(data.groupStyles, unpack),
       });
       final songIdByUid = await _songIdsByUid(txn);
       var position = 0;
@@ -879,6 +921,21 @@ class WorshipContiRepository {
     return jsonEncode(json);
   }
 
+  /// 다른 PC 로 오가는 그룹 스타일(.wsconti 보내기·받기 공용): 배경 이미지 경로만 [map] 으로 바꾸고
+  /// 배경 영상·배경 음악은 뺀다(로컬 파일이라 — 동영상 페이지와 같은 정책). 남는 게 없으면 null.
+  static String? _portableGroupStyles(
+    Object? stored,
+    String? Function(String?) map,
+  ) => encodeGroupStyles({
+    for (final e in decodeGroupStyles(stored).entries)
+      if (e.value.background case final bg?)
+        e.key: GroupStyle(
+          background: SlideBackground.decode(
+            mapBackgroundPaths(SlideBackground.encode(bg), map),
+          ),
+        ),
+  });
+
   static Map<dynamic, dynamic>? _decodeBackground(Object? stored) {
     if (stored is! String || stored.isEmpty) return null;
     try {
@@ -986,6 +1043,7 @@ class _UnpackedConti {
   const _UnpackedConti({
     required this.name,
     required this.createdAt,
+    required this.groupStyles,
     required this.items,
     required this.pathByKey,
     required this.missingPath,
@@ -993,6 +1051,9 @@ class _UnpackedConti {
 
   final String name;
   final int? createdAt;
+
+  /// 그룹 스타일 JSON(경로는 아직 파일 키).
+  final String? groupStyles;
   final List<Map<String, Object?>> items;
 
   /// 파일 키 → 이 PC 에 푼 이미지 경로.

@@ -94,6 +94,9 @@ class PresentationWindowController: NSWindowController, NSWindowDelegate, WKNavi
     if let view = mediaView { Self.stopMedia(view) }
     mediaView = nil
     mediaKey = nil
+    if let view = bgmView { Self.stopMedia(view) }
+    bgmView = nil
+    bgmKey = nil
     onClose?()
   }
 
@@ -227,6 +230,8 @@ class PresentationWindowController: NSWindowController, NSWindowDelegate, WKNavi
   // data: Dart의 SlidePageData.toJson() 결과 ([String:Any])
   func updatePage(data: [String: Any]) {
     _lastData = data
+    // 배경 음악은 블랙아웃과 무관하다(꺼진 사이 그룹 밖으로 넘기면 그대로 따라간다).
+    updateBgm(data["bgm"] as? [String: Any])
     if _isBlackout { return }
     let page = imagePage(data)
     let html = buildHTML(data: data, image: page)
@@ -329,6 +334,70 @@ class PresentationWindowController: NSWindowController, NSWindowDelegate, WKNavi
         NSLog("[media] 임시 HTML 을 쓰지 못했습니다: \(error)")
       }
     }
+  }
+
+  // ── 그룹 배경 음악 레이어 ───────────────────────────────────────────────
+  // 미디어 레이어와 따로 도는 소리 전용 WKWebView(1×1, 재생바 메시지 없음). 같은 key(음악·볼륨)면
+  // 페이지·그룹이 바뀌어도 그대로 두고, hold(자체 미디어 페이지)면 setBlack 으로 잠시 멈췄다 이어 간다.
+  // 처음부터 hold 면 띄우지 않고 기다린다(소리가 잠깐 났다 멈추지 않게). 블랙아웃은 건드리지 않는다.
+
+  private var bgmView: WKWebView?
+  private var bgmKey: String?  // 지금 페이지가 원하는 음악(아직 안 띄웠어도)
+  private var bgmHold = false
+  private var bgmFadeOut = 0.0
+
+  private func updateBgm(_ bgm: [String: Any]?) {
+    let key = bgm?["key"] as? String
+    let hold = bgm?["hold"] as? Bool ?? false
+    if key != bgmKey {
+      retireBgm()
+      bgmKey = key
+      bgmHold = false
+    }
+    guard let bgm = bgm, key != nil else { return }
+    if bgmView == nil {
+      if !hold, let html = bgm["html"] as? String { startBgm(html, fadeOut: bgm["fade_out"]) }
+      bgmHold = hold
+      return
+    }
+    if hold != bgmHold {
+      bgmHold = hold
+      bgmView?.evaluateJavaScript("window.setBlack&&setBlack(\(hold))", completionHandler: nil)
+    }
+  }
+
+  private func startBgm(_ html: String, fadeOut: Any?) {
+    guard let content = window?.contentView else { return }
+    let config = WKWebViewConfiguration()
+    config.mediaTypesRequiringUserActionForPlayback = []
+    let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 1, height: 1), configuration: config)
+    view.setValue(false, forKey: "drawsBackground")
+    // 숨기면(isHidden) WebKit 이 재생을 멈출 수 있어 한 점짜리로 얹는다(음악 페이지와 같다).
+    content.addSubview(view, positioned: .above, relativeTo: webView)
+    bgmView = view
+    bgmFadeOut = (fadeOut as? NSNumber)?.doubleValue ?? 0
+    let url = FileManager.default.temporaryDirectory
+      .appendingPathComponent("worship_media_\(UUID().uuidString).html")
+    do {
+      try html.write(to: url, atomically: true, encoding: .utf8)
+      view.loadFileURL(url, allowingReadAccessTo: URL(fileURLWithPath: "/"))
+    } catch {
+      NSLog("[bgm] 임시 HTML 을 쓰지 못했습니다: \(error)")
+    }
+  }
+
+  private func retireBgm() {
+    guard let old = bgmView else { return }
+    bgmView = nil
+    old.evaluateJavaScript("window.fadeOut&&fadeOut()", completionHandler: nil)
+    DispatchQueue.main.asyncAfter(deadline: .now() + bgmFadeOut + 0.2) {
+      Self.stopMedia(old)
+    }
+  }
+
+  /// 발표 보기 '배경 음악 멈춤/재생'. hold 중이면 레이어 페이지가 무시한다.
+  func toggleBgm() {
+    bgmView?.evaluateJavaScript("window.toggle&&toggle()", completionHandler: nil)
   }
 
   /// 가사 PNG 바꾸기. 레이어 페이지가 아직 읽히는 중이면(setOverlay 가 없어 false) 잠시 뒤 다시 부른다 —
@@ -1796,6 +1865,10 @@ class MainFlutterWindow: NSWindow {
 
       case "mediaToggle":
         self.presentationController?.toggleMedia()
+        result(nil)
+
+      case "bgmToggle":
+        self.presentationController?.toggleBgm()
         result(nil)
 
       case "mediaSeek":

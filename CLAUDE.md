@@ -34,6 +34,8 @@ flutter test test/page_format_test.dart # 페이지별 글자 서식(page_format
 flutter test test/conti_autosave_test.dart # 작업 콘티 자동 저장본: 왕복·목록/클라우드에서 숨김·하나만·비우면 없음·저장본 연결
 flutter test test/conti_display_title_test.dart # 콘티 곡 표시 제목(contiTitle, `worship_conti_items.song_display_title`): 제목 규칙·저장 왕복
 flutter test test/conti_group_test.dart # 콘티 항목 그룹: item_group 칸 추가(옛 DB)·저장·불러오기·이름 정규화
+flutter test test/group_style_test.dart test/group_style_storage_test.dart # 그룹 배경·배경 음악: 우선순위·이름 바꾸기/풀기/삭제·bgm key·hold + group_styles 저장·덮어쓰기·자동 저장·옛 DB·.wsconti(영상·음악 빠짐)
+flutter test test/group_style_page_test.dart # 그룹 ⋯ '배경·음악 설정…' 창·불러온 콘티 발표에서 그룹 음악·영상이 이어지고 그룹 밖에서 멈춤·'배경 음악' 칩(실제 페이지)
 flutter test test/slide_group_test.dart # 발표 보기 격자 그룹 구간·머리줄 높이 계산(그룹 끝 '그룹 없음' 머리줄)
 flutter test test/conti_tree_test.dart test/conti_tree_page_test.dart # 콘티 폴더 트리: 순수 함수·불변식·끌어 넣기/빼기/그룹째/접기 위젯·실제 페이지
 flutter test test/song_parts_test.dart test/song_parts_page_test.dart # 곡 묶음(나뉜 곡을 한 곡으로 보기, `song_part`): 순수 함수·저장 / 실제 페이지(붙여 넣기·옮기기·음성·편집 변환·제거·묶기·풀기·좁은 폭)
@@ -140,6 +142,7 @@ lib/
       page_format.dart               -- 페이지별 글자 서식(1단계 색·크기 비율): PageFormat·PageEntry·pageKey(본문 FNV)·ExportStyle.withPageFormat·pageStylesFor(PPTX). DB `worship_conti_items.page_format`(JSON, onOpen 멱등 추가, 스키마 20 유지), LoadContiResult.pageFormats(uid→PageFormat). 기획 `.claude-office/work/20261120-2336-five-fixes/`
       obs_caption.dart               -- 지금 페이지 → OBS 자막 순수 함수 obsCaptionFor(관객 화면 따라가기·숨김 까닭)
       conti_tree.dart                -- 콘티 폴더 트리 순수 함수: 행 계산·놓을 자리·항목/그룹 이동·만들기·풀기·이름·여백 없음 규칙
+      group_style.dart               -- 그룹 배경·배경 음악 GroupStyle·GroupMusic + styleFor·effectiveBackground·groupMusicFor·renameStylePaths·removeStylePaths·pruneStyles
     presentation/
       praise_home_page.dart          -- 단일 화면(약 12,400줄). 검색·성경·디자인·콘티·발표 제어 전부 여기
       slide_page_data.dart           -- 발표 창에 보낼 한 페이지의 JSON 표현
@@ -510,7 +513,7 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
   **격자 머리줄**: 그룹 구간은 늘 있고, 그룹이 끝난 뒤 이어지는 그룹 없는 구간에도 흐린 '그룹 없음' 머리줄이 있다(`sectionHasHeader` — 맨 앞 그룹 없는 구간만 없음. 그룹 하나만 만들면 뒤의 모든 항목이 그 그룹처럼 보이던 문제).
   썸네일 줄에는 그룹이 시작되는 페이지에만 이름 라벨. 붙여 넣기·끌기·음성으로 넣은 항목은 놓은 자리 항목의 그룹에 든다(그룹 마지막 뒤여도 앞 그룹 — 의도). 편집 탭의 빈·편집·동영상 페이지 추가는 앞뒤 항목이 같은 그룹 안일 때만 그 그룹에 든다(`_groupInside` — 안 그러면 그룹 구간이 갈라진다).
   - **폴더 트리 (편집 탭 콘티 목록, 기획 `planning/conti-tree-dnd-version/` C 단계)**: 데이터는 평면 목록 + `_itemGroups` 그대로(DB·`.wsconti`·스키마 20 불변)이고 화면만 트리다.
-    불변식 = 한 그룹의 항목은 목록에서 이어진다 — 끌어 넣기·빼기·그룹째 이동은 목록을 실제로 재배치한다. 중첩 없음(1단계). 순수 함수는 `domain/conti_tree.dart`
+    불변식 = 한 그룹의 항목은 목록에서 이어진다 — 끌어 넣기·빼기·그룹째 이동은 목록을 실제로 재배치한다. 하위 그룹은 경로 `상위/하위`로 최대 3단(`maxGroupDepth`). 순수 함수는 `domain/conti_tree.dart`
     (`contiRows` 행 계산, `resolveDrop` 놓을 자리, `moveItemTo`·`moveGroupTo`·`groupStepIndex`·`createGroupWith`·`ungroup`·`renameGroup`·`uniqueGroupName`·`validGroupAt`), 목록 위젯은 `conti_tree_widgets.dart`
     (`ContiTreeList` = 스크롤 + 가장자리 자동 스크롤 + 목록 아래 빈 자리 '맨 끝에 놓기', `ContiGroupHeader`, `ContiRowDraggable`, `EdgeAutoScroll`) — `ReorderableListView` 는 걷어 냈다.
     - 끌기: 행 전체(`ContiRowDraggable`, 마우스·펜, 6px 넘게 움직여야 끌기 — 살짝 흔들린 클릭은 고르기). 손잡이 아이콘은 없고, 손가락은 목록 스크롤이라 못 끈다(사용자 결정).
@@ -534,6 +537,17 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
   - 번호·'N개'·그룹 배지·`n/m` 은 묶음을 1로 센다(`contiNumbers`·`_unitCount`). 줄을 펼치면(`_expandedSongs`, 실행 동안만) 조각마다 `1~2쪽` 줄이 나온다.
   - 곡 줄의 고르기·끌기·제거·그룹은 조각 전부, 조·표시 제목·원래 조는 같은 곡 조각 전부(`_updateSameSong`), 배경·헌금송은 `songBackgroundUids`·`songOfferingUids`. 값이 섞여 있으면 바꾸기 전에 묻는다. 가사·서식·메모는 조각별.
   - '한 곡으로 묶기'(머리줄 고리 버튼, 이어진 줄 2개 이상·같은 그룹·곡 1개 이상)·'묶음 풀기'(곡 줄 ⋯)는 번호만 바꾸고 ⌘/Ctrl+Z 로 되돌아간다.
+- **그룹 배경·배경 음악** (기획 `.claude-office/work/20261206-1200-group-background-music/`): 그룹 경로 → `GroupStyle`(`domain/group_style.dart`, 배경 = 색·이미지·영상·어둡기만, 음악 = 로컬 파일 하나 + 볼륨 0~1)을
+  콘티 행 한 칸 `worship_contis.group_styles`(JSON `{경로: GroupStyle}`, NULL = 없음, 스키마 20 유지 — `ensureGroupStylesColumn` 이 `onOpen` 에서 멱등 추가)에 둔다. 항목에 써 넣지 않으므로 끌어 넣기·빼기·옮기기는 저절로 따라가고,
+  경로가 바뀌는 이름 바꾸기·옮기기(`renameStylePaths(from, to)`)·풀기(`to` = null, 하위 키 한 단 올림)·삭제(`removeStylePaths`)·뒤에 붙이기 ' (2)' 만 키를 고친다. `saveConti`·`loadConti` 는 키를 `normalizeItemGroup` 으로 정리하고 쓰이지 않는 경로를 버린다(`pruneStyles`) — 빈 그룹(세션 한정) 스타일은 저장하면 사라진다.
+  - 우선순위: 항목 배경 > 하위 그룹 > 상위 그룹 > 전역(`effectiveBackground`), 배경·음악은 따로 물려받는다(`styleFor`). 자동 여백은 앞 항목 uid 로 본다. 영상 이어 틀기는 `SlideBackdrop` key(경로·어둡기)가 원래 항목을 안 따져서 네이티브 수정 없이 된다
+  - `.wsconti`·클라우드: 머리값 `group_styles` 에 배경 이미지만 싣는다(`mapBackgroundPaths` 로 pack/unpack, 배경 영상·음악은 보낼 때·받을 때 둘 다 뺀다). 옛 앱은 이 칸을 모른다 — 옛 앱에서 새로 저장하면 그룹 스타일이 사라진다
+  - **배경 음악 레이어**: 슬라이드 JSON `bgm` = `{key: 'bgm|경로|볼륨', kind: 'audio', source, fade_out: 2, hold, html}`(`SlidePageData.bgmJson`, 값은 `groupMusicFor(그룹, styles, leadingBlank:)` — 맨 앞 빈 페이지는 없음). html 은 `mediaPlayerHtml(loop: true, volume:)`(늘 반복, 끝나기 전 페이드 없음, 볼륨은 페이드 값에 곱한 뒤 제곱).
+    발표 창은 미디어 레이어와 **따로** 소리 전용 레이어를 하나 더 둔다(macOS `bgmView` 1×1 WKWebView, Windows `bgm_` = 두 번째 `MediaLayer`, 타이머 id 는 생성자 인자 — `kMediaTimer`·`kBgmTimer`). key 가 같으면 그대로(그룹 안 넘기기·이름 다른 이웃 그룹이어도 같은 음악·볼륨이면 이어짐), 다르면 옛 것을 2초 페이드 아웃하고 새로 처음부터.
+    `hold` = 이 페이지에 자체 미디어(`media`, 배경 영상 빼고)가 있음 → `setBlack(true)` 로 잠시 멈췄다가 다음 페이지에서 이어 간다. 처음부터 hold 면 띄우지 않고 기다린다. **블랙아웃과 무관**(꺼진 동안에도 계속, 꺼진 사이 넘겨도 따라간다 — 그래서 `updatePage` 의 블랙아웃 조기 반환보다 앞에서 맞춘다). 발표를 끝내면(창 닫기) 바로 끊는다.
+  - 화면: 편집 탭 그룹 머리줄 ⋯ '배경·음악 설정…'(`_editGroupStyle`, 빈 그룹이면 비활성)에서 배경·음악을 정하고, 정한 그룹은 머리줄에 표시(툴팁). 발표 중 지금 페이지에 그룹 음악이 있으면
+    발표 보기에 '배경 음악' 칩(`_toggleBgm`, 포커스 안 받음). 멈춤 상태는 `_bgmPaused` — 보낸 음악 key 가 바뀌거나 발표를 끝내면 풀린다.
+    발표 보기 '배경 음악 멈춤/재생' = 메서드 `bgmToggle`(인자 없음, `toggle()` — hold 중이면 무시, 손으로 멈춘 채면 hold 가 풀려도 멈춘 그대로). 옛 네이티브는 `bgm` 칸을 무시한다. macOS WKWebView 에서 반복·hold·페이드 재생 확인(wav·m4a·mp3 — WAV 는 `el.loop` 로는 한 바퀴 뒤 멈춰서 `onended` 로 다시 튼다), **Windows 는 미확인**
 - **끌어 놓아 콘티 원하는 자리에 담기** (기획 `planning/conti-tree-dnd-version/` B 단계): 찬양 검색 결과(`Draggable<PraiseSong>`)와 성경 검색 절 앞의 끌기 손잡이(`BibleVerseDrag` — 체크 토글과 안 겹치게 별도 손잡이, 고른 절 중 하나를 끌면 고른 전부)를 콘티 행(`ContiInsertTarget`, 행 위 절반 = 앞·아래 절반 = 뒤, 선 표시)에 놓으면 `_dropOnConti` → `_insertItemsAt` 이 그 자리에 넣는다.
   행 위 DragTarget 오버레이이고 가장 안쪽 DragTarget 이 이겨서 패널 전체 '맨 끝에 놓기'·더블클릭·담기 버튼(맨 끝)은 행 밖·기존 길에서만 일한다(`test/conti_insert_target_test.dart`). 콘티 항목 순서 바꾸기·그룹 이동은 위 폴더 트리가 같은 `ContiInsertTarget` 으로 받는다.
   성경은 놓은 뒤 DB 를 읽는 동안 콘티가 바뀔 수 있어 **자리를 읽은 뒤 기준 uid 로 다시 찾고** 없으면 맨 끝. 그룹은 기준 항목의 것을 이어받고, 여백은 예전 순서 바꾸기처럼 앞 항목의 '여백 없음' 표시만 풀어 사이에 둔다(끝에 넣을 땐 안 건드림).

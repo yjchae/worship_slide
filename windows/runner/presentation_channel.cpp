@@ -25,6 +25,10 @@ using std::min;
 PresentationChannel* PresentationChannel::s_ = nullptr;
 
 namespace {
+// 부모 창 WM_TIMER id: 미디어 레이어·배경 음악 레이어가 옛 레이어를 치울 때 쓴다(서로 달라야 한다).
+constexpr UINT_PTR kMediaTimer = 0x4D44;  // 'MD'
+constexpr UINT_PTR kBgmTimer = 0x4D45;
+
 // 모니터 목록. 순서 = EnumDisplayMonitors 순서이고 Dart 가 고르는 번호가 이 index 다.
 std::vector<HMONITOR> Monitors() {
   std::vector<HMONITOR> out;
@@ -101,6 +105,7 @@ PresentationChannel::PresentationChannel(HWND main_hwnd)
 
 PresentationChannel::~PresentationChannel() {
   media_.reset();
+  bgm_.reset();
   if (hwnd_) { DestroyWindow(hwnd_); hwnd_ = nullptr; }
   // 싱어 화면도 GDI+ 를 쓰므로 GdiplusShutdown 전에 내린다.
   singer_.reset();
@@ -198,15 +203,19 @@ void PresentationChannel::Setup(flutter::FlutterEngine* engine) {
           return;
         } else if (call.method_name() == "openWindow") {
           OpenWindow(chosen);
-          if (data) { Apply(*data); InvalidateRect(hwnd_, nullptr, TRUE); SyncMedia(); }
+          if (data) { Apply(*data); InvalidateRect(hwnd_, nullptr, TRUE); SyncMedia(); SyncBgm(); }
         } else if (call.method_name() == "updatePage") {
           if (data && hwnd_) {
             Apply(*data);
             InvalidateRect(hwnd_, nullptr, TRUE);
             SyncMedia();
+            SyncBgm();
           }
         } else if (call.method_name() == "mediaToggle") {
           if (media_) media_->Run(L"window.toggle&&toggle()");
+        } else if (call.method_name() == "bgmToggle") {
+          // hold 중이면 레이어 페이지가 무시한다.
+          if (bgm_) bgm_->Run(L"window.toggle&&toggle()");
         } else if (call.method_name() == "mediaSeek") {
           const double t = num("t", 0.0);
           if (media_ && std::isfinite(t))
@@ -368,9 +377,12 @@ void PresentationChannel::OpenWindow(HMONITOR chosen) {
 
   ShowWindow(hwnd_, SW_SHOW);
   UpdateWindow(hwnd_);
-  media_ = std::make_unique<MediaLayer>(hwnd_, [this](const std::wstring& json) {
+  media_ = std::make_unique<MediaLayer>(hwnd_, kMediaTimer, [this](const std::wstring& json) {
     if (main_) main_->InvokeMethod("mediaState", std::make_unique<EV>(Utf8(json)));
   });
+  bgm_ = std::make_unique<MediaLayer>(hwnd_, kBgmTimer, nullptr);
+  bgm_key_.clear();
+  bgm_hold_ = false;
 }
 
 void PresentationChannel::RefitToMonitor() {
@@ -379,6 +391,7 @@ void PresentationChannel::RefitToMonitor() {
 
 void PresentationChannel::CloseWindow() {
   media_.reset();
+  bgm_.reset();
   if (hwnd_) { DestroyWindow(hwnd_); hwnd_ = nullptr; }
 }
 
@@ -394,6 +407,25 @@ void PresentationChannel::SyncMedia() {
   media_->Update(last_media_.key.empty() ? nullptr : &last_media_, aspect);
   // 새 레이어면 지금 확대·포인터로 시작한다(페이지가 뜰 때까지 Run 이 미뤄 둔다).
   media_->Run(ZoomPointerJs());
+}
+
+void PresentationChannel::SyncBgm() {
+  if (!bgm_) return;
+  if (last_bgm_.key != bgm_key_) {
+    bgm_->Update(nullptr, 0.0);  // 옛 음악은 페이드 아웃
+    bgm_key_ = last_bgm_.key;
+    bgm_hold_ = false;
+  }
+  if (last_bgm_.key.empty()) return;
+  if (bgm_->current_key().empty()) {
+    if (!last_bgm_hold_) bgm_->Update(&last_bgm_, 0.0);
+    bgm_hold_ = last_bgm_hold_;
+    return;
+  }
+  if (last_bgm_hold_ != bgm_hold_) {
+    bgm_hold_ = last_bgm_hold_;
+    bgm_->Run(bgm_hold_ ? L"window.setBlack&&setBlack(true)" : L"window.setBlack&&setBlack(false)");
+  }
 }
 
 // 배경 영상 페이지는 가사가 미디어 레이어(WebView2) 안에 있어 GDI 확대·포인터가 그 아래에 가린다.
@@ -476,6 +508,17 @@ void PresentationChannel::Apply(const flutter::EncodableMap& data) {
         else if (const auto* i = std::get_if<int32_t>(&v)) last_media_.rect.push_back(*i);
       }
     }
+  }
+
+  last_bgm_ = MediaLayer::Media{};
+  last_bgm_hold_ = false;
+  if (const auto* b = Get<flutter::EncodableMap>(data, "bgm")) {
+    last_bgm_.key     = GetStr(*b, "key");
+    last_bgm_.kind    = "audio";
+    last_bgm_.html    = GetStr(*b, "html");
+    last_bgm_.fadeOut = GetDbl(*b, "fade_out", 0.0);
+    last_bgm_.path    = W(GetStr(*b, "source"));
+    last_bgm_hold_    = GetBool(*b, "hold");
   }
 
   const flutter::EncodableMap* style = nullptr;
@@ -1218,6 +1261,7 @@ LRESULT CALLBACK PresentationChannel::WndProc(
       if (s_) {
         if (s_->main_) s_->main_->InvokeMethod("presentationClosed", nullptr);
         s_->media_.reset();
+        s_->bgm_.reset();
         s_->hwnd_ = nullptr;
       }
       DestroyWindow(hwnd);
@@ -1238,8 +1282,12 @@ LRESULT CALLBACK PresentationChannel::WndProc(
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
       }
-      if (wp == MediaLayer::kTimerId && s_ && s_->media_) {
+      if (wp == kMediaTimer && s_ && s_->media_) {
         s_->media_->OnTimer();
+        return 0;
+      }
+      if (wp == kBgmTimer && s_ && s_->bgm_) {
+        s_->bgm_->OnTimer();
         return 0;
       }
       break;

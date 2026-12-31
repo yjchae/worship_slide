@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../../../app_colors.dart';
 import '../domain/conti_tree.dart';
+import '../domain/group_style.dart';
 import 'conti_insert_target.dart';
 import 'conti_song_row.dart';
 
@@ -371,7 +372,7 @@ Widget contiIndent(ColorScheme cs, int depth, Widget child) {
   return child;
 }
 
-enum _GroupMenu { rename, sub, moveInto, up, down, ungroup, delete }
+enum _GroupMenu { rename, style, sub, moveInto, up, down, ungroup, delete }
 
 /// ⋯ 메뉴 '다른 그룹 안으로 이동'에 뜨는 목적지 하나.
 typedef ContiMoveTarget = ({String label, VoidCallback pick});
@@ -501,9 +502,21 @@ class ContiGroupHeader extends StatefulWidget {
     this.editIsNew = false,
     this.onSubmitName,
     this.onCancelEdit,
+    this.onEditStyle,
+    this.style,
+    this.musicMissing = false,
   });
 
   final ContiHeaderRow header;
+
+  /// ⋯ 메뉴 '배경·음악 설정…'(빈 그룹이면 비활성).
+  final VoidCallback? onEditStyle;
+
+  /// 이 그룹에 직접 지정한 배경·음악(물려받은 것은 넣지 않는다). 이름 오른쪽 아이콘으로 보인다.
+  final GroupStyle? style;
+
+  /// [style] 의 음악 파일이 없다(음악 아이콘을 오류 색으로).
+  final bool musicMissing;
 
   /// 접힌 그룹 안에 고른 항목이 있다(머리줄을 고른 색으로).
   final bool holdsSelected;
@@ -669,6 +682,50 @@ class _ContiGroupHeaderState extends State<ContiGroupHeader> {
     );
   }
 
+  /// 직접 지정한 배경·음악 아이콘(누를 수 없음). 좁으면 숨기고 Semantics 로만 알린다.
+  Widget _styleIcons(ColorScheme cs) {
+    final s = widget.style;
+    final bg = s?.background;
+    final music = s?.music;
+    final parts = [
+      if (bg != null)
+        bg.hasVideo
+            ? '배경 영상'
+            : bg.imagePath != null
+            ? '배경 이미지'
+            : '배경 색',
+      if (music != null)
+        widget.musicMissing
+            ? '배경 음악 파일을 찾을 수 없습니다: ${_fileName(music.path)}'
+            : '배경 음악 (${_fileName(music.path)}, 볼륨 ${(music.volume * 100).round()}%)',
+    ];
+    return Tooltip(
+      message: '${parts.join(' · ')}\n⋯ 메뉴 › 배경·음악 설정에서 바꿉니다',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (bg != null)
+            Icon(
+              bg.hasVideo ? Icons.movie_outlined : Icons.wallpaper,
+              size: 15,
+              color: cs.onSurfaceVariant,
+            ),
+          if (bg != null && music != null) const SizedBox(width: 2),
+          if (music != null)
+            Icon(
+              Icons.music_note_rounded,
+              size: 15,
+              color: widget.musicMissing ? cs.error : cs.onSurfaceVariant,
+            ),
+          const SizedBox(width: 6),
+        ],
+      ),
+    );
+  }
+
+  static String _fileName(String path) =>
+      path.substring(path.lastIndexOf(RegExp(r'[/\\]')) + 1);
+
   Widget _nameField(ColorScheme cs) {
     final border = OutlineInputBorder(
       borderRadius: BorderRadius.circular(AppRadius.control),
@@ -738,6 +795,12 @@ class _ContiGroupHeaderState extends State<ContiGroupHeader> {
     final range = h.empty
         ? '비어 있음'
         : '${h.number}~${h.number + h.unitCount - 1}번';
+    final bg = widget.style?.background;
+    final music = widget.style?.music;
+    final styleLabel = [
+      if (bg != null) bg.hasVideo ? '배경 영상' : '배경 이미지',
+      if (music != null) widget.musicMissing ? '배경 음악 파일 없음' : '배경 음악',
+    ].map((t) => ', $t').join();
     final body = Material(
       color: widget.holdsSelected ? cs.secondaryContainer : Colors.transparent,
       borderRadius: BorderRadius.circular(AppRadius.control),
@@ -752,7 +815,8 @@ class _ContiGroupHeaderState extends State<ContiGroupHeader> {
                   ? ''
                   : h.collapsed
                   ? ', 접힘'
-                  : ', 펼침'}',
+                  : ', 펼침'}'
+              '$styleLabel',
           child: Padding(
             padding: const EdgeInsets.fromLTRB(2, 4, 4, 4),
             child: LayoutBuilder(
@@ -793,6 +857,10 @@ class _ContiGroupHeaderState extends State<ContiGroupHeader> {
                             ),
                           ),
                   ),
+                  if (!editing &&
+                      !(widget.style?.isEmpty ?? true) &&
+                      box.maxWidth >= 220)
+                    _styleIcons(cs),
                   if (h.empty)
                     // 좁으면 힌트는 생략한다.
                     if (box.maxWidth >= 300)
@@ -848,6 +916,7 @@ class _ContiGroupHeaderState extends State<ContiGroupHeader> {
                       tooltip: '그룹 메뉴',
                       onSelected: (m) => switch (m) {
                         _GroupMenu.rename => widget.onRename(),
+                        _GroupMenu.style => widget.onEditStyle?.call(),
                         _GroupMenu.sub => widget.onCreateSub(),
                         _GroupMenu.moveInto => _openMoveMenu(),
                         _GroupMenu.up => widget.onMove(-1),
@@ -860,6 +929,17 @@ class _ContiGroupHeaderState extends State<ContiGroupHeader> {
                           value: _GroupMenu.rename,
                           child: Text('이름 바꾸기'),
                         ),
+                        if (widget.onEditStyle != null)
+                          PopupMenuItem(
+                            value: _GroupMenu.style,
+                            enabled: !h.empty,
+                            child: h.empty
+                                ? const Tooltip(
+                                    message: '항목을 넣은 뒤 지정할 수 있어요',
+                                    child: Text('배경·음악 설정…'),
+                                  )
+                                : const Text('배경·음악 설정…'),
+                          ),
                         PopupMenuItem(
                           value: _GroupMenu.sub,
                           enabled: h.depth < maxGroupDepth,

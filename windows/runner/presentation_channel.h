@@ -64,6 +64,8 @@ class PresentationChannel {
   void Apply(const flutter::EncodableMap& data);
   // 지금 페이지의 미디어(last_media_)를 레이어에 넘긴다. 화면이 꺼져 있으면 미룬다.
   void SyncMedia();
+  // 지금 페이지의 그룹 배경 음악(last_bgm_)을 음악 레이어에 넘긴다. 블랙아웃과 무관하다.
+  void SyncBgm();
   std::wstring ZoomPointerJs() const;
   void Paint(HDC hdc, RECT cli) const;
   // 단색 + (있으면) 배경 이미지. 이미지는 화면을 꽉 채운다(CSS background-size: cover).
@@ -136,6 +138,13 @@ class PresentationChannel {
   // 슬라이드 위 동영상·음악·유튜브(WebView2). 발표 창과 같이 만들고 같이 없앤다.
   std::unique_ptr<MediaLayer> media_;
   MediaLayer::Media last_media_;  // key 가 비면 이 페이지엔 미디어가 없다
+  // 그룹 배경 음악(소리 전용 두 번째 레이어). 같은 key 면 페이지·그룹이 바뀌어도 그대로 두고,
+  // hold(자체 미디어 페이지)면 setBlack 으로 잠시 멈춘다. 처음부터 hold 면 띄우지 않고 기다린다.
+  std::unique_ptr<MediaLayer> bgm_;
+  MediaLayer::Media last_bgm_;   // key 가 비면 이 페이지엔 배경 음악이 없다
+  bool last_bgm_hold_ = false;
+  std::string bgm_key_;          // 지금 원하는 음악(아직 안 띄웠어도)
+  bool bgm_hold_ = false;
 
   static PresentationChannel* s_;
   static constexpr wchar_t kClass[] = L"WorshipPresentation";

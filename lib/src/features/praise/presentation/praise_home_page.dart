@@ -50,6 +50,7 @@ import '../domain/chord_lyrics.dart';
 import '../domain/conti_tree.dart';
 import '../domain/worship_conti.dart';
 import '../domain/export_style.dart';
+import '../domain/group_style.dart';
 import '../domain/obs_caption.dart';
 import '../domain/offering_design.dart';
 import '../domain/page_element.dart';
@@ -260,6 +261,7 @@ class _VoiceUndo {
       songParts = Map.of(s._songParts),
       emptyGroups = List.of(s._emptyGroups),
       backgrounds = Map.of(s._itemBackgrounds),
+      groupStyles = Map.of(s._groupStyles),
       formats = Map.of(s._itemFormats),
       notes = Map.of(s._slideNotes),
       deleted = Set.of(s._deletedSlideKeys),
@@ -271,6 +273,7 @@ class _VoiceUndo {
   final Map<int, int> songParts;
   final List<String> emptyGroups;
   final Map<int, SlideBackground> backgrounds;
+  final Map<String, GroupStyle> groupStyles;
   final Map<int, PageFormat> formats;
   final Map<String, String> notes;
   final Set<String> deleted;
@@ -295,6 +298,7 @@ class _VoiceUndo {
         mapEquals(songParts, o.songParts) &&
         listEquals(emptyGroups, o.emptyGroups) &&
         mapEquals(backgrounds, o.backgrounds) &&
+        mapEquals(groupStyles, o.groupStyles) &&
         mapEquals(formats, o.formats) &&
         mapEquals(notes, o.notes) &&
         setEquals(deleted, o.deleted) &&
@@ -326,6 +330,8 @@ class _VoiceUndo {
     s._itemBackgrounds
       ..clear()
       ..addAll(backgrounds);
+    s._groupStyles = Map.of(groupStyles);
+    s._missingBgm = _PraiseHomePageState._missingMusicOf(s._groupStyles);
     s._itemFormats
       ..clear()
       ..addAll(formats);
@@ -351,6 +357,7 @@ typedef _AutosaveState = ({
   Set<int> noSpacer,
   Map<int, String> groups,
   Map<int, int> songParts,
+  Map<String, GroupStyle> groupStyles,
   Map<int, PageFormat> formats,
   String? linkedUid,
 });
@@ -480,6 +487,15 @@ class _PraiseHomePageState extends State<PraiseHomePage>
   // 콘티 항목별 배경 오버라이드. 키는 항목 uid. 없는 항목은 전역 배경을 쓴다.
   // (헌금송만 다른 배경으로 띄우는 등 "일부만 다르게" 하기 위한 것)
   final Map<int, SlideBackground> _itemBackgrounds = {};
+  // 그룹 경로 → 그룹 배경·배경 음악(group_style.dart). 항목 배경이 없는 항목은 그룹(하위 > 상위) 배경을 쓴다.
+  // 경로가 바뀌는 곳(이름 바꾸기·풀기·삭제·그룹째 옮기기·뒤에 붙이기)에서 키를 따라 바꾼다.
+  Map<String, GroupStyle> _groupStyles = {};
+  // 지금 그룹 스타일 중 파일이 없는 배경 음악 경로. 창을 닫을 때·콘티를 불러올 때 한 번 본다(머리줄·발표 보기 칩 표시용).
+  Set<String> _missingBgm = {};
+  // 발표 보기 '배경 음악' 칩: 사용자가 멈췄는지. 발표 창에 보낸 음악(key)이 바뀌면 풀린다.
+  bool _bgmPaused = false;
+  String? _sentBgmKey;
+  final Set<String> _bgmMissingLogged = {};
   // 콘티 항목별 페이지 글자 서식(색·크기, 키 = 페이지 글 해시). 저장·불러오기·PPTX 대상.
   final Map<int, PageFormat> _itemFormats = {};
   // 뒤 자동 여백을 뺀 항목 uid(곡 중간 붙여 넣기, 여백 페이지 삭제). 저장·PPTX 에도 실린다.
@@ -744,6 +760,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     noSpacer: Set.of(_noSpacerUids),
     groups: Map.of(_itemGroups),
     songParts: Map.of(_songParts),
+    groupStyles: Map.of(_groupStyles),
     formats: Map.of(_itemFormats),
     linkedUid: _linkedConti?.uid,
   );
@@ -763,6 +780,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
         setEquals(last.noSpacer, raw.noSpacer) &&
         mapEquals(last.groups, raw.groups) &&
         mapEquals(last.songParts, raw.songParts) &&
+        mapEquals(last.groupStyles, raw.groupStyles) &&
         mapEquals(last.formats, raw.formats) &&
         last.linkedUid == raw.linkedUid) {
       return _autosaveRun;
@@ -778,6 +796,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     final noSpacer = raw.noSpacer;
     final groups = raw.groups;
     final songParts = raw.songParts;
+    final groupStyles = raw.groupStyles;
     final formats = _liveFormats(items);
     final linkedUid = raw.linkedUid;
     return _autosaveRun = _autosaveRun.then((_) async {
@@ -789,6 +808,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
           noSpacerUids: noSpacer,
           itemGroups: groups,
           songParts: songParts,
+          groupStyles: groupStyles,
           pageFormats: formats,
           linkedUid: linkedUid,
         );
@@ -855,6 +875,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
         noSpacerUids: r.noSpacerUids,
         itemGroups: r.itemGroups,
         songParts: r.songParts,
+        groupStyles: r.groupStyles,
         notes: r.notes,
         backgrounds: r.backgrounds,
         formats: r.pageFormats,
@@ -1395,7 +1416,13 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       // 추가하면 실제로 한 장이 늘어나야 한다(ppt_tool.py export 와 같은 규칙).
       // 항목에 배경 오버라이드가 걸려 있으면 그 항목이 만드는 모든 페이지가
       // (뒤에 자동으로 붙는 여백까지) 같은 배경을 쓴다.
-      final background = _itemBackgrounds[entry.uid];
+      // 항목 배경이 없으면 그룹 배경(하위 > 상위)을 같은 규칙으로 쓴다.
+      final background = effectiveBackground(
+        entry.uid,
+        _itemBackgrounds,
+        _itemGroups,
+        _groupStyles,
+      );
       final format = _itemFormats[entry.uid];
 
       if (item is BlankStagingItem) {
@@ -1670,9 +1697,60 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       media: slide?.media,
       mediaGroup: slide == null ? null : _mediaGroupOf(slide.stagingUid),
       backdrop: _backdropFor(slide, checkFile: true),
+      bgm: _bgmFor(slide, checkFile: true),
       bibleHeader: slide?.bibleHeader,
       clocks: slide?.clocks ?? const [],
     );
+  }
+
+  /// 슬라이드 [slide] 의 그룹 배경 음악(자동 여백은 앞 항목 그룹, 맨 앞 빈 페이지는 없음).
+  /// [checkFile] 이면 파일이 없을 때 null 을 주고 한 번만 `app.log [bgm]` 에 남긴다(발표 창에 보낼 때만).
+  GroupMusic? _bgmFor(_SlideInfo? slide, {bool checkFile = false}) {
+    if (slide == null) return null;
+    final music = groupMusicFor(
+      _itemGroups[slide.stagingUid],
+      _groupStyles,
+      leadingBlank: slide.stagingUid == _leadingBlankUid,
+    );
+    if (music == null || !checkFile || File(music.path).existsSync()) {
+      return music;
+    }
+    if (_bgmMissingLogged.add(music.path)) {
+      unawaited(AppLogger.instance.info('[bgm] 그룹 배경 음악 파일 없음: ${music.path}'));
+    }
+    return null;
+  }
+
+  /// 발표 보기 '배경 음악' 칩 값: 발표 중이고 지금 페이지에 그룹 음악이 있을 때만.
+  ({String name, bool hold, bool missing})? _currentBgmChip(
+    List<_SlideInfo> slides,
+  ) {
+    if (!_isPresentationOpen || slides.isEmpty) return null;
+    final slide = slides[_currentSlideIndex.clamp(0, slides.length - 1)];
+    final music = _bgmFor(slide);
+    if (music == null) return null;
+    return (
+      name: p.basenameWithoutExtension(music.path),
+      hold: slide.media != null,
+      missing: _missingBgm.contains(music.path),
+    );
+  }
+
+  /// [styles] 의 배경 음악 중 파일이 없는 경로.
+  static Set<String> _missingMusicOf(Map<String, GroupStyle> styles) => {
+    for (final s in styles.values)
+      if (s.music case final m? when !File(m.path).existsSync()) m.path,
+  };
+
+  /// 발표 보기 '배경 음악' 칩: 발표 창 음악 레이어 멈춤/재생(자체 미디어 페이지에서는 네이티브가 무시).
+  Future<void> _toggleBgm() async {
+    if (!_isPresentationOpen) return;
+    try {
+      await _presentationChannel.invokeMethod('bgmToggle');
+    } catch (_) {
+      return;
+    }
+    if (mounted) setState(() => _bgmPaused = !_bgmPaused);
   }
 
   /// 발표 창에 보낼 페이지. 배경 영상이 걸린 페이지면 가사 PNG 를 구워 싣는다
@@ -1859,6 +1937,8 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     // 통째로 버린다). Dart 쪽만 켜져 있으면 다음 발표에서 어긋나므로 같이 끈다.
     _isZoomOn = false;
     _sentMediaKey = null;
+    _sentBgmKey = null;
+    _bgmPaused = false;
     _mediaPlayback.value = null;
     _singerWeb.stop();
     _scheduleObsSync();
@@ -2425,6 +2505,12 @@ class _PraiseHomePageState extends State<PraiseHomePage>
   String? _sentMediaKey;
 
   void _noteSentMedia(SlidePageData page) {
+    // 음악이 바뀌거나 그룹 밖으로 나가면 발표 창이 새로 틀므로 '멈춤' 표시도 푼다.
+    final bgmKey = page.bgm?.key;
+    if (bgmKey != _sentBgmKey) {
+      _sentBgmKey = bgmKey;
+      if (_bgmPaused && mounted) setState(() => _bgmPaused = false);
+    }
     if (page.mediaKey == _sentMediaKey) return;
     _sentMediaKey = page.mediaKey;
     _mediaPlayback.value = null;
@@ -5404,6 +5490,82 @@ class _PraiseHomePageState extends State<PraiseHomePage>
         songForm: songFormForPages(pages, previous: song.songForm),
       );
 
+  /// 그룹 [path](와 상위)에서 [pick] 값이 처음 나오는 것과 그 그룹 이름(가장 깊은 쪽부터). 물려받는 배경·음악 안내용.
+  ({T value, String from})? _inheritedStyle<T extends Object>(
+    String? path,
+    T? Function(GroupStyle s) pick,
+  ) {
+    for (var n = path == null ? 0 : groupDepth(path); n >= 1; n--) {
+      final key = pathPrefix(path, n)!;
+      final style = _groupStyles[key];
+      final value = style == null ? null : pick(style);
+      if (value != null) return (value: value, from: groupLabel(key));
+    }
+    return null;
+  }
+
+  /// 그룹 ⋯ 메뉴 '배경·음악 설정…': 그룹(하위 포함)에 배경·배경 음악을 정한다. 자기 배경 항목은 그대로.
+  Future<void> _editGroupStyle(String path, int startUid) async {
+    final run = _runAt(path, startUid);
+    if (run == null) return;
+    final members = [
+      for (final e in _stagingItems)
+        if (_itemGroups[e.uid] case final g? when isUnder(g, path)) e,
+    ];
+    if (members.isEmpty) return;
+    final current = _groupStyles[path];
+    final parent = groupParent(path);
+    final bg = _inheritedStyle(parent, (s) => s.background);
+    final music = _inheritedStyle(parent, (s) => s.music);
+    final result = await showDialog<_BackgroundDialogResult>(
+      context: context,
+      builder: (ctx) => _ItemBackgroundDialog(
+        item: members.first.item,
+        initial: current?.background,
+        globalStyle: _style,
+        swatches: _swatches,
+        imageLibrary: _backgroundImages,
+        videoLibrary: _backgroundVideos,
+        templates: _pageTemplates,
+        inherited: bg == null ? null : (background: bg.value, from: bg.from),
+        group: (
+          label: run.label,
+          music: current?.music,
+          inheritedMusic: music == null
+              ? null
+              : (music: music.value, from: music.from),
+          ownBackgroundCount: members
+              .where((e) => _itemBackgrounds.containsKey(e.uid))
+              .length,
+          hasMediaPages: members.any(
+            (e) =>
+                e.item is ImageStagingItem ||
+                (e.item is BlankStagingItem &&
+                    (e.item as BlankStagingItem).media != null),
+          ),
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    final style = GroupStyle(
+      background: result.background,
+      music: result.music,
+    );
+    if (style == (current ?? GroupStyle())) return;
+    _trackedEdit(
+      '"${run.label}" 그룹 배경·음악을 바꿨습니다.',
+      '그룹 배경·음악 바꾸기를 되돌렸습니다.',
+      () {
+        _groupStyles = {
+          for (final e in _groupStyles.entries)
+            if (e.key != path) e.key: e.value,
+          if (!style.isEmpty) path: style,
+        };
+        _missingBgm = _missingMusicOf(_groupStyles);
+      },
+    );
+  }
+
   /// 곡 줄의 배경·헌금송은 조각 모두에 같은 값을 건다. 지금 값이 섞여 있으면 먼저 묻는다.
   Future<bool> _confirmSameBackground(Set<int> uids) async =>
       {for (final u in uids) _itemBackgrounds[u]}.length < 2 ||
@@ -5459,7 +5621,8 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     if (index < 0) return false;
     final entry = _stagingItems[index];
 
-    final result = await showDialog<({SlideBackground? background})>(
+    final groupBg = _inheritedStyle(_itemGroups[uid], (s) => s.background);
+    final result = await showDialog<_BackgroundDialogResult>(
       context: context,
       builder: (ctx) => _ItemBackgroundDialog(
         item: entry.item,
@@ -5469,6 +5632,9 @@ class _PraiseHomePageState extends State<PraiseHomePage>
         imageLibrary: _backgroundImages,
         videoLibrary: _backgroundVideos,
         templates: _pageTemplates,
+        inherited: groupBg == null
+            ? null
+            : (background: groupBg.value, from: groupBg.from),
       ),
     );
     if (result == null || !mounted) return false;
@@ -6663,7 +6829,12 @@ class _PraiseHomePageState extends State<PraiseHomePage>
             .map(
               (e) => (
                 item: e.item,
-                background: _itemBackgrounds[e.uid],
+                background: effectiveBackground(
+                  e.uid,
+                  _itemBackgrounds,
+                  _itemGroups,
+                  _groupStyles,
+                ),
                 noSpacer: _noSpacerUids.contains(e.uid),
               ),
             )
@@ -6769,6 +6940,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
         noSpacerUids: _noSpacerUids,
         itemGroups: _itemGroups,
         songParts: _songParts,
+        groupStyles: _groupStyles,
         pageFormats: _liveFormats(_effectiveStagingItems),
         overwriteUid: choice.overwrite ? linked!.uid : null,
       );
@@ -6886,6 +7058,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     Set<int> noSpacerUids = const {},
     Map<int, String> itemGroups = const {},
     Map<int, int> songParts = const {},
+    Map<String, GroupStyle> groupStyles = const {},
     Map<String, String> notes = const {},
     Map<int, SlideBackground> backgrounds = const {},
     Map<int, PageFormat> formats = const {},
@@ -6914,6 +7087,8 @@ class _PraiseHomePageState extends State<PraiseHomePage>
         ..clear()
         ..addAll(songParts);
       _expandedSongs.clear();
+      _groupStyles = Map.of(groupStyles);
+      _missingBgm = _missingMusicOf(_groupStyles);
       _emptyGroups.clear();
       _collapsedGroups.clear();
       _editingGroupKey = null;
@@ -7191,6 +7366,11 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     final undo = _VoiceUndo.capture(this);
     setState(() {
       _editingGroupKey = null;
+      // 항목이 다 빠져 없어진 그룹의 스타일을 먼저 버린다 — 같은 이름으로 새로 만든 그룹이 옛 배경·음악을 물려받지 않게.
+      _groupStyles = pruneStyles(_groupStyles, [
+        ..._itemGroups.values,
+        ..._emptyGroups,
+      ]);
       edit();
       if (nowKey != null) {
         final found = _allSlides.indexWhere((s) => _slideInfoKey(s) == nowKey);
@@ -7429,6 +7609,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
         : {for (var k = run.start; k < run.end; k++) layout.uids[k]};
     void after() {
       _remapCollapsed(data.path, newPath, uids);
+      _groupStyles = renameStylePaths(_groupStyles, data.path, newPath);
       _expandGroup(spot.group);
     }
 
@@ -7627,6 +7808,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
             ..addAll(l.groups);
         }
         _remapCollapsed(path, newPath, uids);
+        _groupStyles = renameStylePaths(_groupStyles, path, newPath);
         _setEmptyGroups(renameEmpties(_emptyGroups, path, leaf));
       },
     );
@@ -7647,6 +7829,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
             ..addAll(l.groups);
         }
         _setEmptyGroups(ungroupEmpties(_emptyGroups, path));
+        _groupStyles = renameStylePaths(_groupStyles, path, null);
         _collapsedGroups.remove(groupKey(path, startUid));
       },
     );
@@ -7689,6 +7872,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       () {
         _dropItems(uids);
         _setEmptyGroups(removeEmpties(_emptyGroups, name));
+        _groupStyles = removeStylePaths(_groupStyles, name);
         _collapsedGroups.remove(groupKey(name, startUid));
       },
     );
@@ -7780,6 +7964,11 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       });
       // 번호 = 새로 받은 uid 라 지금 콘티의 묶음과 섞이지 않는다.
       _songParts.addAll(result.songParts);
+      _groupStyles = {
+        ..._groupStyles,
+        for (final e in result.groupStyles.entries) renameTop(e.key): e.value,
+      };
+      _missingBgm = _missingMusicOf(_groupStyles);
       _slideNotes.addAll(result.notes);
       _itemBackgrounds.addAll(result.backgrounds);
       _itemFormats.addAll(result.pageFormats);
@@ -7872,6 +8061,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       noSpacerUids: result.noSpacerUids,
       itemGroups: result.itemGroups,
       songParts: result.songParts,
+      groupStyles: result.groupStyles,
       notes: result.notes,
       backgrounds: result.backgrounds,
       formats: result.pageFormats,
@@ -8436,7 +8626,12 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     // 미리보기는 그 항목의 배경 오버라이드까지 반영해야 실제 발표 화면과 같다.
     final previewBackground = previewEntry == null
         ? null
-        : _itemBackgrounds[previewEntry.uid];
+        : effectiveBackground(
+            previewEntry.uid,
+            _itemBackgrounds,
+            _itemGroups,
+            _groupStyles,
+          );
 
     final slides = _allSlides;
     // 화면이 바뀌는 모든 길(삭제·불러오기·블랙아웃·발표 종료 등)이 다시 그리기를 지나므로
@@ -8564,6 +8759,9 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                                   ? _deleteEmptyGroup(name)
                                   : _deleteGroupWithItems(name, startUid),
                               onMoveGroup: _moveGroupStep,
+                              onEditGroupStyle: _editGroupStyle,
+                              groupStyles: _groupStyles,
+                              missingBgm: _missingBgm,
                               flashUids: _contiFlashUids,
                               onImportText: _importContiText,
                               isCollapsed: _isStagingCollapsed,
@@ -8642,6 +8840,9 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                               bibleVersionOf: _bibleVersionOfItem,
                               switchingBible: _switchingBible,
                               onChangeBibleVersion: _changeBibleVersion,
+                              bgm: _currentBgmChip(slides),
+                              bgmPaused: _bgmPaused,
+                              onToggleBgm: _toggleBgm,
                               pageTemplates: _pageTemplates,
                               onAddPage: (choice) => _addPage(
                                 choice,
@@ -9708,6 +9909,9 @@ class _StagingPanel extends StatelessWidget {
     required this.onUngroup,
     required this.onDeleteGroup,
     required this.onMoveGroup,
+    required this.onEditGroupStyle,
+    this.groupStyles = const {},
+    this.missingBgm = const {},
     this.flashUids = const {},
     required this.onImportText,
     required this.onSelect,
@@ -9786,6 +9990,11 @@ class _StagingPanel extends StatelessWidget {
   final void Function(String name, int startUid) onUngroup;
   final void Function(String name, int startUid) onDeleteGroup;
   final void Function(String name, int startUid, int delta) onMoveGroup;
+  // 그룹 ⋯ 메뉴 '배경·음악 설정…'
+  final void Function(String name, int startUid) onEditGroupStyle;
+  // 그룹 경로 → 직접 지정한 배경·음악(머리줄 아이콘). 파일 없는 음악 경로는 missingBgm.
+  final Map<String, GroupStyle> groupStyles;
+  final Set<String> missingBgm;
   // 방금 끌어 담은 항목(잠깐 강조)
   final Set<int> flashUids;
   // 콘티 글을 붙여 넣어 곡을 한꺼번에 담기
@@ -10541,6 +10750,12 @@ class _StagingPanel extends StatelessWidget {
                             onUngroup: () => onUngroup(row.name, row.startUid),
                             onDelete: () =>
                                 onDeleteGroup(row.name, row.startUid),
+                            onEditStyle: () =>
+                                onEditGroupStyle(row.name, row.startUid),
+                            style: groupStyles[row.name],
+                            musicMissing: missingBgm.contains(
+                              groupStyles[row.name]?.music?.path,
+                            ),
                           );
                         }
                         if ((row as ContiItemRow).song != null) {
@@ -15884,12 +16099,33 @@ class _SermonPageDialogState extends State<_SermonPageDialog> {
   }
 }
 
+/// 음악 고르기 확장자(음악 페이지·그룹 배경 음악 공용).
+const _audioExtensions = ['mp3', 'm4a', 'aac', 'wav'];
+
+/// 배경 창 결과. [music] 은 그룹 모드에서만 쓴다.
+typedef _BackgroundDialogResult = ({
+  SlideBackground? background,
+  GroupMusic? music,
+});
+
+/// 그룹 모드 배경 창에 넘기는 값.
+typedef _GroupStyleArgs = ({
+  String label,
+  GroupMusic? music,
+  ({GroupMusic music, String from})? inheritedMusic,
+  int ownBackgroundCount,
+  bool hasMediaPages,
+});
+
 /// 콘티 항목 하나의 배경만 따로 정하는 다이얼로그.
 ///
 /// "전역 배경 사용"이면 오버라이드를 지우고 전역 디자인을 따른다. 끄고 색·이미지를
 /// 고르면 그 항목(과 뒤에 자동으로 붙는 여백)만 다른 배경으로 나간다.
 /// 결과로 `(background: null)` 을 돌려주면 "오버라이드 없음", 다이얼로그를 그냥
 /// 닫으면 null 이라 아무것도 바꾸지 않는다.
+///
+/// [group] 이 있으면 그룹 배경·음악 창이다(색·이미지·영상·어둡기 + 배경 음악). [item] 은 그때 미리보기용 첫 항목.
+/// [inherited] 는 스위치를 끈 때 쓰이는 배경(항목 = 그 그룹 배경, 그룹 = 상위 그룹 배경)과 그것을 준 그룹 이름.
 class _ItemBackgroundDialog extends StatefulWidget {
   const _ItemBackgroundDialog({
     required this.item,
@@ -15899,6 +16135,8 @@ class _ItemBackgroundDialog extends StatefulWidget {
     required this.imageLibrary,
     required this.videoLibrary,
     this.templates = const [],
+    this.inherited,
+    this.group,
   });
 
   final StagingItem item;
@@ -15908,6 +16146,8 @@ class _ItemBackgroundDialog extends StatefulWidget {
   final List<Color> swatches;
   final BackgroundImageLibrary imageLibrary;
   final BackgroundImageLibrary videoLibrary;
+  final ({SlideBackground background, String from})? inherited;
+  final _GroupStyleArgs? group;
 
   @override
   State<_ItemBackgroundDialog> createState() => _ItemBackgroundDialogState();
@@ -15916,16 +16156,134 @@ class _ItemBackgroundDialog extends StatefulWidget {
 class _ItemBackgroundDialogState extends State<_ItemBackgroundDialog> {
   late bool _useCustom = widget.initial != null;
   late SlideBackground _background =
-      widget.initial ?? SlideBackground.fromStyle(widget.globalStyle);
+      widget.initial ??
+      widget.inherited?.background ??
+      SlideBackground.fromStyle(widget.globalStyle);
+  late GroupMusic? _music = widget.group?.music;
 
-  ExportStyle get _previewStyle =>
-      widget.globalStyle.withBackground(_useCustom ? _background : null);
+  bool get _isGroup => widget.group != null;
+
+  ExportStyle get _previewStyle => widget.globalStyle.withBackground(
+    _useCustom ? _background : widget.inherited?.background,
+  );
+
+  Future<void> _pickMusic() async {
+    await FilePicker.skipEntitlementsChecks();
+    final picked = await FilePicker.pickFiles(
+      dialogTitle: '음악 파일 선택',
+      type: FileType.custom,
+      allowedExtensions: _audioExtensions,
+    );
+    final path = picked?.paths.whereType<String>().firstOrNull;
+    if (path != null && mounted) {
+      setState(() => _music = GroupMusic(path: path));
+    }
+  }
+
+  /// 그룹 모드 '배경 음악' 묶음: 파일 줄(음악 페이지 창과 같은 모양)·볼륨·안내.
+  List<Widget> _musicSection(ColorScheme cs) {
+    final music = _music;
+    final missing = music != null && !File(music.path).existsSync();
+    final inherited = widget.group!.inheritedMusic;
+    final note = TextStyle(fontSize: 11, color: cs.onSurfaceVariant);
+    final percent = ((music?.volume ?? 1) * 100).round();
+    return [
+      const Divider(height: 24),
+      const Text(
+        '배경 음악',
+        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+      ),
+      const SizedBox(height: 6),
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              music == null ? '파일을 고르세요' : p.basename(music.path),
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: missing ? cs.error : null),
+            ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            onPressed: _pickMusic,
+            icon: const Icon(Icons.folder_open_outlined, size: 18),
+            label: const Text('파일 선택'),
+          ),
+          if (music != null) ...[
+            const SizedBox(width: 4),
+            TextButton(
+              onPressed: () => setState(() => _music = null),
+              child: const Text('빼기'),
+            ),
+          ],
+        ],
+      ),
+      if (missing)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(
+            '파일을 찾을 수 없습니다',
+            style: TextStyle(color: cs.error, fontSize: 12),
+          ),
+        ),
+      if (music == null && inherited != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(
+            "상위 그룹 '${inherited.from}'의 음악을 따릅니다: "
+            '${p.basename(inherited.music.path)}',
+            style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+          ),
+        ),
+      if (music != null) ...[
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            Text(
+              '볼륨',
+              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+            ),
+            Expanded(
+              child: Slider(
+                value: music.volume,
+                divisions: 20,
+                label: '$percent%',
+                onChanged: (v) => setState(
+                  () => _music = GroupMusic(path: music.path, volume: v),
+                ),
+              ),
+            ),
+            SizedBox(
+              width: 40,
+              child: Text(
+                '$percent%',
+                textAlign: TextAlign.right,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ],
+        ),
+        Text('발표 중에 볼륨을 바꾸면 음악이 처음부터 다시 나옵니다.', style: note),
+      ],
+      const SizedBox(height: 6),
+      Text(
+        '그룹 안 페이지를 발표하는 동안 반복 재생됩니다. 그룹 밖으로 나가면 줄어들며 멈추고, '
+        '다시 들어오면 처음부터 재생됩니다. 동영상·음악 페이지에서는 잠시 멈췄다 이어집니다.',
+        style: note,
+      ),
+      const SizedBox(height: 2),
+      Text('콘티 파일·클라우드 콘티에는 음악이 실리지 않습니다.', style: note),
+    ];
+  }
 
   Future<void> _pickColor() async {
     final selected = await showDialog<Color>(
       context: context,
       builder: (ctx) => HexColorDialog(
-        title: '이 항목의 배경 색상',
+        title: _isGroup ? '이 그룹의 배경 색상' : '이 항목의 배경 색상',
         initialColor: _background.color,
         colors: widget.swatches,
         inputFormatter: hexInputFormatter,
@@ -15942,9 +16300,15 @@ class _ItemBackgroundDialogState extends State<_ItemBackgroundDialog> {
     final title = widget.item is BlankStagingItem
         ? '빈 페이지'
         : widget.item.displayTitle;
+    final group = widget.group;
+    final inheritedFrom = widget.inherited?.from;
+    final note = TextStyle(fontSize: 11, color: cs.onSurfaceVariant);
 
     return AlertDialog(
-      title: Text('항목 배경 — $title', overflow: TextOverflow.ellipsis),
+      title: Text(
+        group != null ? '그룹 배경·음악 — ${group.label}' : '항목 배경 — $title',
+        overflow: TextOverflow.ellipsis,
+      ),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
@@ -15957,11 +16321,17 @@ class _ItemBackgroundDialogState extends State<_ItemBackgroundDialog> {
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 value: _useCustom,
-                title: const Text('이 항목만 다른 배경 사용'),
+                title: Text(group != null ? '이 그룹에 배경 사용' : '이 항목만 다른 배경 사용'),
                 subtitle: Text(
                   _useCustom
-                      ? '이 항목의 모든 페이지에 아래 배경이 적용됩니다.'
-                      : 'PPTX 디자인의 전역 배경을 그대로 씁니다.',
+                      ? (group != null
+                            ? '그룹 안 모든 항목에 아래 배경이 이어서 적용됩니다.'
+                            : '이 항목의 모든 페이지에 아래 배경이 적용됩니다.')
+                      : inheritedFrom == null
+                      ? 'PPTX 디자인의 전역 배경을 그대로 씁니다.'
+                      : group != null
+                      ? "상위 그룹 '$inheritedFrom'의 배경을 따릅니다."
+                      : "그룹 '$inheritedFrom'의 배경을 씁니다.",
                   style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                 ),
                 onChanged: (value) => setState(() => _useCustom = value),
@@ -16056,9 +16426,10 @@ class _ItemBackgroundDialogState extends State<_ItemBackgroundDialog> {
                           ),
                         ),
                       ),
-                      // PPT 이미지는 원본 그대로 나가므로 배경 영상을 깔지 않는다.
+                      // PPT 이미지는 원본 그대로 나가므로 배경 영상을 깔지 않는다. 그룹은 다른 항목에 깔리므로 늘 보인다.
                       // 슬라이드 편집 페이지(생일자·광고 등)는 요소만 투명하게 구워 영상 위에 얹는다.
-                      if (widget.item is! ImageStagingItem ||
+                      if (group != null ||
+                          widget.item is! ImageStagingItem ||
                           widget.initial?.isFreePage == true) ...[
                         const SizedBox(height: 14),
                         Text(
@@ -16122,17 +16493,30 @@ class _ItemBackgroundDialogState extends State<_ItemBackgroundDialog> {
                           Text(
                             '미리보기·PPTX 에는 위 배경 이미지(없으면 색)가 쓰입니다. '
                             '콘티 파일·클라우드 콘티에는 영상이 실리지 않습니다.',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: cs.onSurfaceVariant,
-                            ),
+                            style: note,
                           ),
+                          if (group != null && group.hasMediaPages) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              'PPT·편집·동영상 페이지에서는 배경 영상이 잠시 내려가고, '
+                              '돌아오면 처음부터 다시 재생됩니다.',
+                              style: note,
+                            ),
+                          ],
                         ],
                       ],
                     ],
                   ),
                 ),
               ),
+              if (group != null && group.ownBackgroundCount > 0) ...[
+                const SizedBox(height: 8),
+                Text(
+                  '이 그룹의 항목 ${group.ownBackgroundCount}개는 자기 배경이 있어 그대로 둡니다.',
+                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                ),
+              ],
+              if (group != null) ..._musicSection(cs),
             ],
           ),
         ),
@@ -16144,8 +16528,11 @@ class _ItemBackgroundDialogState extends State<_ItemBackgroundDialog> {
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop((
+            music: _music,
             background: !_useCustom
                 ? null
+                : _isGroup
+                ? _background
                 // 손대지 않았으면 헌금송 정보를 그대로 두고, 색·이미지를 바꿨으면
                 // 더는 헌금송 배경이 아니므로 떼어 낸다. 배경 영상만 고친 것은 손댄 게 아니다.
                 : _background.copyWith(
@@ -16272,6 +16659,9 @@ class _PresenterConsole extends StatefulWidget {
     this.bibleVersionOf,
     this.switchingBible = false,
     this.onChangeBibleVersion,
+    this.bgm,
+    this.bgmPaused = false,
+    this.onToggleBgm,
     required this.onAddPage,
     required this.onAddPageAfter,
     this.pageTemplates = const [],
@@ -16344,6 +16734,10 @@ class _PresenterConsole extends StatefulWidget {
   final String? Function(int uid)? bibleVersionOf;
   final bool switchingBible;
   final void Function(int uid, String version)? onChangeBibleVersion;
+  // 발표 중 지금 페이지의 그룹 배경 음악(없으면 null). hold = 동영상·음악 페이지라 잠시 멈춤, missing = 파일 없음.
+  final ({String name, bool hold, bool missing})? bgm;
+  final bool bgmPaused;
+  final VoidCallback? onToggleBgm;
   final ValueChanged<_AddPage> onAddPage;
   final void Function(_AddPage choice, int slideIndex) onAddPageAfter;
   final List<PageTemplate> pageTemplates;
@@ -17471,6 +17865,97 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
     ];
   }
 
+  /// 발표 중 그룹 배경 음악 페이지에서만 나오는 '배경 음악' 칩(멈춤/재생). 포커스를 안 받는다.
+  List<Widget> _bgmChip(ColorScheme cs) {
+    final bgm = widget.bgm;
+    if (bgm == null) return const [];
+    final paused = widget.bgmPaused;
+    final (suffix, state) = bgm.missing
+        ? (' · 파일 없음', '파일 없음')
+        : bgm.hold
+        ? (' · 잠시 멈춤', '잠시 멈춤')
+        : paused
+        ? (' · 멈춤', '멈춤')
+        : ('', '재생 중');
+    final tip = bgm.hold
+        ? '동영상·음악 페이지가 끝나면 이어서 재생됩니다'
+        : paused
+        ? '배경 음악 다시 재생'
+        : '배경 음악 멈춤';
+    final text = TextStyle(
+      fontSize: 12,
+      fontWeight: FontWeight.w600,
+      color: cs.onSurfaceVariant,
+    );
+    return [
+      const SizedBox(width: 8),
+      ExcludeFocus(
+        child: Semantics(
+          liveRegion: true,
+          label: '배경 음악 ${bgm.name}, $state',
+          child: Container(
+            padding: EdgeInsets.fromLTRB(10, 2, bgm.missing ? 10 : 2, 2),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: cs.outlineVariant),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ExcludeSemantics(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.music_note_rounded,
+                        size: 15,
+                        color: cs.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 4),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 160),
+                        child: Text(
+                          bgm.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: text,
+                        ),
+                      ),
+                      if (suffix.isNotEmpty)
+                        Text(
+                          suffix,
+                          style: bgm.missing
+                              ? text.copyWith(color: cs.error)
+                              : text,
+                        ),
+                    ],
+                  ),
+                ),
+                if (!bgm.missing)
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(
+                      minWidth: 28,
+                      minHeight: 28,
+                    ),
+                    padding: EdgeInsets.zero,
+                    iconSize: 18,
+                    tooltip: tip,
+                    onPressed: bgm.hold ? null : widget.onToggleBgm,
+                    icon: Icon(
+                      paused || bgm.hold
+                          ? Icons.play_arrow_rounded
+                          : Icons.pause_rounded,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ];
+  }
+
   Widget _searchScopeToggle() {
     return SegmentedButton<SlideSearchScope>(
       segments: const [
@@ -17557,6 +18042,7 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
             style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
           ),
           ..._bibleVersionChip(cs),
+          ..._bgmChip(cs),
           if (widget.insertFlash case final flash?) ...[
             const SizedBox(width: 8),
             ConstrainedBox(
@@ -19563,8 +20049,6 @@ class _MediaPageDialog extends StatefulWidget {
 }
 
 class _MediaPageDialogState extends State<_MediaPageDialog> {
-  static const _audioExtensions = ['mp3', 'm4a', 'aac', 'wav'];
-
   late String _source = widget.initial.source;
   late double _fadeIn = widget.initial.fadeIn;
   late double _fadeOut = widget.initial.fadeOut;

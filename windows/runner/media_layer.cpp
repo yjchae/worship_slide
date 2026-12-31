@@ -56,11 +56,12 @@ struct MediaLayer::Slot {
   ULONGLONG retire_at = 0;
 };
 
-MediaLayer::MediaLayer(HWND parent, std::function<void(const std::wstring&)> on_state)
-    : parent_(parent), on_state_(std::move(on_state)) {}
+MediaLayer::MediaLayer(HWND parent, UINT_PTR timer_id,
+                       std::function<void(const std::wstring&)> on_state)
+    : parent_(parent), timer_id_(timer_id), on_state_(std::move(on_state)) {}
 
 MediaLayer::~MediaLayer() {
-  KillTimer(parent_, kTimerId);
+  KillTimer(parent_, timer_id_);
   if (current_) Close(*current_);
   for (auto& slot : retiring_) Close(*slot);
 }
@@ -230,7 +231,7 @@ void MediaLayer::Retire() {
   slot->retire_at = GetTickCount64() +
                     static_cast<ULONGLONG>(std::max(slot->media.fadeOut, 0.0) * 1000) + 200;
   retiring_.push_back(std::move(slot));
-  SetTimer(parent_, kTimerId, 100, nullptr);
+  SetTimer(parent_, timer_id_, 100, nullptr);
 }
 
 void MediaLayer::OnTimer() {
@@ -242,7 +243,7 @@ void MediaLayer::OnTimer() {
                                    return true;
                                  }),
                   retiring_.end());
-  if (retiring_.empty()) KillTimer(parent_, kTimerId);
+  if (retiring_.empty()) KillTimer(parent_, timer_id_);
 }
 
 void MediaLayer::Run(const std::wstring& script) {

@@ -5,6 +5,7 @@ import '../../bible/domain/bible_text_search.dart';
 import '../../bible/domain/bible_voice_parse.dart' show composeHangul;
 import '../data/font_library.dart';
 import '../domain/export_style.dart';
+import '../domain/group_style.dart';
 import '../domain/slide_media.dart';
 import 'media_player_html.dart';
 import 'page_clock_view.dart';
@@ -57,6 +58,7 @@ class SlidePageData {
     this.media,
     this.mediaGroup,
     this.backdrop,
+    this.bgm,
     this.originalOnly = false,
     this.bibleHeader,
     this.anim,
@@ -90,6 +92,10 @@ class SlidePageData {
   /// 가사 뒤 배경 영상. 페이지 자체 미디어([media])가 있으면 쓰지 않는다.
   /// 발표 창에는 가사 PNG([SlideBackdrop.overlayPath])를 구운 뒤에만 실린다.
   final SlideBackdrop? backdrop;
+
+  /// 그룹 배경 음악(`groupMusicFor`). 발표 창의 음악 레이어가 [media]·[backdrop] 과 따로 튼다.
+  /// 이 페이지에 자체 미디어([media])가 있으면 `hold` 로 잠시 멈췄다가 다음 페이지에서 이어 간다.
+  final GroupMusic? bgm;
 
   /// 원본만 보이기(발표 보기·설교자 화면). 보조·추가 보조 줄은 자리만 차지하고 안 보인다.
   /// 화면에 그릴 때만 쓰고 발표 창 JSON 에는 싣지 않는다.
@@ -134,6 +140,23 @@ class SlidePageData {
           }
         : _sentBackdrop?.toPageJson(style, windows: Platform.isWindows),
     'anim': ?anim,
+    if (bgm != null) 'bgm': bgmJson(bgm!, hold: media != null),
+  };
+
+  /// 발표 창 `bgm` 칸. 네이티브는 key 가 같으면 그대로 두고 `hold` 가 바뀔 때만 `setBlack(hold)` 을 부른다.
+  /// `kind`·`source` 는 Windows 가 음악 폴더를 가상 호스트로 잇는 데 쓴다.
+  static Map<String, dynamic> bgmJson(GroupMusic bgm, {required bool hold}) => {
+    'key': bgm.key,
+    'kind': 'audio',
+    'source': bgm.path,
+    'fade_out': GroupMusic.fadeOut,
+    'hold': hold,
+    'html': mediaPlayerHtml(
+      bgm.media,
+      windows: Platform.isWindows,
+      loop: true,
+      volume: bgm.volume,
+    ),
   };
 
   factory SlidePageData.fromJson(Map<String, dynamic> json) {
@@ -182,6 +205,7 @@ class SlidePageData {
     media: media,
     mediaGroup: mediaGroup,
     backdrop: backdrop,
+    bgm: bgm,
     originalOnly: originalOnly,
     bibleHeader: bibleHeader,
     anim: anim,
