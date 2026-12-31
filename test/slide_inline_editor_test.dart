@@ -70,6 +70,11 @@ void main() {
       tester.widget<EditableText>(fields.at(1)).focusNode.hasFocus,
       isTrue,
     );
+    // 고른 글자 표시는 앱 테마색이 아니라 그 블록 글자색이라 어두운 슬라이드에서도 보인다.
+    expect(
+      tester.widget<EditableText>(fields.at(1)).selectionColor,
+      data.style.englishTextColor.withValues(alpha: 0.4),
+    );
     await tester.enterText(fields.at(1), 'changed');
     await tester.tapAt(const Offset(2, 2)); // 슬라이드 안은 바깥이 아니다
     expect(done, isNull);

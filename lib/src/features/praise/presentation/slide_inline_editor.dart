@@ -159,24 +159,32 @@ class _SlideInlineEditorState extends State<SlideInlineEditor> {
                           SizedBox(
                             height: SlideTextLayout.editGap(data, scale),
                           ),
-                        TextField(
-                          key: _fields[i],
-                          controller: _texts[i],
-                          focusNode: _focus[i],
-                          maxLines: null,
-                          style: styles[n],
-                          strutStyle: StrutStyle.disabled,
-                          textAlign: align,
-                          cursorColor: styles[n].color,
-                          decoration: InputDecoration(
-                            isCollapsed: true,
-                            filled: false,
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                            hintText: '글자를 입력하세요',
-                            hintStyle: styles[n].copyWith(
-                              color: styles[n].color?.withValues(alpha: 0.4),
+                        // 앱 강조색(진한 회색)은 어두운 슬라이드에서 안 보인다 — 배경과 늘 구분되는 글자색을 옅게 깐다.
+                        TextSelectionTheme(
+                          data: TextSelectionThemeData(
+                            selectionColor: styles[n].color?.withValues(
+                              alpha: 0.4,
+                            ),
+                          ),
+                          child: TextField(
+                            key: _fields[i],
+                            controller: _texts[i],
+                            focusNode: _focus[i],
+                            maxLines: null,
+                            style: styles[n],
+                            strutStyle: StrutStyle.disabled,
+                            textAlign: align,
+                            cursorColor: styles[n].color,
+                            decoration: InputDecoration(
+                              isCollapsed: true,
+                              filled: false,
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              hintText: '글자를 입력하세요',
+                              hintStyle: styles[n].copyWith(
+                                color: styles[n].color?.withValues(alpha: 0.4),
+                              ),
                             ),
                           ),
                         ),
