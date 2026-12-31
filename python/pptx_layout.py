@@ -2024,6 +2024,7 @@ def _font_dirs():
         return [Path(p) for p in (
             "/System/Library/Fonts", "/Library/Fonts", str(home / "Library" / "Fonts"),
             *glob("/System/Library/AssetsV2/com_apple_MobileAsset_Font*"),
+            "/Applications/Microsoft PowerPoint.app/Contents/Resources/DFonts",  # ppt_tool.MAC_POWERPOINT_FONTS
         )]
     return [Path("/usr/share/fonts"), Path("/usr/local/share/fonts"), home / ".fonts", home / ".local/share/fonts"]
 

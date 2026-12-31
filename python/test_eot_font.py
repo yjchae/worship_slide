@@ -7,6 +7,7 @@ import os
 import struct
 import sys
 import zipfile
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -40,12 +41,22 @@ def main():
     # 런 렝스: 첫 바이트가 탈출 문자, (탈출, 0) = 탈출 문자 하나, (탈출, n, b) = b 를 n 번
     assert E._run_length_decode(bytes([9, 1, 9, 0, 9, 4, 7, 2])) == bytes([1, 9, 7, 7, 7, 7, 2])
 
+    # glyf 없는 OpenType(CFF) 글꼴도 푼다(예전엔 KeyError 로 건너뛰어 대체 글꼴로 그렸다)
+    tables = {b"CFF ": b"cff!", b"head": bytes(54), b"DSIG": b"sign"}
+    ctf, body = struct.pack(">IHHHH", 0x4F54544F, len(tables), 0, 0, 0), b""
+    for tag, data in tables.items():
+        ctf += struct.pack(">4sIII", tag, 0, 12 + 16 * len(tables) + len(body), len(data))
+        body += data
+    with mock.patch.object(E, "_lzcomp_decompress", return_value=ctf + body):
+        font = E._mtx_to_ttf(bytes([3]) + bytes(9))
+    assert font[:4] == b"OTTO" and b"cff!" in font and b"DSIG" not in font
+
     if len(sys.argv) > 1:
         with zipfile.ZipFile(sys.argv[1]) as archive:
             for name in archive.namelist():
                 if name.startswith("ppt/fonts/") and name.endswith(".fntdata"):
                     ttf = E.eot_to_ttf(archive.read(name))
-                    assert ttf[:4] == b"\0\1\0\0", name
+                    assert ttf[:4] in (b"\0\1\0\0", b"OTTO"), name
                     print(name, "->", len(ttf), "bytes")
     print("ok")
 

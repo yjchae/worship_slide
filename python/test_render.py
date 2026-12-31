@@ -4,6 +4,7 @@
 LibreOffice가 없으면 skip.
 """
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -39,7 +40,30 @@ def check_powerpoint_fails_without_libreoffice():
             assert render_presentation_images(sample) == {"error": "libreoffice_missing"}
 
 
+def check_applescript_timeout_is_remembered():
+    """스크립트 안에서 시간이 넘어도(-1712, 보통 오류로 끝난다) 표시를 남겨 두 번째 굽기가 또 기다리지 않는다."""
+    for stderr, remembered in (("execution error: AppleEvent timed out. (-1712)", True), ("다른 오류 (-1728)", False)):
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = Path(tmp) / "a.pptx"
+            Presentation().save(str(sample))
+            done = subprocess.CompletedProcess([], 1, "", stderr)
+            with (
+                mock.patch.object(sys, "platform", "darwin"),
+                mock.patch.object(ppt_tool, "get_cache_root", return_value=Path(tmp) / "cache" / "x"),
+                mock.patch.object(ppt_tool, "_powerpoint_work_dir", return_value=Path(tmp) / "work"),
+                mock.patch.object(ppt_tool, "_run_child", return_value=done) as run,
+            ):
+                try:
+                    ppt_tool._convert_with_powerpoint(sample, Path(tmp))
+                    raise AssertionError("실패해야 한다")
+                except RuntimeError as error:
+                    assert ("시간 초과" in str(error)) == remembered, error
+                assert ppt_tool._powerpoint_timeout_marker().exists() == remembered
+                assert "TIMEOUT__" not in run.call_args.kwargs["input"]
+
+
 def main():
+    check_applescript_timeout_is_remembered()
     check_powerpoint_fails_without_libreoffice()
 
     if get_libreoffice_executable() is None:

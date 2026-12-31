@@ -413,6 +413,10 @@ def _mtx_to_ttf(data):
         tag, _checksum, offset, length = struct.unpack_from(">4sIII", ctf, 12 + 16 * i)
         tables[tag] = ctf[offset:offset + length]
 
+    if b"CFF " in tables:  # OpenType(CFF) 윤곽(Adobe 고딕 등)은 MTX 가 손대지 않는다 — 표만 다시 묶는다
+        tables.pop(b"DSIG", None)
+        return _build_sfnt(tables)
+
     num_glyphs = struct.unpack_from(">H", tables[b"maxp"], 4)[0]
     glyf_reader = _Reader(tables[b"glyf"])
     glyf, loca = bytearray(), [0]
@@ -442,7 +446,8 @@ def _build_sfnt(tables):
     n = len(tags)
     entry_selector = n.bit_length() - 1
     search_range = 16 << entry_selector
-    header = struct.pack(">IHHHH", 0x00010000, n, search_range, entry_selector, n * 16 - search_range)
+    version = 0x4F54544F if b"CFF " in tables else 0x00010000  # 'OTTO' = CFF
+    header = struct.pack(">IHHHH", version, n, search_range, entry_selector, n * 16 - search_range)
     head = bytearray(tables[b"head"])
     struct.pack_into(">I", head, 8, 0)
     tables[b"head"] = bytes(head)

@@ -348,6 +348,9 @@ def get_libreoffice_executable():
     return None
 
 
+MAC_POWERPOINT_FONTS = "/Applications/Microsoft PowerPoint.app/Contents/Resources/DFonts"
+
+
 @functools.lru_cache(maxsize=None)
 def _libreoffice_env():
     """LibreOffice 를 부를 때 쓸 환경 변수. macOS 에서만 손댄다(그 밖엔 None = 그대로).
@@ -370,6 +373,8 @@ def _libreoffice_env():
         str(Path.home() / "Library" / "Application Support" / "com.example.worshipSlides" / "fonts"),
         # 필요할 때 내려받는 시스템 글꼴
         *glob("/System/Library/AssetsV2/com_apple_MobileAsset_Font*"),
+        # 맑은 고딕·굴림·Calibri 는 PowerPoint 앱 안에만 있다 — 없으면 LibreOffice 가 대체 글꼴로 그린다.
+        MAC_POWERPOINT_FONTS,
     ]
     conf_dir = get_cache_root().parent / "fontconfig"
     conf = conf_dir / "fonts.conf"
@@ -1280,6 +1285,7 @@ def extract_slide_videos(pptx_path, out_dir, page_count, source_dir):
 # 못 읽고 대체 글꼴로 그려서 크기·줄바꿈이 깨진다. PowerPoint 가 깔려 있으면 그걸로 먼저 굽는다.
 POWERPOINT_TIMEOUT_SECONDS = 180  # 작은 파일 기준. 큰 파일은 _powerpoint_timeout 이 늘린다
 POWERPOINT_MAX_TIMEOUT_SECONDS = 900
+POWERPOINT_OPEN_TIMEOUT_SECONDS = 160  # 여는 시간(macOS) — 파일 크기와 상관없다
 _MAC_POWERPOINT = "/Applications/Microsoft PowerPoint.app"
 
 # 인자: 입력 경로, 출력 PDF 경로, 문서 이름. 우리가 연 문서만 닫고, 우리가 띄웠을 때만(남은 문서가
@@ -1292,7 +1298,9 @@ on run argv
 	set wasRunning to application "Microsoft PowerPoint" is running
 	set pres to missing value
 	set failure to ""
-	with timeout of __TIMEOUT__ seconds
+	set failureNumber to -2700
+	-- 여는 시간은 짧게 — '액세스 허용' 창에서 멈추는 곳이라 큰 파일이라고 오래 기다리지 않는다. 저장만 길게.
+	with timeout of __OPEN_TIMEOUT__ seconds
 		tell application "Microsoft PowerPoint"
 			-- 처음 한 번은 작업 폴더 '액세스 허용'을 묻는다. 그 창이 뒤에 숨지 않게 앞으로 띄운다.
 			activate
@@ -1304,15 +1312,23 @@ on run argv
 					if item i of docNames is docName then set pres to presentation i
 				end repeat
 				if pres is missing value then error "presentation not opened"
-				save pres in (POSIX file outPath) as save as PDF
-			on error msg
+				with timeout of __TIMEOUT__ seconds
+					save pres in (POSIX file outPath) as save as PDF
+				end timeout
+			on error msg number n
 				set failure to msg
+				set failureNumber to n
 			end try
-			if pres is not missing value then close pres saving no
-			if not wasRunning and (count of presentations) is 0 then quit
+			-- 멈춘 PowerPoint 는 정리 명령에도 답이 없다. 짧게만 기다리고, 원래 오류를 가리지 않게 한다.
+			try
+				with timeout of 5 seconds
+					if pres is not missing value then close pres saving no
+					if not wasRunning and (count of presentations) is 0 then quit
+				end timeout
+			end try
 		end tell
 	end timeout
-	if failure is not "" then error failure
+	if failure is not "" then error failure number failureNumber
 end run
 """
 
@@ -1409,7 +1425,11 @@ def _convert_with_powerpoint(source_path, output_dir):
         out = work_dir / f"{name}.pdf"
         shutil.copyfile(source_path, doc)
         command = ["osascript", "-", str(doc), str(out), doc.name]
-        script_input = _MAC_POWERPOINT_SCRIPT.replace("__TIMEOUT__", str(timeout - 10))
+        script_input = (
+            _MAC_POWERPOINT_SCRIPT
+            .replace("__OPEN_TIMEOUT__", str(POWERPOINT_OPEN_TIMEOUT_SECONDS))
+            .replace("__TIMEOUT__", str(timeout - 10))
+        )
         flags = 0
     else:
         work_dir = output_dir / "powerpoint"
@@ -1433,6 +1453,9 @@ def _convert_with_powerpoint(source_path, output_dir):
                 timeout=timeout,
                 creationflags=flags,
             )
+            # 스크립트 안의 시간 제한이 먼저 끝나면 osascript 는 보통 오류(-1712)로 나온다 — 이것도 시간 초과다.
+            if result.returncode != 0 and "(-1712)" in (result.stderr or ""):
+                raise subprocess.TimeoutExpired(command, timeout)
         except Cancelled:
             # osascript 는 죽었어도 PowerPoint 는 우리 사본을 연 채 남는다 → 그 문서만 닫는다(기존 규칙).
             # ponytail: Windows 는 앱이 taskkill /T 로 끊어 여기를 못 지난다 — 숨은 사본이 PowerPoint 를 끌 때까지 남을 수 있다.
@@ -1524,7 +1547,8 @@ def _convert_to_pdf(source_path, output_dir, on_powerpoint_failed=None):
 # +1: PPT 안 동영상을 꺼내 둔다(extract_slide_videos) — 예전 폴더엔 동영상이 없다.
 # +1: PowerPoint 가 있으면 PowerPoint 로 굽는다(심은 글꼴) — 두 플랫폼 다.
 # 6: macOS LibreOffice 에 심은 글꼴을 풀어 넘긴다(_embedded_font_dir) — Windows 는 fontconfig 가 없어 그대로.
-RENDER_CACHE_VERSION = 6 if sys.platform == "darwin" else 4
+# 7: macOS LibreOffice 가 PowerPoint 앱 안 글꼴(MAC_POWERPOINT_FONTS)도 쓴다.
+RENDER_CACHE_VERSION = 7 if sys.platform == "darwin" else 4
 
 
 def get_render_cache_key(source_path, expand_animation):
