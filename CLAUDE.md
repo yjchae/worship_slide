@@ -966,6 +966,7 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
 - **외부 PPT 는 PowerPoint 가 있으면 PowerPoint 로 굽는다** (`_convert_to_pdf` → `_convert_with_powerpoint`): 파일에 심은 글꼴
   (`ppt/fonts/*.fntdata`, EOT+MTX 압축)을 LibreOffice 는 못 읽고 대체 글꼴로 그려 크기·줄바꿈이 깨진다. PowerPoint 로 PDF 를 만들고
   원본은 저장하지 않는다(우리가 연 문서만 닫고, 우리가 띄웠고 남은 문서가 없을 때만 끈다). 없거나 실패·시간 초과(180초)면 예전 LibreOffice 경로.
+  시간 제한은 `_powerpoint_timeout`: 180초 + 50장·50MB 를 넘는 만큼 장마다 2초·MB 마다 1초(최대 15분). `layout` 은 굽기 전에 지운 도형이 쓰던 그림·동영상·차트와 숨긴 장의 도형을 사본에서 뺀다(`_drop_unused_parts` — 안 빼면 200MB PPT 를 두 번 연다).
   macOS 는 osascript(stdin 스크립트). PowerPoint 는 샌드박스라 처음 보는 폴더의 파일을 열면 '파일 액세스 부여' 창을 띄운다. 그래서 사본을
   **고정 작업 폴더** `Application Support/worship_slides/powerpoint/` 에 겹치지 않는 이름(`slides_<uuid>`)으로 두고 연다 — 처음 한 번 허용하면
   PowerPoint 가 기억한다(사본·PDF 는 끝나면 지우고 폴더는 남긴다). 허용 창이 뒤에 숨지 않게 열기 전에 PowerPoint 를 `activate` 한다.
