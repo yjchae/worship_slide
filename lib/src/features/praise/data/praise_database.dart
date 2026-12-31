@@ -48,6 +48,7 @@ class PraiseDatabase {
         await ensureSongDisplayTitleColumn(db);
         await ensureSongPartColumn(db);
         await ensureBibleVerseRangeColumn(db);
+        await ensureGroupStylesColumn(db);
       },
     );
     return _database!;
@@ -166,7 +167,8 @@ Future<void> createPraiseSchema(DatabaseExecutor db) async {
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     name       TEXT    NOT NULL,
     created_at INTEGER NOT NULL,
-    uid        TEXT
+    uid        TEXT,
+    group_styles TEXT
   )
 ''');
   await db.execute('''
@@ -643,6 +645,16 @@ Future<void> ensureBibleVerseRangeColumn(DatabaseExecutor db) =>
       'worship_conti_items',
       'bible_verse_range',
       'ALTER TABLE worship_conti_items ADD COLUMN bible_verse_range TEXT',
+    );
+
+/// 콘티 그룹 배경·배경 음악 칸(`worship_contis.group_styles`, JSON `{경로: GroupStyle}`, NULL = 없음).
+/// [ensureItemGroupColumn] 과 같은 방식.
+Future<void> ensureGroupStylesColumn(DatabaseExecutor db) =>
+    _addColumnIfMissing(
+      db,
+      'worship_contis',
+      'group_styles',
+      'ALTER TABLE worship_contis ADD COLUMN group_styles TEXT',
     );
 
 /// 송폼(페이지별 구성 라벨) 칸: 곡 `song_form`(JSON)·`song_form_updated_at`, 콘티 항목 `song_form` 스냅샷.

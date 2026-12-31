@@ -29,8 +29,10 @@ class MediaLayer {
     std::wstring overlay_js;
   };
 
-  // on_state: 지금 레이어의 재생 위치 JSON({"t","d","p"}). 발표 보기 재생바가 받는다.
-  MediaLayer(HWND parent, std::function<void(const std::wstring&)> on_state);
+  // on_state: 지금 레이어의 재생 위치 JSON({"t","d","p"}). 발표 보기 재생바가 받는다(없어도 된다).
+  // timer_id: 옛 레이어를 치우는 부모 창 WM_TIMER id. 레이어가 둘(미디어·배경 음악)이라 서로 달라야 한다.
+  MediaLayer(HWND parent, UINT_PTR timer_id,
+             std::function<void(const std::wstring&)> on_state);
   ~MediaLayer();
   MediaLayer(const MediaLayer&) = delete;
   MediaLayer& operator=(const MediaLayer&) = delete;
@@ -44,7 +46,6 @@ class MediaLayer {
   void OnTimer();
   const std::string& current_key() const;
 
-  static constexpr UINT_PTR kTimerId = 0x4D44;  // 'MD'
 
  private:
   struct Slot;
@@ -56,6 +57,7 @@ class MediaLayer {
   static void Close(Slot& slot);
 
   HWND parent_;
+  UINT_PTR timer_id_;
   std::function<void(const std::wstring&)> on_state_;
   double image_aspect_ = 16.0 / 9.0;
   Microsoft::WRL::ComPtr<ICoreWebView2Environment> env_;

@@ -13,7 +13,14 @@ const kWindowsMediaHost = 'media.worship';
 ///
 /// 페이드는 이 안에서 한다 — 동영상은 투명도(+소리), 음악은 소리만. 소리는 0~1 값을
 /// 제곱해 넣는다(사람 귀는 선형 볼륨을 끝에서 뚝 끊기듯 듣는다).
-String mediaPlayerHtml(SlideMedia media, {required bool windows}) {
+///
+/// [loop] = 끝나면 처음부터(끝나기 전 페이드 없음), [volume] = 0~1 을 페이드 값에 곱한다. 그룹 배경 음악이 쓴다.
+String mediaPlayerHtml(
+  SlideMedia media, {
+  required bool windows,
+  bool loop = false,
+  double volume = 1,
+}) {
   final String? src = switch (media.kind) {
     MediaKind.youtube => null,
     _ when windows =>
@@ -30,6 +37,8 @@ String mediaPlayerHtml(SlideMedia media, {required bool windows}) {
         : 0,
     'fadeIn': media.fadeIn,
     'fadeOut': media.fadeOut,
+    'loop': loop,
+    'volume': volume.isFinite ? volume.clamp(0.0, 1.0) : 1.0,
   }).replaceAll('<', r'\u003c'); // 경로에 </script> 가 있어도 스크립트가 안 끊기게
   return _template.replaceFirst('/*CONFIG*/null', config);
 }
@@ -45,10 +54,10 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent
 <div id="host"></div><div id="msg"></div>
 <script>
 var C=/*CONFIG*/null;
-var el=null, yt=null, level=0, timer=null, paused=false, ending=false, black=false, wantIn=false;
+var el=null, yt=null, level=0, timer=null, paused=false, ending=false, black=false, wantIn=false, off=false;
 
 function vol(v){
-  var g=v*v;
+  var g=v*C.volume; g*=g;
   if(yt&&yt.setVolume) yt.setVolume(Math.round(g*100));
   else if(el&&el.volume!==undefined) el.volume=g;
 }
@@ -88,11 +97,12 @@ function started(){ if(wantIn){ wantIn=false; ramp(1,C.fadeIn); } }
 window.fadeOut=function(){ ramp(0,C.fadeOut,pause); };
 window.toggle=function(){
   if(black) return;
-  if(paused||level<0.01){ ending=false; fadeIn(); } else ramp(0,C.fadeOut,pause);
+  if(paused||level<0.01){ off=false; ending=false; fadeIn(); } else { off=true; ramp(0,C.fadeOut,pause); }
 };
+// 배경 음악(loop)은 손으로 멈춘 채면 동영상 페이지를 지나도 멈춘 그대로 둔다.
 window.setBlack=function(on){
   black=on;
-  if(on) ramp(0,Math.min(C.fadeOut,1),pause); else fadeIn();
+  if(on) ramp(0,Math.min(C.fadeOut,1),pause); else if(!(C.loop&&off)) fadeIn();
 };
 
 // 발표 보기 재생바로 옮긴다. 재생 중이었으면 (끝나기 전 페이드로 줄어들었어도) 다시 올린다.
@@ -122,7 +132,7 @@ setInterval(post,250);
 
 // 끝나기 fadeOut 초 전부터 줄인다. 손으로 멈춘 뒤엔 다시 켤 때까지 건드리지 않는다.
 function watchEnd(now,dur){
-  if(ending||paused||!(dur>0)||C.fadeOut<=0) return;
+  if(C.loop||ending||paused||!(dur>0)||C.fadeOut<=0) return;
   if(now>=dur-C.fadeOut){ ending=true; ramp(0,Math.max(dur-now,0.1)); }
 }
 
@@ -164,6 +174,8 @@ if(C.kind==='youtube'){
 } else {
   el=document.createElement(C.kind==='audio'?'audio':'video');
   el.id='m'; el.preload='auto'; el.playsInline=true; el.volume=0;
+  // el.loop 를 쓰지 않는다 — macOS WebKit 은 WAV 를 한 번 돌고 나면 0초에서 멈춘다(실측).
+  el.onended=function(){ if(C.loop&&!paused){ el.currentTime=0; play(); } };
   el.onerror=function(){ fail('미디어 파일을 열지 못했습니다 (파일이 없거나 지원하지 않는 형식)'); };
   el.ontimeupdate=function(){ watchEnd(el.currentTime,el.duration); };
   el.onplaying=started;
