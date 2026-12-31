@@ -1128,6 +1128,7 @@ def check_big_file(tmp):
     with open(huge, "wb") as f:
         f.truncate(2_000_000_000)  # 빈 구멍 파일
     assert ppt_tool._powerpoint_timeout(huge) == ppt_tool.POWERPOINT_MAX_TIMEOUT_SECONDS
+    assert [ppt_tool._powerpoint_open_timeout(f) for f in (big, huge)] == [60, 160]
     assert "__TIMEOUT__" in ppt_tool._MAC_POWERPOINT_SCRIPT
 
 

@@ -1,4 +1,5 @@
 import concurrent.futures
+import contextlib
 import copy
 import functools
 import hashlib
@@ -415,23 +416,23 @@ def unpack_embedded_font(data):
         return None
 
 
-def _embedded_font_dir(pptx_path, work_dir):
-    """pptx 에 심은 글꼴을 TTF 로 풀어 work_dir/fonts 에 둔다. 없으면 None.
-
-    LibreOffice 는 심은 글꼴(EOT+MTX)을 못 읽어 대체 글꼴로 그린다. 같은 글꼴이라도 PPT 마다 일부 글자만
-    담겼을 수 있어서 이번 변환 전용 폴더에 둔다. 푸는 데 큰 글꼴은 10초 넘게 걸려 푼 결과는 캐시한다.
-    """
+def _embedded_font_files(pptx_path):
+    """pptx 에 심은 글꼴을 TTF 로 푼 캐시 경로들. LibreOffice 는 심은 글꼴(EOT+MTX)을 못 읽어 대체 글꼴로 그린다.
+    푸는 데 큰 글꼴은 10초 넘게 걸려 푼 결과는 캐시한다."""
     try:
         with zipfile.ZipFile(pptx_path) as archive:
             names = [n for n in archive.namelist() if n.startswith("ppt/fonts/") and n.endswith(".fntdata")]
             fonts = [archive.read(n) for n in names]
     except (OSError, zipfile.BadZipFile):
-        return None
+        return []
+    return list(dict.fromkeys(filter(None, map(unpack_embedded_font, fonts))))
+
+
+def _embedded_font_dir(pptx_path, work_dir):
+    """심은 글꼴을 work_dir/fonts 에 둔다(fontconfig 용). 없으면 None.
+    같은 글꼴이라도 PPT 마다 일부 글자만 담겼을 수 있어서 이번 변환 전용 폴더에 둔다."""
     font_dir = work_dir / "fonts"
-    for data in fonts:
-        cached = unpack_embedded_font(data)
-        if cached is None:
-            continue
+    for cached in _embedded_font_files(pptx_path):
         try:
             font_dir.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(cached, font_dir / cached.name)
@@ -440,8 +441,62 @@ def _embedded_font_dir(pptx_path, work_dir):
     return font_dir if font_dir.is_dir() else None
 
 
+_WINDOWS_FONT_PREFIX = "worship_slides embedded "
+
+
+@contextlib.contextmanager
+def _temporary_windows_fonts(paths):
+    """Windows LibreOffice 는 시스템 글꼴 목록(DirectWrite)만 본다 — 변환하는 동안만 사용자 글꼴로 등록하고 되돌린다.
+    레지스트리에 우리 이름표를 달아, 도중에 죽어 남은 것은 다음 변환 때 치운다. 실패해도 변환은 한다.
+    ponytail: 두 변환이 겹치면 남의 등록을 치울 수 있다 — LibreOffice 는 켤 때 글꼴 목록을 읽어 두므로 거의 영향 없다."""
+    if not paths:
+        yield
+        return
+    import ctypes
+    import winreg
+
+    key_path = r"Software\Microsoft\Windows NT\CurrentVersion\Fonts"
+
+    def notify():  # WM_FONTCHANGE 를 모든 창에
+        ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001D, 0, 0, 0x0002, 1000, None)
+
+    def clear():
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path) as key:
+            ours = []
+            for i in range(winreg.QueryInfoKey(key)[1]):
+                name, value, _ = winreg.EnumValue(key, i)
+                if name.startswith(_WINDOWS_FONT_PREFIX):
+                    ours.append((name, value))
+            for name, value in ours:
+                ctypes.windll.gdi32.RemoveFontResourceW(value)
+                winreg.DeleteValue(key, name)
+        return bool(ours)
+
+    def attempt(action):
+        try:
+            return action()
+        except Exception as error:
+            print(json.dumps({"warning": f"심은 글꼴 등록: {error}"}, ensure_ascii=True), file=sys.stderr)
+
+    def register():
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path) as key:
+            for path in paths:
+                name = f"{_WINDOWS_FONT_PREFIX}{Path(path).stem} (TrueType)"
+                winreg.SetValueEx(key, name, 0, winreg.REG_SZ, str(path))
+                ctypes.windll.gdi32.AddFontResourceW(str(path))
+        notify()
+
+    attempt(clear)
+    try:
+        attempt(register)
+        yield
+    finally:
+        if attempt(clear):
+            attempt(notify)
+
+
 def _libreoffice_env_with_fonts(font_dir):
-    """_libreoffice_env 설정에 이번 변환 전용 글꼴 폴더를 더한다. fontconfig 를 못 쓰는 곳(Windows)은 그대로."""
+    """_libreoffice_env 설정에 이번 변환 전용 글꼴 폴더를 더한다. fontconfig 를 안 쓰는 Windows 는 _temporary_windows_fonts."""
     env = _libreoffice_env()
     if env is None or font_dir is None:
         return env
@@ -1285,7 +1340,7 @@ def extract_slide_videos(pptx_path, out_dir, page_count, source_dir):
 # 못 읽고 대체 글꼴로 그려서 크기·줄바꿈이 깨진다. PowerPoint 가 깔려 있으면 그걸로 먼저 굽는다.
 POWERPOINT_TIMEOUT_SECONDS = 180  # 작은 파일 기준. 큰 파일은 _powerpoint_timeout 이 늘린다
 POWERPOINT_MAX_TIMEOUT_SECONDS = 900
-POWERPOINT_OPEN_TIMEOUT_SECONDS = 160  # 여는 시간(macOS) — 파일 크기와 상관없다
+POWERPOINT_OPEN_TIMEOUT_SECONDS = 60  # 여는 시간(macOS). 큰 파일은 _powerpoint_open_timeout 이 늘린다
 _MAC_POWERPOINT = "/Applications/Microsoft PowerPoint.app"
 
 # 인자: 입력 경로, 출력 PDF 경로, 문서 이름. 우리가 연 문서만 닫고, 우리가 띄웠을 때만(남은 문서가
@@ -1299,7 +1354,7 @@ on run argv
 	set pres to missing value
 	set failure to ""
 	set failureNumber to -2700
-	-- 여는 시간은 짧게 — '액세스 허용' 창에서 멈추는 곳이라 큰 파일이라고 오래 기다리지 않는다. 저장만 길게.
+	-- 여는 시간은 짧게 — '액세스 허용' 창에서 멈추는 곳이라 오래 기다려도 소용없다. 저장만 길게.
 	with timeout of __OPEN_TIMEOUT__ seconds
 		tell application "Microsoft PowerPoint"
 			-- 처음 한 번은 작업 폴더 '액세스 허용'을 묻는다. 그 창이 뒤에 숨지 않게 앞으로 띄운다.
@@ -1346,6 +1401,11 @@ def _powerpoint_timeout(path):
         pass  # .ppt — 장 수를 모르니 크기로만
     extra = max(slides - 50, 0) * 2 + max(megabytes - 50, 0)
     return min(int(POWERPOINT_TIMEOUT_SECONDS + extra), POWERPOINT_MAX_TIMEOUT_SECONDS)
+
+
+def _powerpoint_open_timeout(path):
+    """PowerPoint 가 파일을 열기를 기다릴 시간(초): 60초 + 10MB 를 넘는 MB 마다 1초(최대 160초)."""
+    return min(int(POWERPOINT_OPEN_TIMEOUT_SECONDS + max(Path(path).stat().st_size / 1_000_000 - 10, 0)), 160)
 
 
 # 취소했을 때 우리가 연 사본(이름 = argv 1)만 닫는다. PowerPoint 가 꺼져 있으면 띄우지 않는다.
@@ -1427,7 +1487,7 @@ def _convert_with_powerpoint(source_path, output_dir):
         command = ["osascript", "-", str(doc), str(out), doc.name]
         script_input = (
             _MAC_POWERPOINT_SCRIPT
-            .replace("__OPEN_TIMEOUT__", str(POWERPOINT_OPEN_TIMEOUT_SECONDS))
+            .replace("__OPEN_TIMEOUT__", str(_powerpoint_open_timeout(source_path)))
             .replace("__TIMEOUT__", str(timeout - 10))
         )
         flags = 0
@@ -1513,26 +1573,54 @@ def _convert_to_pdf(source_path, output_dir, on_powerpoint_failed=None):
             )
             if on_powerpoint_failed:
                 on_powerpoint_failed()
+    return _convert_with_libreoffice(source_path, output_dir)
 
+
+def _convert_to_pdf_for_layout(source_path, output_dir):
+    """편집 페이지 배경 굽기. 글·표·도형은 앱이 그리므로 macOS 는 '파일 액세스 부여' 창에 막히는 PowerPoint 대신
+    LibreOffice 를 먼저 쓰고, 없거나 실패하면 PowerPoint. Windows 는 그런 창이 없어 PowerPoint 먼저."""
+    if sys.platform != "darwin" or get_libreoffice_executable() is None:
+        return _convert_to_pdf(source_path, output_dir)
+    try:
+        return _convert_with_libreoffice(source_path, output_dir)
+    except Exception as error:
+        if not powerpoint_available():
+            raise
+        print(
+            json.dumps({"warning": f"LibreOffice 로 못 구워 PowerPoint 로 굽습니다: {error}"}, ensure_ascii=True),
+            file=sys.stderr,
+        )
+        return _convert_with_powerpoint(source_path, output_dir)
+
+
+def _convert_with_libreoffice(source_path, output_dir):
+    is_pptx = source_path.suffix.lower() == ".pptx"
     libreoffice = get_libreoffice_executable()
     if libreoffice is None:
         raise LibreOfficeMissing()
 
-    _run_child(
-        [
-            libreoffice,
-            "--headless",
-            "--convert-to",
-            "pdf",
-            "--outdir",
-            str(output_dir),
-            str(source_path),
-        ],
-        check=True,
-        env=_libreoffice_env_with_fonts(
-            _embedded_font_dir(source_path, output_dir / "embedded") if is_pptx else None
-        ),
+    windows = sys.platform == "win32"
+    env = _libreoffice_env_with_fonts(
+        _embedded_font_dir(source_path, output_dir / "embedded") if is_pptx and not windows else None
     )
+    # 전용 프로필: 사용자가 LibreOffice 를 켜 두었으면 그 창이 변환을 대신 맡아 위에서 넘긴 글꼴을 못 본다.
+    profile = get_cache_root().parent / "libreoffice_profile"
+    profile.mkdir(parents=True, exist_ok=True)
+    with _temporary_windows_fonts(_embedded_font_files(source_path) if is_pptx and windows else []):
+        _run_child(
+            [
+                libreoffice,
+                f"-env:UserInstallation={profile.resolve().as_uri()}",
+                "--headless",
+                "--convert-to",
+                "pdf",
+                "--outdir",
+                str(output_dir),
+                str(source_path),
+            ],
+            check=True,
+            env=env,
+        )
 
     converted = sorted(output_dir.glob("*.pdf"))
     if not converted:
@@ -1548,7 +1636,8 @@ def _convert_to_pdf(source_path, output_dir, on_powerpoint_failed=None):
 # +1: PowerPoint 가 있으면 PowerPoint 로 굽는다(심은 글꼴) — 두 플랫폼 다.
 # 6: macOS LibreOffice 에 심은 글꼴을 풀어 넘긴다(_embedded_font_dir) — Windows 는 fontconfig 가 없어 그대로.
 # 7: macOS LibreOffice 가 PowerPoint 앱 안 글꼴(MAC_POWERPOINT_FONTS)도 쓴다.
-RENDER_CACHE_VERSION = 7 if sys.platform == "darwin" else 4
+# Windows 5: LibreOffice 에 심은 글꼴을 넘긴다(_temporary_windows_fonts).
+RENDER_CACHE_VERSION = 7 if sys.platform == "darwin" else 5
 
 
 def get_render_cache_key(source_path, expand_animation):
@@ -1725,7 +1814,7 @@ def layout_presentation(file_path, out_dir):
             if pptx_path is None:
                 raise RuntimeError(f"pptx 로 바꾸지 못했습니다: {source_name}")
         return pptx_layout.layout_presentation(
-            pptx_path, out_dir, _convert_to_pdf, source_name, source_path.parent)
+            pptx_path, out_dir, _convert_to_pdf_for_layout, source_name, source_path.parent)
     except LibreOfficeMissing:
         return {"error": "libreoffice_missing"}
     finally:
