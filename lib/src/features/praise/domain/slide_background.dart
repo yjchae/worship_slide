@@ -92,7 +92,7 @@ class SlideBackground {
 
   bool get isFreePage => pageElements != null;
 
-  /// [old] 의 요소 목록을 옮겨 붙인다. '배경' 버튼으로 색·이미지를 바꿔도 요소가 남게.
+  /// [old] 의 요소 목록을 옮겨 붙인다. ⋯ 메뉴 '배경 바꾸기'로 색·이미지를 바꿔도 요소가 남게.
   SlideBackground withPageElementsOf(SlideBackground? old) =>
       copyWith(pageElements: old?.pageElements);
 

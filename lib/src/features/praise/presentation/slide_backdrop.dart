@@ -269,30 +269,47 @@ function drawClock(g,c,r,bw,bh){
   }
   function box(x,y,w,hh,rad,color){ g.fillStyle=color; round(x,y,w,hh,rad); g.fill(); }
   function faint(draw){ g.save(); g.globalAlpha=0.25; draw(); g.restore(); }
-  if(design!=='plain'&&design!=='panel'&&design!=='cards'&&design!=='bar'){
+  if(['ring','dots','dial','face','minimal'].indexOf(design)>=0){
     var d=Math.min(bw,bh);
     g.translate(c.align==='left'?(d-bw)/2:c.align==='right'?(bw-d)/2:0,0);
-    if(design!=='ring'){ drawDial(g,c,r,d/2,glyph); return; }
-    var t=d*0.07, rad=(d-t)/2;
-    function arc(f){ g.beginPath(); g.arc(0,0,rad,-TAU/4,-TAU/4+TAU*f); g.stroke(); }
-    g.strokeStyle=accent; g.lineWidth=t; g.lineCap='round';
-    faint(function(){ arc(1); });
-    if(r.fraction>0) arc(r.fraction);
-    var tw=chars.reduce(function(a,ch){ return a+c.cells[ch][3]; },0), tk=Math.min(1,d*0.74/tw), tx=-tw/2;
+    if(design==='dots'){
+      g.fillStyle=accent;
+      for(var i=0;i<24;i++){
+        var angle=i*TAU/24;
+        g.beginPath(); g.arc(Math.sin(angle)*d*0.45,-Math.cos(angle)*d*0.45,d*0.025,0,TAU);
+        if(i<r.fraction*24) g.fill(); else faint(function(){ g.fill(); });
+      }
+    }else if(design==='ring'){
+      var t=d*0.07, rad=(d-t)/2;
+      var arc=function(f){ g.beginPath(); g.arc(0,0,rad,-TAU/4,-TAU/4+TAU*f); g.stroke(); };
+      g.strokeStyle=accent; g.lineWidth=t; g.lineCap='round';
+      faint(function(){ arc(1); });
+      if(r.fraction>0) arc(r.fraction);
+    }else{
+      drawDial(g,c,r,d/2,glyph); return;
+    }
+    var tw=chars.reduce(function(a,ch){ return a+c.cells[ch][3]; },0), tk=Math.min(1,d*0.74/tw,d*0.6/h), tx=-tw/2;
     g.scale(tk,tk);
     chars.forEach(function(ch){ glyph(ch,tx,-h/2); tx+=c.cells[ch][3]; });
     return;
   }
-  var cards=design==='cards', padX=design==='panel'?h*0.35:0;
+  var cards=design==='cards', segmented=design==='segments', progress=segmented||design==='bar';
+  var padX=design==='panel'?h*0.35:design==='capsule'?h*0.48:0;
   function advance(ch){ return c.cells[ch][3]+(!cards?0:digit(ch)?h*0.32:h*0.06); }
   var w=chars.reduce(function(a,ch){ return a+advance(ch); },0)+padX*2;
-  var tall={panel:h*1.2,cards:h*1.1,bar:h*1.2}[design]||0, k=Math.min(1,bw/w);
-  if(tall) k=Math.min(k,bh/tall);
+  var tall={panel:h*1.2,cards:h*1.1,bar:h*1.2,capsule:h*1.32,segments:h*1.32}[design]||h;
+  var k=Math.min(1,bw/w,bh/tall);
   g.save();
   g.translate(c.align==='left'?-bw/2:c.align==='right'?bw/2-w*k:-w*k/2,0);
   g.scale(k,k);
   if(design==='panel') box(0,-tall/2,w,tall,h/4,accent);
-  var top=design==='bar'?-tall/2:-h/2, x=padX;
+  if(design==='capsule'){
+    var radius=Math.min(w,tall)/2, inset=h*0.0275;
+    faint(function(){ box(0,-tall/2,w,tall,radius,accent); });
+    g.strokeStyle=accent; g.lineWidth=h*0.055;
+    round(inset,-tall/2+inset,w-2*inset,tall-2*inset,radius-inset); g.stroke();
+  }
+  var top=progress?-tall/2:-h/2, x=padX;
   chars.forEach(function(ch){
     var a=advance(ch), card=cards&&digit(ch);
     if(card) box(x+h*0.04,-tall/2,a-h*0.08,tall,h*0.12,accent);
@@ -301,7 +318,21 @@ function drawClock(g,c,r,bw,bh){
     x+=a;
   });
   g.restore();
-  if(design==='bar'){
+  if(segmented){
+    var step=bw/12, gap=Math.min(h*0.06*k,step*0.25), thick=h*0.14*k, y=tall*k/2-thick;
+    var sw=step-gap, radius=Math.min(thick,sw)/2;
+    for(var j=0;j<12;j++){
+      var sx=-bw/2+j*step+gap/2, amount=Math.max(0,Math.min(1,r.fraction*12-j));
+      if(amount===1){
+        box(sx,y,sw,thick,radius,accent);
+      }else{
+        faint(function(){ box(sx,y,sw,thick,radius,accent); });
+        if(amount>0){
+          g.save(); g.clip(); g.fillStyle=accent; g.fillRect(sx,y,sw*amount,thick); g.restore();
+        }
+      }
+    }
+  }else if(progress){
     var th=h*0.12*k, y=tall*k/2-th;
     faint(function(){ box(-bw/2,y,bw,th,th/2,accent); });
     round(-bw/2,y,bw,th,th/2); g.clip();
@@ -309,7 +340,7 @@ function drawClock(g,c,r,bw,bh){
   }
 }
 function drawDial(g,c,r,R,glyph){
-  var TAU=Math.PI*2, isClock=c.clock==='clock', face=c.design==='face';
+  var TAU=Math.PI*2, isClock=c.clock==='clock', face=c.design==='face', minimal=c.design==='minimal';
   var second=face?'#FF5A4F':c.accent; // PageClockDesign.dial.defaultAccent
   function at(turn,len){ return [Math.sin(turn*TAU)*R*len,-Math.cos(turn*TAU)*R*len]; }
   function line(a,b,width,color){
@@ -323,9 +354,11 @@ function drawDial(g,c,r,R,glyph){
     if(r.fraction<1) g.moveTo(0,0);
     g.arc(0,0,R*0.78,-TAU/4,-TAU/4+TAU*Math.min(1,r.fraction)); g.closePath(); g.fill();
   }
-  g.strokeStyle=c.ink; g.lineWidth=R*0.05;
-  g.beginPath(); g.arc(0,0,R*0.97,0,TAU); g.stroke();
-  for(var i=0;i<12;i++) line(at(i/12,0.88),at(i/12,face?0.87:i%3?0.82:0.76),i%3?0.025:0.045,c.ink);
+  if(!minimal){
+    g.strokeStyle=c.ink; g.lineWidth=R*0.05;
+    g.beginPath(); g.arc(0,0,R*0.97,0,TAU); g.stroke();
+  }
+  for(var i=0;i<12;i+=minimal?3:1) line(at(i/12,0.88),at(i/12,face?0.87:i%3?0.82:0.76),i%3?0.025:0.045,c.ink);
   if(!isClock) return;
   if(face) for(var n=1;n<=12;n++){
     var chars=(''+n).split(''), k=R*0.27/c.height, o=at(n/12,0.67);
@@ -335,8 +368,8 @@ function drawDial(g,c,r,R,glyph){
     g.restore();
   }
   var s=r.day;
-  line([0,0],at(s/43200,0.48),0.08,c.ink);
-  line([0,0],at(Math.floor(s/60)/60,0.7),0.055,c.ink);
+  line([0,0],at(s/43200,0.48),minimal?0.065:0.08,c.ink);
+  line([0,0],at(Math.floor(s/60)/60,0.7),minimal?0.04:0.055,c.ink);
   if(c.seconds) line(at(s/60+0.5,0.15),at(s/60,0.76),0.025,second);
   g.fillStyle=second; g.beginPath(); g.arc(0,0,R*0.06,0,TAU); g.fill();
 }

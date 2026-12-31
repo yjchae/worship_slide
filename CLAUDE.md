@@ -25,6 +25,7 @@ flutter test test/song_search_test.dart  # 찬양 검색(searchSongs) 띄어쓰�
 flutter test test/bible_line_spacing_test.dart # 성경 줄 간격(bible_line_spacing) 저장·미리보기 줄 높이·넘침 + 찬양 낱말 단위 줄바꿈
 flutter test test/song_line_spacing_test.dart # 찬양 줄 간격(song_line_spacing)·언어 간격(song_block_gap): 저장·미리보기 틈·넘침
 flutter test test/bible_panel_layout_test.dart test/bible_display_title_test.dart # 성경 '역본 나란히': 넘침·제목 크기·절 사이 틈·굵기·제목·보조·추가 색·리본 제목 크기·색 칸·보조 색 칸 + 제목(`이사야 19장 1~2절`·시편 `편`·`Isaiah 19:1-2`)·bible_layout/bible_accent_color JSON·PPTX payload 이름표
+flutter test test/bible_verse_range_test.dart # 나눠 담은 성경 제목 = 고른 절 전체: 범위 계산·PPTX 제목·저장 왕복
 flutter test test/bible_voice_parse_test.dart # 성경 음성 검색: 말 → 역본·책·장·절 (한글 수사·범위·이어 말하기·SRGS 문법)
 flutter test test/move_pages_test.dart # 발표 보기 페이지 옮기기·나누기
 flutter test test/conti_text_parse_test.dart # 콘티 한번에 넣기: 콘티 글 → 번호·제목·조·(or 곡) + 곡 찾기
@@ -156,8 +157,8 @@ lib/
       slide_text_layout.dart         -- 가사 상자 글자(원본→보조→추가 보조) + 넘침 측정. 렌더러와 넘침 경고가 같이 쓴다
       lyrics_editor_dialog.dart      -- 가사 수정 창: 페이지 표(좌 원본·가운데 보조·우 추가 보조) / 통째로
       conti_insert_target.dart       -- 콘티 행 위에 찬양·성경 절·콘티 항목(ContiRowDrag)을 끌어 놓을 자리(위 절반 = 앞·아래 절반 = 뒤, 삽입 선) ContiInsertTarget + 순수 판정 dropAfterHalf·insertIndexFor + BibleVerseDrag
-      conti_tree_widgets.dart        -- 콘티 폴더 트리 목록: ContiTreeList(자동 스크롤·맨 끝 놓기 칸)·ContiGroupHeader·ContiDragHandle + EdgeAutoScroll
-      conti_song_row.dart            -- 콘티 목록의 곡 묶음 줄·조각 줄 ContiSongLine(폭 400·240 에서 버튼을 ⋯ 로 접음)·화살표 ContiSongArrow·'섞임' 칩
+      conti_tree_widgets.dart        -- 콘티 폴더 트리 목록: ContiTreeList(자동 스크롤·맨 끝 놓기 칸)·ContiGroupHeader·ContiRowDraggable + EdgeAutoScroll
+      conti_song_row.dart            -- 콘티 목록의 곡 묶음 줄·조각 줄 ContiSongLine(폭 240 미만이면 배지·칩을 줄임)·모든 콘티 줄의 ⋯ 버튼 ContiMenuButton·화살표 ContiSongArrow·'섞임' 칩·항목 줄 첫 줄 ContiHeadLine(제목을 줄이다 120px 보다 좁아지면 뒤 칩을 다음 줄로)
       conti_group_widgets.dart       -- 그룹 이름 입력창 showGroupNameDialog
       conti_text_import_dialog.dart  -- 콘티 한번에 넣기: 콘티 글 붙여 넣기 → 줄마다 찾은 곡 확인(같은 제목 여럿이면 고르기) → 콘티 끝에 담기
       lyrics_page_grid.dart          -- 페이지 표 순수 모델(나누기·밀기·당기기·합치기) + 가사 페이지 형식 함수
@@ -446,6 +447,9 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
   절 사이 틈 = 그 블록 글자 크기 × 0.4(둘째 절부터·번호 있는 줄만, PPTX `spcBef`). 굵기: 제목·본문·절 번호는 보통(w400), 역본 이름표만 굵게(미리보기·발표 w600, PPTX bold).
   리본 성경 탭: '레이아웃' 묶음 = 모양·강조색(panel 일 때만). 제목 크기·색은 따로 칸을 두지 않고 **'제목' 묶음의 크기 칸·색 칸 하나씩**이 panel 이면 `biblePanelTitleFontSize`(16~120)·`effectiveBiblePanelTitleColor`(바꾸면 `biblePanelTitleTextColor`)를, classic 이면 `bibleTitleFontSize`(8~28)·`bibleTitleTextColor` 를 보이고 바꾼다(panel 제목은 표시 스위치와 무관하게 늘 보여 두 칸은 안 잠근다. 한 번 바꾼 panel 제목 색을 '본문 색 따르기'로 되돌리는 칸은 없다). 본문 '색상' 줄의 보조·추가 칸도 같은 방식 — panel 이면 `effectiveBiblePanelSub/ExtraColor` 를 보이고 `biblePanelSub/ExtraTextColor` 를 바꾸며, classic 이면 찬양 공통 `englishTextColor`·`extraTextColor`(칸을 새로 만들지 않는다). panel 에서 '제목' 묶음의 나머지(표시·위치·미세 조정)와 본문 위치·정렬은 흐리게 잠근다(한 번만 흐림, 안내 '역본 나란히에서는 제목 크기·색만 바꿀 수 있습니다.').
 - **발표 보기 성경 본문 역본 바꾸기** (기획 `planning/conti-tree-dnd-version/`, A 단계): 현재 슬라이드가 성경 페이지(자동 여백 제외)일 때만 머리줄 '역본 ○○ ▾' 칩이 나온다. 고르면 `_changeBibleVersion` 이 그 항목의 참조 앞 역본·본문을 새 역본 같은 장으로 다시 만들고(`switchBibleVersion`, `bible_text_search.dart` 순수 함수 — 그 역본에 없는 절은 참조에서 빼고 알림, 하나도 없으면 안 바꿈), 보조·추가 칸은 **전역** `bibleSubVersion`/`bibleExtraVersion` 기준으로 다시 읽는다(새 주 역본과 같으면 비고, 되돌리면 다시 찬다). uid·배경·메모·그룹·위치는 그대로, 보던 슬라이드는 슬라이드 키로 다시 찾고 `_sendCurrentSlide` 로 관객 화면에 반영. 66권이 아닌 역본은 메뉴에서 비활성(`_bibleBookCounts`). 손으로 고친 본문은 구별할 수 없어 확인창 대신 스낵바 '되돌리기'·⌘/Ctrl+Z 로 돌린다 — `_moveUndo`/`_undoSeq` 스택을 같이 써서(직전 1회, 그 사이 콘티가 바뀌었으면 되돌리지 않고 알림) 엉뚱한 삭제·옮기기가 먼저 돌아가지 않는다. 항목 스냅샷이 바뀔 뿐이라 저장·`.wsconti`·PPTX 는 그대로. 읽는 사이 항목이 고쳐졌으면 덮지 않는다. `test/bible_version_switch_test.dart`
+- **나눠 담은 성경 제목 = 고른 절 전체**: 한 번에 고른 절을 여러 페이지로 나눠 담으면(검색 담기·끌기·음성, `_bibleItemsFor`) 모든 페이지 제목이 `창세기 1:1-10` 처럼 전체를 보인다.
+  `BibleStagingItem.verseRange`(`1-10`, 같은 책·장끼리 `bibleVerseRange`, 한 페이지면 '')를 따로 두고 `slideTitle` 이 참조의 절 자리만 바꿔 만든다 — `reference` 는 늘 그 페이지 절이라 역본 바꾸기·콘티 목록은 그대로다.
+  발표·미리보기·panel 제목·PPTX·OBS·싱어는 `slideTitle`. DB `worship_conti_items.bible_verse_range`(스키마 20 그대로, `ensureBibleVerseRangeColumn`). 옛 콘티는 예전 제목 그대로. 성경 항목을 고칠 때는 `copyWith` 를 쓴다(범위 유지). `test/bible_verse_range_test.dart`
 - **성경 음성 검색** (기획 `planning/bible-voice-search/plan.md`): 발표 보기 툴바의 말하는 사람 아이콘. 켜 두면 계속 듣고
   "다니엘 3장 1절에서 10절"·"시편 107편 5절"·"17절"(앞 책·장 이어 말하기)을 들으면 그 구절 페이지를 **현재 페이지 바로 뒤**에 넣는다
   (붙여 넣기와 같은 `_insertItemsAfterSlide`, 관객 화면은 그대로 — 상태 줄 '바로 띄우기'·'되돌리기'). 발표 보기 탭을 떠나면 끈다.
@@ -508,7 +512,9 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
   - **폴더 트리 (편집 탭 콘티 목록, 기획 `planning/conti-tree-dnd-version/` C 단계)**: 데이터는 평면 목록 + `_itemGroups` 그대로(DB·`.wsconti`·스키마 20 불변)이고 화면만 트리다.
     불변식 = 한 그룹의 항목은 목록에서 이어진다 — 끌어 넣기·빼기·그룹째 이동은 목록을 실제로 재배치한다. 중첩 없음(1단계). 순수 함수는 `domain/conti_tree.dart`
     (`contiRows` 행 계산, `resolveDrop` 놓을 자리, `moveItemTo`·`moveGroupTo`·`groupStepIndex`·`createGroupWith`·`ungroup`·`renameGroup`·`uniqueGroupName`·`validGroupAt`), 목록 위젯은 `conti_tree_widgets.dart`
-    (`ContiTreeList` = 스크롤 + 가장자리 자동 스크롤 + 목록 아래 빈 자리 '맨 끝에 놓기', `ContiGroupHeader`, `ContiDragHandle`, `EdgeAutoScroll`) — `ReorderableListView` 는 걷어 냈다.
+    (`ContiTreeList` = 스크롤 + 가장자리 자동 스크롤 + 목록 아래 빈 자리 '맨 끝에 놓기', `ContiGroupHeader`, `ContiRowDraggable`, `EdgeAutoScroll`) — `ReorderableListView` 는 걷어 냈다.
+    - 끌기: 행 전체(`ContiRowDraggable`, 마우스·펜, 6px 넘게 움직여야 끌기 — 살짝 흔들린 클릭은 고르기). 손잡이 아이콘은 없고, 손가락은 목록 스크롤이라 못 끈다(사용자 결정).
+    - 항목별 수정·헌금송·배경·제거는 줄 오른쪽 끝 ⋯ 메뉴 하나(`ContiMenuButton`, 항목은 `_itemMenu`)에 있다. 줄에 버튼을 따로 두지 않는다.
     - 행: 그룹 머리줄(▸/▾·폴더 아이콘·이름·항목 수 배지·⋯ 메뉴) + 소속 항목은 들여쓰고 세로 가이드선. 그룹 밖 항목은 그대로. 번호는 접어도 전체 번호를 유지한다.
     - 그룹 식별 = (이름, 구간 시작 uid)(`groupKey`, `ContiGroupRun.startUid`). 옛 콘티에서 떨어진 같은 이름은 별개 그룹이고 이름 바꾸기·풀기·삭제도 그 구간만 건드린다. 만들기·이름 바꾸기는 이미 있는 이름이면 거절한다.
       뒤에 붙이기(`_appendConti`)는 이미 있는 이름과 겹치는 붙은 그룹에 ' (2)' 를 달아 한 그룹으로 합쳐지지 않게 한다.
@@ -519,7 +525,7 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
     - 이동·그룹 연산은 `_trackedEdit` 한 곳을 지난다: 보던 슬라이드를 키로 다시 찾고(발표 중 관객 화면 유지), `_moveUndo`/`_undoSeq` 에 올려 ⌘/Ctrl+Z·스낵바 '되돌리기'가 되돌린다(`_VoiceUndo` 가 `emptyGroups` 도 담는다). 옮기기는 `_mediaGroups` 를 잃지 않고 '여백 없음' 은 예전 순서 바꾸기와 같은 규칙(`moveBlock`).
       발표 중 그룹과 항목을 삭제해 보던 슬라이드가 사라지면 가까운 슬라이드로 간다. `test/conti_tree_test.dart`(순수 함수·불변식 무작위·목록 위젯 제스처), `test/conti_tree_page_test.dart`(실제 페이지)
   **썸네일 클릭 체계**: 원클릭 = 고르기(약 0.3초 뒤 확정 — 더블클릭과 가르려고), 더블클릭 = 고르기 해제 + 그 페이지로 이동, 빈 곳 클릭 = 해제. **우클릭 = 메뉴**(`_showThumbMenu`: 편집 / 이 다음에 붙여 넣기 / 이 다음에 새 페이지 추가… / 삭제 — 고른 페이지와 상관없이 우클릭한 그 페이지에만. hover 수정·삭제 버튼은 실수로 지우는 일이 많아 없앴다). 새 페이지는 툴바와 달리 항목 뒤가 아니라 그 페이지 바로 뒤(`_addPageAfterSlide`, 곡 중간이면 붙여 넣기처럼 나눈다). 선택 체크 배지는 좌상단
-  **편집 탭 콘티 목록 다중 선택**: 클릭 = 하나(미리보기), Shift+클릭 = 앵커(마지막으로 클릭한 항목)~클릭 범위, ⌘/Ctrl+클릭 = 하나씩 더하기·빼기(Shift+⌘/Ctrl = 기존에 범위 더하기). 순수 함수 `applyContiSelect`(`conti_tree.dart`). 범위·선택은 **보이는 항목만** — 그룹 머리줄·접힌 그룹 안 항목은 안 들고(접힌 그룹을 가로지르는 범위는 건너뛴다), 앵커가 안 보이면 그 항목 하나. 상태는 `_stagingSelected`+`_stagingAnchor`이고 미리보기 항목이 그 안에 있을 때만 유효하다(다른 경로로 미리보기가 바뀌면 미리보기 하나로 돌아감, `_selectedUids`). 고른 항목은 끌면 한 덩어리로 이동(`ContiRowDrag.uids`·`moveItemsTo`: 목록 순서 유지, 이어진 것끼리는 '여백 없음' 표시까지 한 블록으로, 그룹 안·밖 포함), 편집 탭에서 Delete/Backspace = 확인 후 일괄 삭제(`_handleContiDeleteKey`, 입력칸 포커스면 글자로), '그룹 만들기' = 고른 전부 넣기(`createGroupWithItems`, 가장 앞 항목 자리). 이동·삭제는 `_trackedEdit` 되돌리기. 행의 X 버튼은 그 줄 하나만(곡 묶음 줄이면 조각 전부) 확인 없이 지우고 되돌리기가 된다. `test/conti_multi_select_test.dart`
+  **편집 탭 콘티 목록 다중 선택**: 클릭 = 하나(미리보기), Shift+클릭 = 앵커(마지막으로 클릭한 항목)~클릭 범위, ⌘/Ctrl+클릭 = 하나씩 더하기·빼기(Shift+⌘/Ctrl = 기존에 범위 더하기). 순수 함수 `applyContiSelect`(`conti_tree.dart`). 범위·선택은 **보이는 항목만** — 그룹 머리줄·접힌 그룹 안 항목은 안 들고(접힌 그룹을 가로지르는 범위는 건너뛴다), 앵커가 안 보이면 그 항목 하나. 상태는 `_stagingSelected`+`_stagingAnchor`이고 미리보기 항목이 그 안에 있을 때만 유효하다(다른 경로로 미리보기가 바뀌면 미리보기 하나로 돌아감, `_selectedUids`). 고른 항목은 끌면 한 덩어리로 이동(`ContiRowDrag.uids`·`moveItemsTo`: 목록 순서 유지, 이어진 것끼리는 '여백 없음' 표시까지 한 블록으로, 그룹 안·밖 포함), 편집 탭에서 Delete/Backspace = 확인 후 일괄 삭제(`_handleContiDeleteKey`, 입력칸 포커스면 글자로), '그룹 만들기' = 고른 전부 넣기(`createGroupWithItems`, 가장 앞 항목 자리). 이동·삭제는 `_trackedEdit` 되돌리기. 행 ⋯ 메뉴의 '제거'는 여러 개를 골랐어도 그 줄 하나만(곡 묶음 줄이면 조각 전부) 확인 없이 지우고 되돌리기가 된다. `test/conti_multi_select_test.dart`
 - **곡 묶음 (나뉜 곡을 한 곡으로 보기)**: 곡 중간을 고치면 콘티 항목은 여전히 조각으로 나뉘지만 `_songParts`(uid → 묶음 번호)로 묶어 목록엔 한 줄로 보인다. 슬라이드·관객 화면·PPTX 는 묶음을 모른다(장 수·여백·순서 그대로).
   묶음 = **이어져 있고 번호와 그룹 경로가 같은 항목 2개 이상**. 번호 맵을 직접 보지 말고 늘 `songRuns`·`songPartBetween`(`conti_tree.dart`)을 거친다 — 하나만 남거나 떨어지면 저절로 평범한 항목이 된다.
   저장 칸 `worship_conti_items.song_part`(스키마 20 그대로, `ensureSongPartColumn`, NULL = 없음). 옛 앱·옛 콘티는 조각으로 보인다.
@@ -651,9 +657,9 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
   헌금송을 전혀 모르고, 가사는 평소처럼 그 위에 그려진다.
   - 기본 디자인(배경·은행·계좌·색·크기)은 `OfferingDesign` → `offering_design.json`.
     디자인 리본 '공통' 탭의 헌금송 묶음("헌금송 디자인 등록")에서 고친다
-  - 콘티 항목(찬양·빈 페이지)의 헌금송 버튼 → `OfferingDialog`. **띠 높낮이(`bandCenterY`, 인치)는
+  - 콘티 항목(찬양·빈 페이지) ⋯ 메뉴의 '헌금송으로 표시' → `OfferingDialog`. **띠 높낮이(`bandCenterY`, 인치)는
     곡마다 다르다** — 가사가 긴 곡은 띠를 위/아래로 비킨다. 항목 다이얼로그에는 높낮이·가사 위치만
-    있고 배경·계좌·글자·라인은 리본 '공통' 탭에서만 고친다(공통 설정). 아직 등록 전이면 항목 버튼이
+    있고 배경·계좌·글자·라인은 리본 '공통' 탭에서만 고친다(공통 설정). 아직 등록 전이면 항목 메뉴가
     등록 다이얼로그부터 연다
   - 미리보기와 PNG 굽기가 같은 `OfferingOverlayPainter` 를 쓴다. 미리보기에서 맞춘 위치가 곧 실제 위치
   - `SlideBackground.offering` 에 구운 디자인(높낮이 포함)을 함께 저장한다(DB `background` JSON 한 칸,
@@ -698,7 +704,7 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
   - 확대·포인터는 미디어 레이어를 따라가지 않는다(레이어 아래에 그려진다 — 배경 영상 레이어만 예외). PPTX 내보내기는 미디어 페이지를 빈/문구 페이지로 낸다
   - MuPDF 는 경고를 stdout 에 찍어 결과 JSON 을 깨뜨린다(동영상 PPT 의 PDF 'Screen annotations') — render 에서 끈다
 - **설교 제목 페이지** (기존 데이터만): '새 페이지 추가' 메뉴에서는 뺐다(기획 `.claude-office/work/20261103-0941-unified-page-editor/`) —
-  새 설교 제목은 슬라이드 편집 페이지(글 상자 여러 개)로 만든다. 이미 있는 설교 페이지·`.wsconti` 는 변환하지 않고 아래처럼 보이고 '배경'·연필로 고친다.
+  새 설교 제목은 슬라이드 편집 페이지(글 상자 여러 개)로 만든다. 이미 있는 설교 페이지·`.wsconti` 는 변환하지 않고 아래처럼 보이고 콘티 줄 ⋯ 메뉴의 '설교 제목 디자인 수정'·'내용 수정'으로 고친다.
   설교 제목 페이지 = 문구가 든 `BlankStagingItem` + 항목별 배경 오버라이드. `SlideBackground` 에 `fontFamily`·`fontSize`·`textColor`·`isSermon`
   (JSON `font_family`·`font_size`·`text_color`·`sermon`)을 얹었고 `withBackground()`·`_style_for_item` 이 가사 키만 덮어쓴다 —
   DB 스키마는 그대로다. **주제 = 본문(`mainText`), 부제(예: 말씀 구절) = 보조 줄(`englishText`)**. 부제 크기·색은
@@ -706,7 +712,7 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
   `english_font_size` 는 렌더러 네 곳이 읽는 새 키로, 없으면 예전처럼 본문의 0.8 배(`ExportStyle.effectiveEnglishFontSize`).
   설교 페이지는 디자인의 보조 언어 스위치를 꺼도 부제가 보인다(`withBackground`·`_style_for_item` 이 `include_english_lyrics` 를 켠다).
   마지막 디자인은 `sermon_design.json`(`SermonDesignStore`)에 남아 다음 설교 페이지의 시작값이 된다.
-  설교 페이지의 '배경' 버튼은 `_SermonPageDialog` 를 열고(일반 빈 페이지로 되돌리기 포함), 헌금송 버튼은 숨긴다.
+  설교 페이지의 ⋯ 메뉴 '설교 제목 디자인 수정'은 `_SermonPageDialog` 를 열고(일반 빈 페이지로 되돌리기 포함), 헌금송 메뉴는 숨긴다.
   PPTX 는 문구가 든 빈 페이지를 한 장의 가사 슬라이드로 그린다(예전엔 빈 페이지 문구가 PPTX 에서 빠졌다)
 - **슬라이드 편집 페이지** (기획 `.claude-office/work/20261102-1953-page-image-title/01-기획서.md`): 그림(파일·클립보드)·글 상자를 원하는 만큼 한 페이지에 놓는다.
   '새 페이지 추가'(편집 탭 콘티 머리줄·발표 보기 툴바, 메뉴 = 빈 / 슬라이드 편집 / 동영상 / 음악 / 유튜브)의 '슬라이드 편집 페이지', 콘티 목록 태그 '편집'.
@@ -715,7 +721,7 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
   **요소 목록을 저장하고 화면에는 1920x1080 PNG 한 장으로 구워** 기존 PPT 이미지 길로 보낸다 — 렌더러 네 곳(미리보기·macOS·Windows·PPTX)·싱어·확대·포인터는 이 페이지를 모른다.
   - 요소 `PageElement`(`domain/page_element.dart`, sealed: `PageImageElement(path)` / `PageTextElement(text, fontSize(540pt 기준), color, bold, align, fontFamily)`),
     `rect` 0~1(`clampRect` = 읽기·저장은 아주 작은 w·h 도 그대로(PPT 의 얇은 선·작은 칸), 최대 2, 슬라이드 안 5% 이상. 편집 창에서 크기를 조절할 때만 2% 하한), 뒤 요소가 위. 저장은 항목 배경 JSON `page_elements`(`SlideBackground.pageElements`, 마이그레이션 없음),
-    판별 `isFreePage`. '배경' 버튼으로 색을 바꿔도 `withPageElementsOf` 로 요소를 옮겨 붙이고 다시 굽는다. 틀린 요소는 읽을 때 버린다.
+    판별 `isFreePage`. ⋯ 메뉴 '배경 바꾸기'로 색을 바꿔도 `withPageElementsOf` 로 요소를 옮겨 붙이고 다시 굽는다. 틀린 요소는 읽을 때 버린다.
     글 상자는 `valign`(top|middle|bottom, 기본 top 이면 JSON 에 안 쓴다 — 옛 페이지 JSON·굽기 캐시 키 그대로).
     **이 판이 모르는 `type`(글자)은 `PageUnknownElement` 로 JSON 그대로 보존**한다 — 캔버스·굽기에 안 그리고 고를 수 없지만 저장·`.wsconti`·틀에 그대로 돌아간다(새 판이 만든 도형이 이 판에서 고쳐도 사라지지 않게. 이 판 이전 앱은 여전히 버린다)
   - **캔버스 안 글 편집 + 리본** (기획 `planning/ppt-style-editor/`, 1단계): 글은 오른쪽 패널이 아니라 **캔버스 위 그 상자 자리**에서 고친다. `PageCanvas(editingId:, editor:)` 가 그 요소의 글 대신 `PageTextEditor`(flutter_quill)를 같은 `Positioned`/`OverflowBox` 자리에 끼운다(굽기는 둘 다 null).
@@ -748,7 +754,7 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
     행·열 넣기/삭제·칸 합치기/나누기·고른 칸 테두리는 순수 함수 `page_table_ops.dart`(열 = 표를 뒤집어 행 함수, 테두리는 칸 변마다 풀었다가 다시 합침), 버튼은 오른쪽 속성 패널. 고른 행·열 수만큼 넣고, 넘치면 왼쪽·위로 당긴 뒤 줄인다. 칸 300개까지(`maxTableCells`), 모든 행·열을 지우면 표 삭제
     새 표 = 리본 '표 ▾' 격자(10행×8열까지, `_TableMenuButton` → `newTable`: 흰 칸·검정 24pt·회색 1pt 테두리) → 첫 칸 편집. v1.2.51 이하 앱은 표를 보존하지만 안 그린다(다시 편집해 완료하면 화면에서 빠짐)
   - **시계·타이머** (리본 '시계 ▾'): `PageClockElement`(type `clock`, `clock`: clock|countdown|until|countup + `seconds`·`hour12`·`duration`(초)·`target`(분)·`design`·`accent` + 글꼴·크기·색·굵게·정렬). 한 페이지에 몇 개든 넣는다(`newClock` 이 마지막 시계의 모양을 이어받아 비켜 놓는다).
-    디자인 `PageClockDesign` 7종: 글자만·둥근 판·숫자 카드·진행 막대·원형 링·원판 `dial`(시계 = 바늘 시계, 타이머 = 남은 만큼 찬 판)·숫자판 `face`(1~12 가 있는 바늘 시계, 시계만 — 타이머로 바꾸면 `dial`). 메뉴 '아날로그 시계' = 시계 + `face`(`PageClockSpec.isAnalog`). 꾸밈 색 `accent` 는 디자인을 바꾸면 그 디자인 기본색으로. 모르는 종류는 `PageUnknownElement` 로 보존, 모르는 디자인은 글자만.
+    디자인 `PageClockDesign` 11종: 글자만·둥근 판·숫자 카드·진행 막대·원형 링·원판 `dial`(시계 = 바늘 시계, 타이머 = 남은 만큼 찬 판)·숫자판 `face`·테두리 캡슐 `capsule`·분할 막대 `segments`·점선 링 `dots`·미니멀 바늘 `minimal`. `face`·`minimal`은 시계 전용(타이머로 바꾸면 `dial`). 메뉴 '아날로그 시계' = 시계 + `face`. 견본은 고정된 샘플 시각·진행률로 비교하고, 카운트다운은 1·3·5·10분을 바로 고를 수 있다. 꾸밈 색 `accent`는 디자인을 바꾸거나 ‘기본색으로’를 누르면 디자인 기본색으로 돌아간다. 모르는 종류는 `PageUnknownElement` 로 보존, 모르는 디자인은 글자만.
     **PNG 에 굽지 않는다**(`bakedElements`) — 앱 화면은 `PageClockLayer`, 발표 창은 배경 영상과 같은 미디어 레이어(`SlideBackdrop(videoPath: null)`, key `clock`) 위 canvas 에 JS 로 그린다. 글자는 Dart 가 구운 글자 그림(`ov_c_<해시>.png`)이라 발표 창에 글꼴이 없어도 같다.
     글·모양 규칙이 두 군데다: `PageClockSpec.read`·`PageClockGlyphs.paint`(Dart) = `reading`·`drawClock`(`slide_backdrop.dart` JS). 하나를 고치면 둘 다 고치고 CLOCK_LAYER_OUT 으로 비교한다.
     타이머(countdown·countup)는 그 페이지가 관객 화면에 처음 나갈 때 시작하고 다른 페이지에 갔다 와도 이어서 흐른다(`_pageTimers`, 발표 시작·종료 때 비움). 발표 보기 `PageTimerBar` 에서 타이머마다 멈춤·계속·처음부터.
@@ -833,7 +839,7 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
 - **외부 PPT 수정 (원본 열어 수정)**: 앱 안에 PPT 편집기를 만들지 않고, 원본 파일을 OS 기본 프로그램
   (PowerPoint 등, macOS `open` / Windows 네이티브 `openFile` = `ShellExecuteW`)으로 열어 고치게 한다.
   Windows 에서 `explorer <경로>` 는 경로의 쉼표를 구분자로 읽고, `cmd /c start` 는 Dart 인자 따옴표 규칙
-  (공백이 있을 때만 감싼다)과 어긋나서 네이티브로 뺐다. macOS 는 `open` 의 종료 코드로 실패를 가린다. 콘티 항목의 연필 메뉴
+  (공백이 있을 때만 감싼다)과 어긋나서 네이티브로 뺐다. macOS 는 `open` 의 종료 코드로 실패를 가린다. 콘티 항목의 ⋯ 메뉴
   '원본 열어 수정' / '원본에서 다시 불러오기'.
   - `ImageStagingItem.sourcePath` 에 구운 원본 경로를 담는다(DB `worship_conti_items.image_source_path`,
     version 15). **원본의 일부 페이지만 담은 항목(나누기·복사)은 null** — 다시 구우면 전 페이지가 들어와

@@ -9,8 +9,11 @@ import 'package:sqflite_common/sqflite_logger.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:worship_slides/src/features/praise/domain/chord_lyrics.dart';
 import 'package:worship_slides/src/features/praise/domain/conti_tree.dart';
+import 'package:worship_slides/src/features/praise/domain/offering_design.dart';
+import 'package:worship_slides/src/features/praise/domain/page_element.dart';
 import 'package:worship_slides/src/features/praise/domain/praise_song.dart';
 import 'package:worship_slides/src/features/praise/domain/slide_background.dart';
+import 'package:worship_slides/src/features/praise/domain/slide_media.dart';
 import 'package:worship_slides/src/features/praise/domain/staging_item.dart';
 import 'package:worship_slides/src/features/praise/presentation/conti_insert_target.dart';
 import 'package:worship_slides/src/features/praise/presentation/conti_song_row.dart';
@@ -184,6 +187,21 @@ void main() {
     await settle(t);
   }
 
+  Finder menuItems() =>
+      find.byWidgetPredicate((w) => w is PopupMenuItem<VoidCallback>);
+  List<String> menuLabels(WidgetTester t) => [
+    for (final m in t.widgetList<PopupMenuItem<VoidCallback>>(menuItems()))
+      (m.child! as Text).data!,
+  ];
+
+  /// 줄의 ⋯([menu])를 열고 [label] 을 고른다.
+  Future<void> pick(WidgetTester t, Finder menu, String label) async {
+    await t.tap(menu);
+    await settle(t);
+    await t.tap(find.descendant(of: menuItems(), matching: find.text(label)));
+    await settle(t);
+  }
+
   testWidgets('붙여 넣기: 곡 중간 = 그 곡, 끝에 다른 곡 = 별개, 후렴 = 그 곡, 곡 전체 = 두 줄', (
     t,
   ) async {
@@ -315,13 +333,12 @@ void main() {
     await close(t);
   });
 
-  testWidgets('X·Delete 는 곡 전체, ⌘Z 한 번에 돌아온다. 조각 X 는 그 조각만', (t) async {
+  testWidgets('메뉴 제거·Delete 는 곡 전체, ⌘Z 한 번에 돌아온다. 조각 메뉴는 그 조각만', (t) async {
     await open(t, [a, b]);
     await paste(t, ['b2'], 'a2');
     final full = lines(t);
     final deck = slides(t);
-    await t.tap(find.byTooltip('곡 전체 제거'));
-    await settle(t);
+    await pick(t, find.byTooltip('곡 메뉴'), '곡 전체 제거');
     expect(lines(t), ['b1,b2,b3']);
     await undo(t);
     expect(lines(t), full);
@@ -343,7 +360,15 @@ void main() {
 
     await t.tap(find.byTooltip('조각 3개 펼치기'));
     await settle(t);
-    await t.tap(find.byTooltip('이 조각만 제거').at(1));
+    await t.tap(find.byTooltip('조각 메뉴').at(1));
+    await settle(t);
+    expect(menuLabels(t), [
+      '이 조각 내용 수정',
+      '이 조각만 헌금송으로 표시',
+      '이 조각만 배경 바꾸기',
+      '이 조각만 제거',
+    ]);
+    await t.tap(find.text('이 조각만 제거'));
     await settle(t);
     expect(lines(t), ['{a1,a2 a3,a4}', 'b1,b2,b3']);
     await undo(t);
@@ -459,15 +484,13 @@ void main() {
 
     await t.tap(find.byTooltip('곡 메뉴'));
     await settle(t);
-    expect(
-      [
-        for (final m in t.widgetList<PopupMenuItem<VoidCallback>>(
-          find.byWidgetPredicate((w) => w is PopupMenuItem<VoidCallback>),
-        ))
-          (m.child! as Text).data,
-      ],
-      ['조각 펼치기', '헌금송으로 표시', '곡 전체 배경 바꾸기', '묶음 풀기', '곡 전체 제거'],
-    );
+    expect(menuLabels(t), [
+      '조각 펼치기',
+      '헌금송으로 표시',
+      '곡 전체 배경 바꾸기',
+      '묶음 풀기',
+      '곡 전체 제거',
+    ]);
     await t.tap(find.text('묶음 풀기'));
     await settle(t);
     expect(lines(t), ['a1,a2,a3,a4', 'b1,b2,b3', 'd1']);
@@ -483,22 +506,24 @@ void main() {
     await open(t, [a, b]);
     await paste(t, ['b2'], 'a2');
     final uids = [for (final e in items(t)) e.uid];
-    Future<void> drag(Finder handle, Offset to) async {
+    Future<void> drag(Finder line, Offset to) async {
       final g = await t.startGesture(
-        t.getCenter(handle),
+        t.getCenter(line),
         kind: PointerDeviceKind.mouse,
       );
-      await g.moveTo(t.getCenter(handle) + const Offset(0, 8));
+      await g.moveTo(t.getCenter(line) + const Offset(0, 8));
       await g.moveTo(to);
       await t.pump();
       await g.up();
       await settle(t);
     }
 
-    final handles = inList(find.byIcon(Icons.drag_handle_rounded));
     final before = slides(t).length;
     final last = t.getRect(inList(find.byKey(ValueKey(uids.last))));
-    await drag(handles.first, Offset(last.center.dx, last.bottom - 3));
+    await drag(
+      inList(find.text('에이')),
+      Offset(last.center.dx, last.bottom - 3),
+    );
     expect(lines(t), ['b1,b2,b3', '{a1,a2 b2 a3,a4}']);
     expect(slides(t).length, before, reason: '조각 사이에 여백이 안 생긴다');
     await undo(t);
@@ -508,7 +533,7 @@ void main() {
     await t.tap(find.byTooltip('조각 3개 펼치기'));
     await settle(t);
     final end = t.getRect(inList(find.byKey(ValueKey(uids[2]))));
-    await drag(handles.at(2), Offset(end.center.dx, end.bottom - 3));
+    await drag(inList(find.text('3쪽')), Offset(end.center.dx, end.bottom - 3));
     expect(lines(t), ['{a1,a2 a3,a4 b2}', 'b1,b2,b3']);
 
     await tapLine(t, inList(find.text('5쪽')));
@@ -581,8 +606,7 @@ void main() {
     Map<int, SlideBackground> backgrounds() =>
         (panel(t).backgrounds as Map).cast();
     final free = backgrounds()[uids[1]];
-    await t.tap(find.byTooltip('곡 전체 배경 바꾸기'));
-    await settle(t);
+    await pick(t, find.byTooltip('곡 메뉴'), '곡 전체 배경 바꾸기');
     await t.tap(find.byType(Switch).last);
     await settle(t);
     await t.tap(find.text('적용'));
@@ -600,8 +624,7 @@ void main() {
     final uids = [for (final e in items(t)) e.uid];
     Map<int, SlideBackground> backgrounds() =>
         (panel(t).backgrounds as Map).cast();
-    await t.tap(find.byTooltip('곡 전체를 헌금송으로 표시'));
-    await settle(t);
+    await pick(t, find.byTooltip('곡 메뉴'), '헌금송으로 표시');
     // 처음이면 공통 디자인 등록부터.
     if (find.text('헌금송으로 적용').evaluate().isEmpty) {
       await t.tap(find.widgetWithText(FilledButton, '저장'));
@@ -615,8 +638,8 @@ void main() {
     expect({for (final b in backgrounds().values) b.imagePath}.length, 1);
     expect(backgrounds()[uids[1]]!.isOffering, isTrue);
 
-    await t.tap(find.byTooltip('헌금송 높낮이·디자인 수정'));
-    await settle(t);
+    expect(inList(find.text('헌금송')), findsOneWidget, reason: '배지');
+    await pick(t, find.byTooltip('곡 메뉴'), '헌금송 높낮이·디자인 수정');
     await t.tap(find.text('헌금송 해제'));
     await settle(t);
     expect(backgrounds(), isEmpty);
@@ -734,13 +757,28 @@ void main() {
         rows(t).whereType<ContiItemRow>().where((r) => r.song != null).length,
         4,
       );
+      // 머리줄·3단 안 곡 줄·조각 줄·그룹 밖 줄의 ⋯ 가 한 세로선에 온다.
+      final dots = [
+        for (final e in inList(
+          find.byIcon(Icons.more_horiz_rounded),
+        ).evaluate())
+          (e.renderObject! as RenderBox)
+              .localToGlobal(
+                (e.renderObject! as RenderBox).size.center(Offset.zero),
+              )
+              .dx,
+      ];
+      expect(dots.length, greaterThan(3));
+      for (final x in dots) {
+        expect(x, moreOrLessEquals(dots.first, epsilon: 1));
+      }
       panel(t).onToggleSong(song0.song!);
       await settle(t);
       await close(t);
     }
   });
 
-  testWidgets('곡 줄 폭: 399 = 헌금송·배경을, 239 = 연필·X 까지 메뉴로', (t) async {
+  testWidgets('곡 줄 폭: 240 미만이면 첫 줄을 줄이고 ⋯ 는 늘 보인다', (t) async {
     Future<void> show(double width) => t.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -758,13 +796,8 @@ void main() {
                 ),
                 head: (narrow) => [Text(narrow ? '좁음' : '보통')],
                 preview: '',
-                actions: const [
-                  (minWidth: songLineNarrow, button: Text('연필')),
-                  (minWidth: songLineWide, button: Text('배경')),
-                ],
+                title: '곡',
                 menu: const [],
-                close: const Text('X'),
-                handle: const Text('손잡이'),
                 selected: false,
                 flash: false,
                 onTap: () {},
@@ -775,22 +808,303 @@ void main() {
         ),
       ),
     );
-    void expectShown(List<int> counts) => expect([
-      for (final text in ['연필', '배경', 'X', '손잡이', '보통'])
-        find.text(text).evaluate().length,
-    ], counts);
-    await show(400);
-    expectShown([1, 1, 1, 1, 1]);
-    await show(399);
-    expectShown([1, 0, 1, 1, 1]);
-    await show(239);
-    expectShown([0, 0, 0, 1, 0]);
-    await show(174);
-    expect(t.takeException(), isNull);
+    for (final (width, text) in [(240.0, '보통'), (239.0, '좁음'), (174.0, '좁음')]) {
+      await show(width);
+      expect(find.text(text), findsOneWidget);
+      expect(find.byTooltip('곡 메뉴'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    }
     final handle = t.ensureSemantics();
     expect(find.bySemanticsLabel(RegExp(r"'곡' 조각 2개 펼치기")), findsOneWidget);
     expect(find.bySemanticsLabel(RegExp('조각 2개로 된 곡, 접힘')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp("'곡' 곡 메뉴")), findsOneWidget);
     handle.dispose();
+  });
+
+  testWidgets('줄 종류별 ⋯ 메뉴, 좁은 줄에서도 넘치지 않는다', (t) async {
+    await open(t, [
+      song(1, '아주 긴 제목의 찬양 곡 이름입니다 정말로', [
+        List.filled(30, '가사').join('\n'),
+      ]).copyWith(
+        chordLyrics: '[G]${List.filled(30, '가사').join('\n')}',
+        chordKey: 'G',
+      ),
+    ]);
+    final uid = items(t).single.uid;
+    final backgrounds = (panel(t).backgrounds as Map<int, SlideBackground>);
+    const color = SlideBackground(color: Colors.black);
+    const pdf = ImageStagingItem(sourceName: '그림', imagePaths: ['/없음.png']);
+    const tail = ['배경 바꾸기', '제거'];
+    final cases =
+        <({StagingItem item, SlideBackground? background, List<String> menu})>[
+          (
+            item: items(t).single.item,
+            background: color.copyWith(offering: const OfferingDesign()),
+            menu: ['내용 수정', '헌금송 높낮이·디자인 수정', ...tail],
+          ),
+          (
+            item: items(t).single.item,
+            background: null,
+            menu: ['내용 수정', '헌금송으로 표시', ...tail],
+          ),
+          (
+            item: BibleStagingItem(reference: '새번역 창세기 1:1', text: '1. 태초'),
+            background: color,
+            menu: ['내용 수정', ...tail],
+          ),
+          (
+            item: const ImageStagingItem(
+              sourceName: '광고',
+              imagePaths: ['/없음.png'],
+              sourcePath: '/광고.pptx',
+            ),
+            background: null,
+            menu: ['원본 열어 수정', '원본에서 다시 불러오기', ...tail],
+          ),
+          (item: pdf, background: null, menu: tail),
+          (
+            item: const BlankStagingItem(),
+            background: null,
+            menu: ['내용 수정', '헌금송으로 표시', ...tail],
+          ),
+          (
+            item: const BlankStagingItem(
+              media: SlideMedia(kind: MediaKind.video, source: '/영상.mp4'),
+            ),
+            background: null,
+            menu: ['내용 수정', '헌금송으로 표시', ...tail],
+          ),
+          (
+            item: const BlankStagingItem(mainText: '설교'),
+            background: color.copyWith(isSermon: true),
+            menu: ['내용 수정', '설교 제목 디자인 수정', '제거'],
+          ),
+          (
+            item: pdf,
+            background: color.copyWith(pageElements: const <PageElement>[]),
+            menu: ['슬라이드 편집', ...tail],
+          ),
+        ];
+    // 화면이 들고 있는 목록을 바로 채운다(PPT·미디어는 파일을 구워야 담긴다).
+    final live = panel(t).stagingItems as List<({int uid, StagingItem item})>;
+    live.clear();
+    for (final (i, c) in cases.indexed) {
+      live.add((uid: uid + i, item: c.item));
+      if (c.background case final background?) {
+        backgrounds[uid + i] = background;
+      }
+    }
+    panel(t).onSelect(rows(t).first);
+    await settle(t);
+
+    final menus = inList(find.byTooltip('항목 메뉴'));
+    expect(menus, findsNWidgets(cases.length));
+    expect(
+      inList(find.byType(IconButton)),
+      findsNWidgets(cases.length),
+      reason: '줄마다 버튼은 ⋯ 하나',
+    );
+    final before = panel(t).selectedUids;
+    for (final (i, c) in cases.indexed) {
+      await t.tap(menus.at(i));
+      await settle(t);
+      expect(menuLabels(t), c.menu, reason: '$i ${c.item.displayTitle}');
+      // 제거는 구분선 아래 맨 끝
+      expect(
+        t.getTopLeft(find.byType(PopupMenuDivider)).dy,
+        greaterThan(t.getTopLeft(find.text(c.menu[c.menu.length - 2])).dy),
+      );
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(t);
+      await settle(t); // 닫히는 애니메이션까지
+    }
+    expect(panel(t).selectedUids, before);
+
+    // 같은 목록을 좁은 칸에: 배지·조 칩·n/m·넘침이 모두 있는 첫 줄도 넘치지 않는다.
+    final narrow = panel(t) as Widget;
+    for (final (width, icon) in [
+      (300.0, false),
+      (240.0, false),
+      (239.0, true),
+    ]) {
+      Future<double> show(double outer) async {
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Align(
+                alignment: Alignment.topLeft,
+                // 새 key: 넘침은 렌더 객체마다 한 번만 알려서 폭마다 새로 만든다.
+                key: UniqueKey(),
+                child: SizedBox(width: outer, child: narrow),
+              ),
+            ),
+          ),
+        );
+        return t.getSize(inList(find.byKey(ValueKey(uid)))).width;
+      }
+
+      final gap = 600 - await show(600);
+      expect(await show(width + gap), width);
+      expect(t.takeException(), isNull, reason: '$width');
+      expect(menus, findsNWidgets(cases.length));
+      expect(
+        inList(find.byIcon(Icons.warning_amber_rounded)),
+        icon ? findsNWidgets(2) : findsNothing,
+      );
+      expect(inList(find.text('헌금송')), findsOneWidget);
+      expect(inList(find.text('G')), findsNWidgets(2));
+    }
+    await t.pumpWidget(const SizedBox());
+    await settle(t);
+  });
+
+  testWidgets('배경 이미지 배지 + 제목 + 코드 확인 칩만 있어도 240px 줄이 안 넘친다', (t) async {
+    await open(t, [
+      song(1, '아주 긴 제목의 찬양 곡 이름입니다', [
+        'a1',
+      ]).copyWith(chordLyrics: '[G]다른 가사', chordKey: 'G'),
+    ]);
+    final uid = items(t).single.uid;
+    (panel(t).backgrounds as Map<int, SlideBackground>)[uid] =
+        const SlideBackground(color: Colors.black, imagePath: '/없음.png');
+    panel(t).onSelect(rows(t).single);
+    await settle(t);
+    final narrow = panel(t) as Widget;
+    Future<double> show(double outer) async {
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              // 새 key: 넘침은 렌더 객체마다 한 번만 알려서 폭마다 새로 만든다.
+              key: UniqueKey(),
+              child: SizedBox(width: outer, child: narrow),
+            ),
+          ),
+        ),
+      );
+      return t.getSize(inList(find.byKey(ValueKey(uid)))).width;
+    }
+
+    final gap = 600 - await show(600);
+    for (final width in [240.0, 339.0, 340.0]) {
+      expect(await show(width + gap), width);
+      expect(t.takeException(), isNull, reason: '$width');
+      expect(inList(find.text('배경 이미지')), findsOneWidget);
+      expect(inList(find.textContaining('코드 확인')), findsOneWidget);
+    }
+    await t.pumpWidget(const SizedBox());
+    await settle(t);
+  });
+
+  testWidgets('칩이 다 붙은 줄: 폭·글자 배율이 달라도 안 넘치고 제목이 120px 은 보인다', (t) async {
+    final long = List.filled(30, '가사').join('\n');
+    PraiseSong chips(int id, String title, List<String> pages) =>
+        song(id, title, pages).copyWith(
+          chordLyrics: ['[G]다른 가사', ...pages.skip(1)].join('\n\n'),
+          chordKey: 'G',
+          chordTranspose: 2,
+        );
+    const longTitle = '아주 긴 제목의 찬양 곡 이름입니다 정말로';
+    final full = chips(1, longTitle, [long]);
+    await open(t, [
+      full,
+      full,
+      chips(2, '짧은', [long]),
+      song(3, '칩이 하나도 없는 아주 긴 제목의 찬양 곡 이름입니다 정말로', ['c1']),
+      chips(4, '곡 묶음도 아주 긴 제목의 찬양 이름', [long, 'd2', 'd3']),
+      chips(5, '끼운 다른 곡의 아주 긴 제목입니다', [long, 'e2']),
+      song(6, '조 칩 하나만 붙은 아주 긴 제목의 찬양 곡 이름입니다 정말로', [
+        'f1',
+      ]).copyWith(chordLyrics: '[G]f1', chordKey: 'G'),
+    ]);
+    // 묶음 곡(넷째) 둘째 장 뒤에 다른 곡 첫 장을 끼우고 펼친다.
+    final longs = [
+      for (final (i, text) in slides(t).indexed)
+        if (text == long) i,
+    ];
+    console(t).onSlidesCopy([longs.last]);
+    await settle(t);
+    console(t).onPaste(at(t, 'd2'));
+    await settle(t);
+    final group = rows(t).whereType<ContiSongRow>().single;
+    final plainUid = items(t)[3].uid;
+    final oneChipUid = items(t).last.uid;
+    for (final e in items(t)) {
+      if (e.uid != plainUid && e.uid != oneChipUid) {
+        (panel(t).backgrounds as Map<int, SlideBackground>)[e.uid] =
+            const SlideBackground(color: Colors.black, imagePath: '/없음.png');
+      }
+    }
+    panel(t).onToggleSong(group.song!);
+    await settle(t);
+    final uid = items(t).first.uid;
+    // 줄만 본다(패널 머리줄은 앱에서 이만큼 좁아지지 않는다).
+    final narrow = t.widget(list);
+
+    for (final scale in [1.0, 1.3]) {
+      Future<double> show(double outer) async {
+        await t.pumpWidget(
+          MaterialApp(
+            home: MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+              child: Scaffold(
+                body: Align(
+                  alignment: Alignment.topLeft,
+                  // 새 key: 넘침은 렌더 객체마다 한 번만 알려서 폭마다 새로 만든다.
+                  key: UniqueKey(),
+                  child: SizedBox(width: outer, child: narrow),
+                ),
+              ),
+            ),
+          ),
+        );
+        return t.getSize(inList(find.byKey(ValueKey(uid)))).width;
+      }
+
+      final gap = 600 - await show(600);
+      for (final width in [190.0, 240.0, 339.0, 340.0, 345.0, 360.0, 440.0]) {
+        final reason = '폭 $width 배율 $scale';
+        expect(await show(width + gap), width);
+        expect(t.takeException(), isNull, reason: reason);
+        final titles = [
+          for (final title in [longTitle, '짧은', '곡 묶음도', '끼운 다른 곡'])
+            ...inList(
+              find.byWidgetPredicate(
+                (w) =>
+                    w is Text &&
+                    w.style?.fontSize == 13 &&
+                    (w.data ?? '').startsWith(title),
+              ),
+            ).evaluate(),
+        ];
+        expect(titles.length, 6, reason: '$reason: 줄 다섯 + 끼운 조각');
+        for (final e in titles) {
+          final box = e.renderObject! as RenderBox;
+          final whole = box.getMaxIntrinsicWidth(double.infinity);
+          expect(
+            box.size.width,
+            // 묶음·조각 줄은 화살표만큼 글 칸이 좁다(190px 에서 98).
+            greaterThanOrEqualTo(whole.clamp(0, width < 240 ? 98 : 120)),
+            reason: '$reason: ${(e.widget as Text).data}',
+          );
+        }
+        // 칩이 없는 줄은 제목 한 줄 + 미리보기 한 줄 그대로.
+        final plain = inList(find.byKey(ValueKey(plainUid)));
+        expect(t.getSize(plain).height, lessThan(60 * scale), reason: reason);
+        // 칩 하나인 줄도 제목 120px 이 남는 폭이면 제목만 줄어 한 줄이다.
+        if (width >= 240) {
+          final oneChip = inList(find.byKey(ValueKey(oneChipUid)));
+          Finder inRow(Finder f) => find.descendant(of: oneChip, matching: f);
+          final title = t.getRect(inRow(find.textContaining('조 칩 하나만')));
+          final chip = t.getRect(inRow(find.text('G')));
+          expect(chip.left, greaterThan(title.right), reason: reason);
+          expect(chip.center.dy, closeTo(title.center.dy, 2), reason: reason);
+        }
+      }
+    }
+    await t.pumpWidget(const SizedBox());
+    await settle(t);
   });
 
   test('놓을 자리 표시: 곡 밖은 전체 선 + 칩, 곡 안은 들여쓴 선, 폴더는 가운데 조각에서 칩만', () {

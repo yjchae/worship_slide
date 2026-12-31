@@ -13,7 +13,10 @@ import 'package:worship_slides/src/features/praise/presentation/page_canvas.dart
 import 'package:worship_slides/src/features/praise/presentation/page_clock_view.dart';
 import 'package:worship_slides/src/features/praise/presentation/page_editor_dialog.dart';
 import 'package:worship_slides/src/features/praise/presentation/page_timer_bar.dart';
+import 'package:worship_slides/src/features/praise/presentation/praise_home_page.dart'
+    show clockPageImage;
 import 'package:worship_slides/src/features/praise/presentation/slide_backdrop.dart';
+import 'package:worship_slides/src/features/praise/presentation/slide_page_data.dart';
 
 const _style = ExportStyle(
   fontSize: 30,
@@ -206,6 +209,61 @@ void main() {
     expect(plain['overlay_js'], isNot(contains('clocks')));
   });
 
+  testWidgets('배경 영상이 없어진 시계 페이지: 배경 그림까지 구운 그림을 레이어에 깐다', (tester) async {
+    await tester.runAsync(() async {
+      final dir = await Directory.systemTemp.createTemp('clock_page');
+      addTearDown(() => dir.delete(recursive: true));
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('plugins.flutter.io/path_provider');
+      messenger.setMockMethodCallHandler(channel, (_) async => dir.path);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      Future<String> png(String name, Color color) async {
+        final recorder = ui.PictureRecorder();
+        Canvas(recorder).drawColor(color, BlendMode.src);
+        final image = await recorder.endRecording().toImage(16, 9);
+        final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+        final file = File('${dir.path}/$name');
+        file.writeAsBytesSync(bytes!.buffer.asUint8List());
+        return file.path;
+      }
+
+      final clear = await png('page.png', const Color(0x00000000));
+      SlidePageData page(ExportStyle style) => SlidePageData(
+        mainText: '',
+        englishText: '',
+        isBible: false,
+        pageIndex: 0,
+        totalPages: 1,
+        style: style,
+        imagePath: clear,
+      );
+      expect(await clockPageImage(page(_style)), clear);
+      final red = await png('bg.png', const Color(0xFFFF0000));
+      final baked = await clockPageImage(
+        page(_style.copyWith(backgroundImagePath: red)),
+      );
+      final codec = await ui.instantiateImageCodec(
+        File(baked).readAsBytesSync(),
+      );
+      final image = (await codec.getNextFrame()).image;
+      final rgba = (await image.toByteData())!.buffer.asUint8List();
+      final mid = (540 * 1920 + 960) * 4;
+      expect(rgba.sublist(mid, mid + 4), [255, 0, 0, 255]);
+
+      // 못 구우면(저장 폴더를 못 찾음) 던지지 않고 원래 그림 — 발표가 끊기지 않게.
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => throw PlatformException(code: 'no_dir'),
+      );
+      final blue = await png('bg2.png', const Color(0xFF0000FF));
+      expect(
+        await clockPageImage(page(_style.copyWith(backgroundImagePath: blue))),
+        clear,
+      );
+    });
+  });
+
   testWidgets('발표 보기 타이머 줄: 타이머마다 따로 멈춤·처음부터', (tester) async {
     final timers = PageTimers()..ensureStarted(['a', 'b']);
     addTearDown(timers.dispose);
@@ -278,6 +336,16 @@ void main() {
     expect(again.rect.deflate(0.001).overlaps(a.rect.deflate(0.001)), isFalse);
     expect(again.rect.right, lessThanOrEqualTo(1));
 
+    // 원판 타이머 다음에 넣어도 디지털은 디지털, 아날로그는 아날로그.
+    final dial = a.copyWith(
+      spec: a.spec.copyWith(kind: PageClockKind.countdown),
+    );
+    expect(newClock([dial], PageClockKind.clock).spec.isAnalog, isFalse);
+    expect(
+      newClock([dial], PageClockKind.clock, analog: true).spec.isAnalog,
+      isTrue,
+    );
+
     // 타이머에는 숫자판이 없다 — 남은 만큼 찬 원판으로.
     final timer = newClock([a], PageClockKind.countdown);
     expect(timer.spec.design, PageClockDesign.dial);
@@ -303,6 +371,7 @@ void main() {
     );
     expect(PageClockSpec.fromJson(s.toJson()), s);
     expect(s.copyWith(hour12: true).accent, c);
+    expect(s.copyWith(resetAccent: true).accent, isNull);
     expect(
       s.copyWith(design: PageClockDesign.ring).effectiveAccent,
       PageClockDesign.ring.defaultAccent,
@@ -311,6 +380,19 @@ void main() {
       PageClockSpec.fromJson({'clock': 'clock', 'design': 'hologram'})!.design,
       PageClockDesign.plain,
     );
+  });
+
+  test('각 디자인의 저장·복원 및 아날로그 디자인의 타이머 전환', () {
+    for (final design in PageClockDesign.values) {
+      final clock = PageClockSpec(design: design);
+      final restored = PageClockSpec.fromJson(clock.toJson())!;
+      expect(restored, clock);
+      expect(restored.isAnalog, design.hasHands);
+      expect(
+        restored.copyWith(kind: PageClockKind.countdown).design,
+        design.clockOnly ? PageClockDesign.dial : design,
+      );
+    }
   });
 
   testWidgets('편집 창: 넣기 → 시간·종류·글자 서식 → 되돌리기 → 완료', (tester) async {
@@ -323,6 +405,11 @@ void main() {
         tester.widget<PageCanvas>(find.byType(PageCanvas).first).elements.single
             as PageClockElement;
     expect(now().spec.kind, PageClockKind.countdown);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, '3분'));
+    await tester.pumpAndSettle();
+    expect(now().spec.duration, 3 * 60);
+    expect(find.byKey(const ValueKey('clock-design-minimal')), findsNothing);
 
     await tester.enterText(find.widgetWithText(TextField, '분'), '12');
     await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -344,6 +431,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(now().spec.kind, PageClockKind.until);
     expect(find.widgetWithText(TextField, '시 (0~23)'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, '분 (0~59)'), '99');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(now().spec.target, 11 * 60 + 59);
 
     await tester.tap(find.text('확인'));
     await tester.pumpAndSettle();
@@ -362,7 +453,7 @@ void main() {
       final entries = <Map<String, dynamic>>[];
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(recorder)
-        ..drawColor(const Color(0xFF1E325A), BlendMode.src);
+        ..drawColor(_style.backgroundColor, BlendMode.src);
       final at = DateTime(2026, 1, 4, 13, 5, 9);
       const elapsed = Duration(seconds: 100);
       const specs = [
@@ -373,10 +464,16 @@ void main() {
       for (final (i, design) in PageClockDesign.values.indexed) {
         for (final (j, base) in specs.indexed) {
           final spec = base.copyWith(design: design);
-          if (spec.design != design) continue; // 숫자판은 시계만
+          if (spec.design != design) continue; // 시계 전용 디자인
+          final rowHeight = 0.99 / PageClockDesign.values.length;
           final e = PageClockElement(
             id: '$i-$j',
-            rect: Rect.fromLTWH(0.02 + j * 0.33, 0.005 + i * 0.142, 0.3, 0.135),
+            rect: Rect.fromLTWH(
+              0.02 + j * 0.33,
+              0.005 + i * rowHeight,
+              0.3,
+              rowHeight - 0.005,
+            ),
             spec: spec,
             look: PageClockElement.defaultLook.copyWith(
               fontSize: 50,

@@ -354,7 +354,7 @@ def _auto_number(kind, n):
 
 
 def _read_text(ctx, el, font_scale, size_scale):
-    """도형 글 → (줄 목록 [(spans, list)], list = "bullet" | 감긴 줄 앞 빈칸 수(번호 줄) | None, 첫 문단 정렬, 효과 있음). span = (글, 서식 dict)."""
+    """도형 글 → (줄 목록 [(spans, list)], list = "bullet" | 감긴 줄 앞 빈칸 수(번호 줄, 음수 = 번호 없이 이어진 줄) | None, 첫 문단 정렬, 효과 있음). span = (글, 서식 dict)."""
     body = el.find(f"{_P}txBody")
     if body is None:
         return [], "left", False
@@ -369,6 +369,7 @@ def _read_text(ctx, el, font_scale, size_scale):
         # 문단에 바로 적힌 defRPr 도 PowerPoint 가 쓴다(python-pptx 로 만든 PPT 의 제목 색·굵기).
         defs = [node.find(f"{_A}defRPr") for node in pnodes if node is not None]
         bullet = auto = None
+        follow = None  # 줄바꿈(<a:br>)으로 이어진 줄의 목록 값
         for node in pnodes:
             if node is None:
                 continue
@@ -459,10 +460,11 @@ def _read_text(ctx, el, font_scale, size_scale):
             hang = -_int(_first_attr(pnodes, "indent")) / EMU_PER_PT * size_scale
             gap = max(0, round((hang - em(text)) / em(" "))) if hang > 0 else 1
             bullet = round((hang if hang > 0 else em(text + " ")) / em(" ")) if align == "left" else None
+            follow = -bullet if bullet and hang > 0 else None
             segments[0].insert(0, (text + " " * gap, attrs))
         for i, seg in enumerate(segments):
-            # 줄바꿈(<a:br>)으로 이어진 줄은 첫 줄만 목록 기호.
-            lines.append((seg, bullet if (i == 0 and has_text) else None))
+            # 줄바꿈(<a:br>)으로 이어진 줄은 첫 줄만 목록 기호. 번호 줄이면 내어쓰기는 따라간다.
+            lines.append((seg, bullet if (i == 0 and has_text) else follow if any(t.strip() for t, _ in seg) else None))
     return lines, align or "left", effect
 
 
@@ -479,6 +481,8 @@ def _most_common(values):
 
 def _text_fields(lines, align):
     """줄 목록 → PageTextElement 글 칸(text·font_size·color·bold·align·font_family·rich)."""
+    # _keep_words 를 안 거친 글(표 칸·특수 모양·줄바꿈 없는 상자)도 번호 문단의 이어진 줄은 번호 뒤에 맞춘다.
+    lines = [([(" " * -b, spans[0][1]), *spans], None) if isinstance(b, int) and b < 0 else (spans, b) for spans, b in lines]
     runs = [(text, a) for spans, _ in lines for text, a in spans]
     weighted = lambda key: _most_common((a[key], len(t)) for t, a in runs)
     clamp = lambda v: min(max(v, MIN_FONT), MAX_FONT)
@@ -1142,8 +1146,17 @@ def _wrap_breaks(spans, room, rest=None):
     return breaks
 
 
-def _wrapped_lines(spans, room):
-    return 1 + len(_wrap_breaks(spans, room))
+def _line_rooms(spans, bullet, room):
+    """(첫 줄 폭, 감긴 줄 폭) — 번호 줄은 내어쓰기만큼 좁다."""
+    if not isinstance(bullet, int):
+        return room, room
+    attrs = spans[0][1]
+    rest = max(room - _char_em(" ", attrs["font"], attrs["bold"]) * attrs["size"] * abs(bullet), room / 2)
+    return rest if bullet < 0 else room, rest
+
+
+def _wrapped_lines(spans, bullet, room):
+    return 1 + len(_wrap_breaks(spans, *_line_rooms(spans, bullet, room)))
 
 
 def _keep_words(lines, room):
@@ -1155,9 +1168,8 @@ def _keep_words(lines, room):
         text = "".join(t for t, _ in spans)
         number = isinstance(bullet, int)
         if number:
-            pad = " " * bullet, spans[0][1]
-            hang = _char_em(" ", pad[1]["font"], pad[1]["bold"]) * pad[1]["size"] * bullet
-            breaks = _wrap_breaks(spans, room, max(room - hang, room / 2))
+            pad = " " * abs(bullet), spans[0][1]
+            breaks = _wrap_breaks(spans, *_line_rooms(spans, bullet, room))
         else:
             breaks = [] if bullet or not _is_east_asian(text) else _wrap_breaks(spans, room)
         for a, b in zip([0, *breaks], [*breaks, len(text)]):
@@ -1169,7 +1181,7 @@ def _keep_words(lines, room):
                     part.append((piece, attrs))
             if b < len(text) and part:  # 넘긴 자리의 빈칸은 뺀다(가운데 정렬이 밀리지 않게)
                 part[-1] = (part[-1][0].rstrip(), part[-1][1])
-            if number and a:
+            if number and (a or bullet < 0):
                 part.insert(0, pad)
             out.append((part, None if number else bullet))
     return out
@@ -1196,12 +1208,12 @@ def _cell_height(ctx, sp, tc_pr, width):
     # 줄마다 그 문단의 줄 간격(직접 정한 것만) — _read_text 는 문단을 <a:br> 마다 한 줄로 나눈다.
     spacing = [para.find(f"{_A}pPr/{_A}lnSpc/*") for para in sp.iter(f"{_A}p") for _ in range(1 + len(para.findall(f"{_A}br")))]
     text = 0
-    for (spans, _), space in zip(lines, spacing):
+    for (spans, bullet), space in zip(lines, spacing):
         height = max((a["size"] for _, a in spans), default=empty) * 1.2
         if space is not None:
             value = _int(space.get("val"))
             height = value / 100 if _local(space.tag) == "spcPts" else height * value / 100000
-        text += height * _wrapped_lines(spans, room)
+        text += height * _wrapped_lines(spans, bullet, room)
     return text * EMU_PER_PT + _int(tc_pr.get("marT"), DEFAULT_INSETS[1]) + _int(tc_pr.get("marB"), DEFAULT_INSETS[3])
 
 

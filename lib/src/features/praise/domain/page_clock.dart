@@ -31,7 +31,11 @@ enum PageClockDesign {
   dial('dial', '원판', Color(0xFFFF5A4F)),
 
   /// 1~12 숫자가 있는 바늘 시계. 시계에만 있다(타이머로 바꾸면 [dial]).
-  face('face', '숫자판', Color(0xFF1F2937));
+  face('face', '숫자판', Color(0xFF1F2937)),
+  capsule('capsule', '테두리 캡슐', Color(0xFF38BDF8)),
+  segments('segments', '분할 막대', Color(0xFF22C55E)),
+  dots('dots', '점선 링', Color(0xFF38BDF8)),
+  minimal('minimal', '미니멀 바늘', Color(0xFFFFB020));
 
   const PageClockDesign(this.json, this.label, this.defaultAccent);
 
@@ -39,8 +43,12 @@ enum PageClockDesign {
   final String label;
   final Color defaultAccent;
 
+  bool get clockOnly => this == face || this == minimal;
+
+  bool get hasHands => this == dial || clockOnly;
+
   /// 둥근 디자인은 상자 짧은 변이 지름이라 넓적한 상자에서는 작아진다.
-  bool get isRound => this == ring || this == dial || this == face;
+  bool get isRound => hasHands || this == ring || this == dots;
 }
 
 /// 어느 순간의 시계·타이머: 보일 글 + 꾸밈이 쓰는 값.
@@ -89,9 +97,7 @@ class PageClockSpec {
   final Color? accent;
 
   /// 바늘 시계인지.
-  bool get isAnalog =>
-      kind == PageClockKind.clock &&
-      (design == PageClockDesign.dial || design == PageClockDesign.face);
+  bool get isAnalog => kind == PageClockKind.clock && design.hasHands;
 
   /// 목록·상태 줄에 보일 이름.
   String get label => isAnalog ? '아날로그 시계' : kind.label;
@@ -104,7 +110,7 @@ class PageClockSpec {
 
   Color get effectiveAccent => accent ?? design.defaultAccent;
 
-  /// [accent] 는 지울 수 없다 — 디자인을 바꾸면([design]) 새 디자인 기본색으로 돌아간다.
+  /// 디자인을 바꾸거나 [resetAccent] 를 지정하면 디자인 기본색으로 돌아간다.
   PageClockSpec copyWith({
     PageClockKind? kind,
     bool? showSeconds,
@@ -113,10 +119,11 @@ class PageClockSpec {
     int? target,
     PageClockDesign? design,
     Color? accent,
+    bool resetAccent = false,
   }) {
     final nextKind = kind ?? this.kind;
     var nextDesign = design ?? this.design;
-    if (nextDesign == PageClockDesign.face && nextKind != PageClockKind.clock) {
+    if (nextDesign.clockOnly && nextKind != PageClockKind.clock) {
       nextDesign = PageClockDesign.dial;
     }
     return PageClockSpec(
@@ -126,7 +133,9 @@ class PageClockSpec {
       duration: (duration ?? this.duration).clamp(1, maxDuration),
       target: (target ?? this.target).clamp(0, 24 * 60 - 1),
       design: nextDesign,
-      accent: accent ?? (nextDesign == this.design ? this.accent : null),
+      accent: resetAccent
+          ? null
+          : accent ?? (nextDesign == this.design ? this.accent : null),
     );
   }
 

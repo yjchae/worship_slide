@@ -141,8 +141,11 @@ class _SlideInfo {
     this.pageFormat,
     this.formText = '',
     this.bibleHeader,
+    this.pageReference = '',
     this.clocks = const [],
   });
+  // 성경 페이지에 실제로 든 절의 참조. 제목([title])은 고른 범위 전체라 '제목' 찾기에서 같이 본다.
+  final String pageReference;
   // 슬라이드 편집 페이지의 이 단계에 보이는 시계·타이머.
   final List<PageClockEntry> clocks;
   final int stagingUid;
@@ -1280,7 +1283,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
             );
       final undo = _VoiceUndo.capture(this);
       setState(() {
-        final newItem = BibleStagingItem(
+        final newItem = item.copyWith(
           reference: switched.reference,
           text: switched.text,
           subText: sub,
@@ -1356,12 +1359,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       if (sub == item.subText && extra == item.extraText) continue;
       updated[entry.uid] = (
         item,
-        BibleStagingItem(
-          reference: item.reference,
-          text: item.text,
-          subText: sub,
-          extraText: extra,
-        ),
+        item.copyWith(subText: sub, extraText: extra),
       );
     }
     if (updated.isEmpty || !mounted) return;
@@ -1521,13 +1519,14 @@ class _PraiseHomePageState extends State<PraiseHomePage>
             mainText: item.text,
             englishText: item.subText,
             extraText: item.extraText,
-            title: item.reference,
+            title: item.slideTitle,
+            pageReference: item.reference,
             isBible: true,
             pageIndexInItem: 0,
             background: background,
             pageFormat: format?.forText(item.text),
             bibleHeader: bibleHeaderFor(
-              reference: item.reference,
+              reference: item.slideTitle,
               subText: item.subText,
               extraText: item.extraText,
               style: _style,
@@ -1753,10 +1752,13 @@ class _PraiseHomePageState extends State<PraiseHomePage>
 
   /// 영상 위에 얹을 투명 PNG. 편집 페이지는 이미 투명하게 구운 페이지 그림을 가사 PNG 폴더로
   /// 복사해 쓴다(Windows 레이어는 그 폴더 하나만 읽는다 — 같은 영상 곡에서 넘어와도 이어 튼다).
-  Future<String?> _overlayFor(SlidePageData page) {
+  Future<String?> _overlayFor(SlidePageData page) async {
     final image = page.imagePath;
-    if ((page.backdrop != null || _hasClocks(page)) && image != null) {
+    if (page.backdrop != null && image != null) {
       return _lyricsOverlays.adopt(image);
+    }
+    if (_hasClocks(page) && image != null) {
+      return _lyricsOverlays.adopt(await clockPageImage(page));
     }
     return _lyricsOverlays.render(page);
   }
@@ -3112,8 +3114,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
 
       newItem = SongStagingItem(_songWithPages(song, pairs));
     } else if (item is BibleStagingItem) {
-      newItem = BibleStagingItem(
-        reference: item.reference,
+      newItem = item.copyWith(
         text: newMain,
         subText: newEnglish,
         extraText: newExtra,
@@ -3226,8 +3227,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
           extraLyrics: normalizeEditableLyrics(newExtra),
         ),
       ),
-      BibleStagingItem(:final reference) => BibleStagingItem(
-        reference: reference,
+      BibleStagingItem() => item.copyWith(
         text: newMain,
         subText: newSub,
         extraText: newExtra,
@@ -5491,7 +5491,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
         message: '조각마다 배경이 달라요. 바꾸면 모두 같은 배경이 되고, 되돌리기로 돌아오지 않습니다.',
       );
 
-  /// 곡 줄의 배경 버튼: 묶음 전체에 건다. 편집 페이지·PPT 이미지·설교 제목은 그대로 두고 알린다.
+  /// 곡 줄 ⋯ 메뉴의 배경: 묶음 전체에 건다. 편집 페이지·PPT 이미지·설교 제목은 그대로 두고 알린다.
   Future<void> _editSongBackground(ContiSongRun song) async {
     final uids = songBackgroundUids(song, _stagingItems, _itemBackgrounds);
     if (uids.isEmpty || !await _confirmSameBackground(uids) || !mounted) return;
@@ -5508,7 +5508,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     );
   }
 
-  /// 곡 줄의 헌금송 버튼: 한 번 구운 배경을 묶음의 곡·빈 페이지 모두에 건다(높낮이는 곡 하나에 하나).
+  /// 곡 줄 ⋯ 메뉴의 헌금송: 한 번 구운 배경을 묶음의 곡·빈 페이지 모두에 건다(높낮이는 곡 하나에 하나).
   Future<void> _applySongOffering(ContiSongRun song) async {
     final uids = songOfferingUids(song, _stagingItems, _itemBackgrounds);
     final title = _itemTitle(songTitleEntry(song, _stagingItems).item);
@@ -6392,7 +6392,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     );
   }
 
-  /// 줄의 X 버튼(확인 없음). 곡 줄이면 [uids] = 조각 전부. ⌘/Ctrl+Z 로 돌아온다.
+  /// 줄 ⋯ 메뉴의 제거(확인 없음). 곡 줄이면 [uids] = 조각 전부. ⌘/Ctrl+Z 로 돌아온다.
   void _removeFromStaging(Set<int> uids) =>
       _trackedEdit('항목을 제거했습니다.', '항목 제거를 되돌렸습니다.', () => _dropItems(uids));
 
@@ -9879,8 +9879,6 @@ class _ToggleChip extends StatelessWidget {
 
 // ── StagingPanel ──────────────────────────────────────────────────────────
 
-enum _PptMenu { open, reload }
-
 class _StagingPanel extends StatelessWidget {
   const _StagingPanel({
     required this.stagingItems,
@@ -10034,38 +10032,6 @@ class _StagingPanel extends StatelessWidget {
     );
   }
 
-  /// PPT 항목 연필 메뉴(원본이 있는 항목만).
-  Widget _pptMenu(int uid, ButtonStyle iconStyle) {
-    return PopupMenuButton<_PptMenu>(
-      icon: const Icon(Icons.edit_note_rounded, size: 20),
-      tooltip: '원본 PPT 수정',
-      style: iconStyle,
-      onSelected: (action) => switch (action) {
-        _PptMenu.open => onOpenSource(uid),
-        _PptMenu.reload => onReloadSource(uid),
-      },
-      itemBuilder: (_) => const [
-        PopupMenuItem(
-          value: _PptMenu.open,
-          child: ListTile(
-            leading: Icon(Icons.open_in_new),
-            title: Text('원본 열어 수정'),
-            subtitle: Text('저장하면 자동으로 다시 불러옵니다'),
-            dense: true,
-          ),
-        ),
-        PopupMenuItem(
-          value: _PptMenu.reload,
-          child: ListTile(
-            leading: Icon(Icons.refresh),
-            title: Text('원본에서 다시 불러오기'),
-            dense: true,
-          ),
-        ),
-      ],
-    );
-  }
-
   bool _isFreePage(({int uid, StagingItem item}) e) =>
       e.item is ImageStagingItem && backgrounds[e.uid]?.isFreePage == true;
 
@@ -10152,114 +10118,60 @@ class _StagingPanel extends StatelessWidget {
         ),
       );
 
-  Widget _closeButton(String tooltip, Set<int> uids, ButtonStyle style) =>
-      IconButton(
-        icon: const Icon(Icons.close_rounded, size: 20),
-        tooltip: tooltip,
-        style: style,
-        onPressed: () => onRemove(uids),
-      );
-
-  Widget _editButton(String tooltip, VoidCallback? onTap, ButtonStyle style) =>
-      IconButton(
-        icon: const Icon(Icons.edit_note_rounded, size: 20),
-        tooltip: tooltip,
-        style: style,
-        onPressed: onTap,
-      );
-
-  Widget _offeringButton(
-    ColorScheme cs,
-    bool on,
-    String tooltip,
-    VoidCallback onTap,
-    ButtonStyle style,
-  ) => IconButton(
-    icon: Icon(
-      on ? Icons.volunteer_activism : Icons.volunteer_activism_outlined,
-      size: 18,
-      color: on ? cs.primary : cs.onSurfaceVariant,
-    ),
-    tooltip: on ? '헌금송 높낮이·디자인 수정' : tooltip,
-    style: style,
-    onPressed: onTap,
-  );
-
-  Widget _backgroundButton(
-    ColorScheme cs,
-    bool on,
-    String tooltip,
-    VoidCallback onTap,
-    ButtonStyle style,
-  ) => IconButton(
-    icon: Icon(
-      on ? Icons.wallpaper : Icons.wallpaper_rounded,
-      size: 19,
-      color: on ? cs.primary : cs.onSurfaceVariant,
-    ),
-    tooltip: tooltip,
-    style: style,
-    onPressed: onTap,
-  );
-
   // 설교 제목 페이지는 헌금송 배경을 걸면 글꼴·색이 사라지므로 뺀다.
   bool _canOffer(({int uid, StagingItem item}) e) =>
       e.item is SongStagingItem ||
       (e.item is BlankStagingItem && backgrounds[e.uid]?.isSermon != true);
 
-  /// 항목 하나의 연필·헌금송·배경 버튼. [piece] = 곡 묶음의 조각 줄(문구만 다르다).
-  List<ContiSongAction> _itemActions(
-    ColorScheme cs,
-    ({int uid, StagingItem item}) e,
-    ButtonStyle style, {
+  /// 항목 하나의 ⋯ 메뉴. [piece] = 곡 묶음의 조각 줄(문구만 다르다).
+  List<ContiSongMenuItem?> _itemMenu(
+    ({int uid, StagingItem item}) e, {
     bool piece = false,
+    VoidCallback? transpose,
   }) {
     final (:uid, :item) = e;
     final background = backgrounds[uid];
-    final free = _isFreePage(e);
+    final isSermon = background?.isSermon == true;
+    final isFreePage = _isFreePage(e);
     return [
-      if (item is ImageStagingItem && !free && item.sourcePath != null)
-        (minWidth: songLineNarrow, button: _pptMenu(uid, style)),
-      if (free || item is! ImageStagingItem)
+      if (item is ImageStagingItem && !isFreePage) ...[
+        if (item.sourcePath != null) ...[
+          (label: '원본 열어 수정', onTap: () => onOpenSource(uid)),
+          (label: '원본에서 다시 불러오기', onTap: () => onReloadSource(uid)),
+        ],
+      ] else
         (
-          minWidth: songLineNarrow,
-          button: _editButton(
-            free ? '슬라이드 편집 페이지 수정' : '이 콘티에서만 내용 수정',
-            () => onEditText(uid),
-            style,
-          ),
+          label: isFreePage
+              ? '슬라이드 편집'
+              : piece && !isSermon
+              ? '이 조각 내용 수정'
+              : '내용 수정',
+          onTap: () => onEditText(uid),
         ),
+      if (transpose != null) (label: '조 바꾸기…', onTap: transpose),
       if (_canOffer(e))
         (
-          minWidth: songLineWide,
-          button: _offeringButton(
-            cs,
-            background?.isOffering == true,
-            piece ? '이 조각만 헌금송으로 표시' : '헌금송으로 표시',
-            () => onOffering(uid),
-            style,
-          ),
+          label: background?.isOffering == true
+              ? '헌금송 높낮이·디자인 수정'
+              : piece
+              ? '이 조각만 헌금송으로 표시'
+              : '헌금송으로 표시',
+          onTap: () => onOffering(uid),
         ),
       (
-        minWidth: songLineWide,
-        button: _backgroundButton(
-          cs,
-          background != null,
-          background?.isSermon == true
-              ? '설교 제목 디자인 수정'
-              : piece
-              ? '이 조각만 배경 바꾸기'
-              : background == null
-              ? '이 항목만 배경 바꾸기'
-              : '이 항목의 배경 수정',
-          () => onEditBackground(uid),
-          style,
-        ),
+        label: isSermon
+            ? '설교 제목 디자인 수정'
+            : piece
+            ? '이 조각만 배경 바꾸기'
+            : '배경 바꾸기',
+        onTap: () => onEditBackground(uid),
       ),
+      null,
+      (label: piece ? '이 조각만 제거' : '제거', onTap: () => onRemove({uid})),
     ];
   }
 
-  /// 줄(항목 [own], 곡 줄이면 조각 전부)의 손잡이를 끌 때 실리는 것과 끌기 그림 글자. 고른 줄을 끌면 고른 전부가
+  /// 줄(항목 [own], 곡 줄이면 조각 전부)을 끌 때 실리는 것과 끌기 그림 글자. 고른 줄을 끌면 고른 전부가
   /// 간다. 단 고른 것이 그 조각의 곡 하나뿐이면 조각만 간다([song] = 조각이 든 곡).
   ({ContiRowDrag data, String title}) _dragOf(
     List<int> own,
@@ -10317,18 +10229,40 @@ class _StagingPanel extends StatelessWidget {
     );
   }
 
-  static final _songIcon = IconButton.styleFrom(
-    minimumSize: const Size(32, 32),
-    padding: EdgeInsets.zero,
-    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-  );
+  /// 일반 항목 줄의 첫 줄(태그·배지·이름·칩).
+  List<Widget> _itemHead(
+    BuildContext context,
+    ({int uid, StagingItem item}) entry,
+    ({int n, int total})? ordinal,
+    bool narrow,
+  ) {
+    final cs = Theme.of(context).colorScheme;
+    final (:uid, :item) = entry;
+    final background = backgrounds[uid];
+    return [
+      if (_kindOf(entry) case final kind?) _KindTag(kind),
+      // 편집 페이지는 늘 배경을 갖고 있어 표시가 뜻이 없다.
+      if (background != null && !_isFreePage(entry))
+        _BackgroundBadge(background: background),
+      ContiHeadTitle(child: _title(_nameOf(item))),
+      if (ordinal case (:final n, :final total))
+        _ordinal(cs, n, total, isSong: item is SongStagingItem),
+      if (item is SongStagingItem && item.song.hasChords)
+        ChordKeyChip(
+          song: item.song,
+          onTap: () => _openTranspose(context, uid, item.song),
+        ),
+      if (overflowCounts[uid] case final count?)
+        _songOverflow(cs, count, narrow),
+    ];
+  }
 
   static const _titleStyle = TextStyle(
     fontSize: 13,
     fontWeight: FontWeight.w500,
   );
 
-  Widget _title(String text) => Text(
+  Text _title(String text) => Text(
     text,
     maxLines: 1,
     overflow: TextOverflow.ellipsis,
@@ -10411,125 +10345,88 @@ class _StagingPanel extends StatelessWidget {
       if (context.mounted) _openTranspose(context, chords!.uid, chords.song);
     }
 
-    return ContiSongLine(
-      number: row.number,
-      arrow: ContiSongArrow(
-        title: title,
-        count: uids.length,
-        expanded: row.expanded,
-        onToggle: () => onToggleSong(song),
-        focusNode: songFocusUid == row.uid ? songFocus : null,
-      ),
-      head: (narrow) => [
-        if (firstSong == null) _KindTag(_kindOf(first)!),
-        if (!narrow)
-          if (shown.length > 1)
-            const Padding(
-              padding: EdgeInsets.only(right: 6),
-              child: SongMixedChip(
-                '배경 섞임',
-                tooltip: '조각마다 배경이 달라요. 펼치면 볼 수 있어요',
-              ),
-            )
-          else if (shown.firstOrNull case final background?)
-            _BackgroundBadge(background: background),
-        _title(firstSong == null ? _nameOf(first.item) : title),
-        if (ordinal case (:final n, :final total))
-          _ordinal(cs, n, total, isSong: firstSong != null),
-        if (chords != null && !narrow)
-          if (mixedKey)
-            SongMixedChip(
-              '조 섞임',
-              tooltip: '조각마다 조가 달라요. 눌러서 하나로 맞출 수 있어요',
-              onTap: transpose,
-            )
-          else
-            // 어긋난 코드 수는 아래에서 조각을 합쳐 따로 보이므로 칩 자체에는 안 뜨게 한다.
-            ChordKeyChip(
-              song: chords.song.copyWith(
-                lyrics: stripChords(chords.song.chordLyrics!),
-              ),
-              onTap: transpose,
-            ),
-        if (hidden > 0 && !narrow) ChordCheckChip(count: hidden),
-        if (overflow > 0) _songOverflow(cs, overflow, narrow),
-      ],
-      preview: [
-        if (kinds.isNotEmpty) '${kinds.join('·')} 포함',
-        if (_previewOf(first) case final text when text.isNotEmpty) text,
-      ].join(' · '),
-      form: [
-        for (final e in songPieces)
-          if (_formSummary(e.song) case final text when text.isNotEmpty) text,
-      ].join('·'),
-      actions: [
-        if (songPieces.isNotEmpty)
-          (
-            minWidth: songLineNarrow,
-            button: onlySong != null
-                ? _editButton(
-                    '이 콘티에서만 내용 수정',
-                    () => onEditText(onlySong),
-                    _songIcon,
-                  )
-                : row.expanded
-                ? _editButton('아래 조각에서 수정하세요', null, _songIcon)
-                : _editButton('조각을 펼쳐 수정', () => onToggleSong(song), _songIcon),
-          ),
-        if (offeringUids.isNotEmpty)
-          (
-            minWidth: songLineWide,
-            button: _offeringButton(
-              cs,
-              isOffering,
-              '곡 전체를 헌금송으로 표시',
-              () => onSongOffering(song),
-              _songIcon,
-            ),
-          ),
-        if (backgroundUids.isNotEmpty)
-          (
-            minWidth: songLineWide,
-            button: _backgroundButton(
-              cs,
-              shown.any((b) => b != null),
-              shown.any((b) => b != null) ? '곡 전체 배경 수정' : '곡 전체 배경 바꾸기',
-              () => onSongBackground(song),
-              _songIcon,
-            ),
-          ),
-      ],
-      menu: [
-        (
-          label: row.expanded ? '조각 접기' : '조각 펼치기',
-          onTap: () => onToggleSong(song),
+    return ContiRowDraggable(
+      data: drag.data,
+      title: drag.title,
+      dragging: dragging,
+      child: ContiSongLine(
+        number: row.number,
+        arrow: ContiSongArrow(
+          title: title,
+          count: uids.length,
+          expanded: row.expanded,
+          onToggle: () => onToggleSong(song),
+          focusNode: songFocusUid == row.uid ? songFocus : null,
         ),
-        if (onlySong != null)
-          (label: '내용 수정', onTap: () => onEditText(onlySong)),
-        if (chords != null) (label: '조 바꾸기…', onTap: transpose),
-        if (offeringUids.isNotEmpty)
+        head: (narrow) => [
+          if (firstSong == null) _KindTag(_kindOf(first)!),
+          if (!narrow)
+            if (shown.length > 1)
+              const Padding(
+                padding: EdgeInsets.only(right: 6),
+                child: SongMixedChip(
+                  '배경 섞임',
+                  tooltip: '조각마다 배경이 달라요. 펼치면 볼 수 있어요',
+                ),
+              )
+            else if (shown.firstOrNull case final background?)
+              _BackgroundBadge(background: background),
+          _title(firstSong == null ? _nameOf(first.item) : title),
+          if (ordinal case (:final n, :final total))
+            _ordinal(cs, n, total, isSong: firstSong != null),
+          if (chords != null && !narrow)
+            if (mixedKey)
+              SongMixedChip(
+                '조 섞임',
+                tooltip: '조각마다 조가 달라요. 눌러서 하나로 맞출 수 있어요',
+                onTap: transpose,
+              )
+            else
+              // 어긋난 코드 수는 아래에서 조각을 합쳐 따로 보이므로 칩 자체에는 안 뜨게 한다.
+              ChordKeyChip(
+                song: chords.song.copyWith(
+                  lyrics: stripChords(chords.song.chordLyrics!),
+                ),
+                onTap: transpose,
+              ),
+          if (hidden > 0 && !narrow) ChordCheckChip(count: hidden),
+          if (overflow > 0) _songOverflow(cs, overflow, narrow),
+        ],
+        preview: [
+          if (kinds.isNotEmpty) '${kinds.join('·')} 포함',
+          if (_previewOf(first) case final text when text.isNotEmpty) text,
+        ].join(' · '),
+        form: [
+          for (final e in songPieces)
+            if (_formSummary(e.song) case final text when text.isNotEmpty) text,
+        ].join('·'),
+        title: title,
+        menu: [
           (
-            label: isOffering ? '헌금송 높낮이·디자인 수정' : '헌금송으로 표시',
-            onTap: () => onSongOffering(song),
+            label: row.expanded ? '조각 접기' : '조각 펼치기',
+            onTap: () => onToggleSong(song),
           ),
-        if (backgroundUids.isNotEmpty)
-          (label: '곡 전체 배경 바꾸기', onTap: () => onSongBackground(song)),
-        null,
-        (label: '묶음 풀기', onTap: () => onUnbindSong(song)),
-        (label: '곡 전체 제거', onTap: () => onRemove(uids.toSet())),
-      ],
-      close: _closeButton('곡 전체 제거', uids.toSet(), _songIcon),
-      handle: ContiDragHandle(
-        data: drag.data,
-        title: drag.title,
-        dragging: dragging,
+          if (onlySong != null)
+            (label: '내용 수정', onTap: () => onEditText(onlySong)),
+          if (chords != null) (label: '조 바꾸기…', onTap: transpose),
+          if (offeringUids.isNotEmpty)
+            (
+              label: isOffering ? '헌금송 높낮이·디자인 수정' : '헌금송으로 표시',
+              onTap: () => onSongOffering(song),
+            ),
+          if (backgroundUids.isNotEmpty)
+            (label: '곡 전체 배경 바꾸기', onTap: () => onSongBackground(song)),
+          null,
+          (label: '묶음 풀기', onTap: () => onUnbindSong(song)),
+          (label: '곡 전체 제거', onTap: () => onRemove(uids.toSet())),
+        ],
+        selected: selectedUids.containsAll(uids),
+        flash: !row.expanded && uids.any(flashUids.contains),
+        onTap: () => onSelect(row),
+        semanticLabel:
+            '${row.number}번, $title, 조각 ${uids.length}개로 된 곡, '
+            '${row.expanded ? '펼침' : '접힘'}',
       ),
-      selected: selectedUids.containsAll(uids),
-      flash: !row.expanded && uids.any(flashUids.contains),
-      onTap: () => onSelect(row),
-      semanticLabel:
-          '${row.number}번, $title, 조각 ${uids.length}개로 된 곡, '
-          '${row.expanded ? '펼침' : '접힘'}',
     );
   }
 
@@ -10565,59 +10462,43 @@ class _StagingPanel extends StatelessWidget {
     final canTranspose = otherSong && song.hasChords;
     void transpose() => _openTranspose(context, uid, song!);
     final drag = _dragOf([uid], '$title $label', song: run);
-    return ContiSongLine(
-      head: (narrow) => [
-        Padding(
-          padding: const EdgeInsets.only(right: 6),
-          child: Tooltip(message: '이 곡 안에서 센 쪽 번호예요', child: _title(label)),
-        ),
-        if (kind != null) _KindTag(kind),
-        if (background != null && !narrow)
-          _BackgroundBadge(background: background),
-        if (name.isNotEmpty) _title(name),
-        if (canTranspose && !narrow)
-          ChordKeyChip(song: song, onTap: transpose)
-        else if (hidden > 0 && !narrow)
-          ChordCheckChip(count: hidden),
-        if (overflow > 0) _songOverflow(cs, overflow, narrow),
-      ],
-      preview: _previewOf(entry),
-      actions: _itemActions(cs, entry, _songIcon, piece: true),
-      menu: [
-        if (item is ImageStagingItem && !_isFreePage(entry)) ...[
-          if (item.sourcePath != null) ...[
-            (label: '원본 열어 수정', onTap: () => onOpenSource(uid)),
-            (label: '원본에서 다시 불러오기', onTap: () => onReloadSource(uid)),
-          ],
-        ] else
-          (label: '이 조각 내용 수정', onTap: () => onEditText(uid)),
-        if (canTranspose) (label: '조 바꾸기…', onTap: transpose),
-        if (_canOffer(entry))
-          (
-            label: background?.isOffering == true
-                ? '헌금송 높낮이·디자인 수정'
-                : '이 조각만 헌금송으로 표시',
-            onTap: () => onOffering(uid),
+    return ContiRowDraggable(
+      data: drag.data,
+      title: drag.title,
+      dragging: dragging,
+      child: ContiSongLine(
+        head: (narrow) => [
+          Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: Tooltip(message: '이 곡 안에서 센 쪽 번호예요', child: _title(label)),
           ),
-        (label: '이 조각만 배경 바꾸기', onTap: () => onEditBackground(uid)),
-        null,
-        (label: '이 조각만 제거', onTap: () => onRemove({uid})),
-      ],
-      close: _closeButton('이 조각만 제거', {uid}, _songIcon),
-      handle: ContiDragHandle(
-        data: drag.data,
-        title: drag.title,
-        dragging: dragging,
+          if (kind != null) _KindTag(kind),
+          if (background != null && !narrow)
+            _BackgroundBadge(background: background),
+          if (name.isNotEmpty) _title(name),
+          if (canTranspose && !narrow)
+            ChordKeyChip(song: song, onTap: transpose)
+          else if (hidden > 0 && !narrow)
+            ChordCheckChip(count: hidden),
+          if (overflow > 0) _songOverflow(cs, overflow, narrow),
+        ],
+        preview: _previewOf(entry),
+        title: '$title $label',
+        menu: _itemMenu(
+          entry,
+          piece: true,
+          transpose: canTranspose ? transpose : null,
+        ),
+        selected: selectedUids.contains(uid),
+        flash: flashUids.contains(uid),
+        onTap: () => onSelect(row),
+        semanticLabel: [
+          '$title 조각 ${row.index - run.start + 1}',
+          label,
+          ?kind,
+          if (name.isNotEmpty) name,
+        ].join(', '),
       ),
-      selected: selectedUids.contains(uid),
-      flash: flashUids.contains(uid),
-      onTap: () => onSelect(row),
-      semanticLabel: [
-        '$title 조각 ${row.index - run.start + 1}',
-        label,
-        ?kind,
-        if (name.isNotEmpty) name,
-      ].join(', '),
     );
   }
 
@@ -10889,13 +10770,9 @@ class _StagingPanel extends StatelessWidget {
                         final item = entry.item;
                         final cs = Theme.of(context).colorScheme;
                         final isSelected = selectedUids.contains(entry.uid);
-                        final background = backgrounds[entry.uid];
-                        final isFreePage = _isFreePage(entry);
-                        final kind = _kindOf(entry);
                         final previewText = _previewOf(entry);
-                        final drag = _dragOf([
-                          entry.uid,
-                        ], _PraiseHomePageState._itemTitle(item));
+                        final title = _PraiseHomePageState._itemTitle(item);
+                        final drag = _dragOf([entry.uid], title);
                         final target = ContiInsertTarget(
                           key: ValueKey(entry.uid),
                           groupPath: row.group,
@@ -10903,141 +10780,104 @@ class _StagingPanel extends StatelessWidget {
                               rejectOf(data, rowIndex, zone),
                           onDrop: (data, zone) =>
                               onRowDrop(data, rowIndex, zone),
-                          child: Material(
-                            color: isSelected
-                                ? cs.secondaryContainer
-                                : flashUids.contains(entry.uid)
-                                ? cs.primary.withValues(alpha: 0.14)
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(
-                              AppRadius.control,
-                            ),
-                            child: InkWell(
+                          child: ContiRowDraggable(
+                            data: drag.data,
+                            title: drag.title,
+                            dragging: dragging,
+                            child: Material(
+                              color: isSelected
+                                  ? cs.secondaryContainer
+                                  : flashUids.contains(entry.uid)
+                                  ? cs.primary.withValues(alpha: 0.14)
+                                  : Colors.transparent,
                               borderRadius: BorderRadius.circular(
                                 AppRadius.control,
                               ),
-                              focusNode: songFocusUid == entry.uid
-                                  ? songFocus
-                                  : null,
-                              onTap: () => onSelect(row),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 4,
-                                  vertical: 6,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.control,
                                 ),
-                                child: Row(
-                                  children: [
-                                    SizedBox(
-                                      width: 28,
-                                      child: Center(
-                                        child: Text(
-                                          '${row.number}',
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w600,
-                                            color: cs.onSurfaceVariant,
-                                            fontFeatures: const [
-                                              FontFeature.tabularFigures(),
-                                            ],
+                                focusNode: songFocusUid == entry.uid
+                                    ? songFocus
+                                    : null,
+                                onTap: () => onSelect(row),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 6,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      SizedBox(
+                                        width: 28,
+                                        child: Center(
+                                          child: Text(
+                                            '${row.number}',
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                              color: cs.onSurfaceVariant,
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
                                           ),
                                         ),
                                       ),
-                                    ),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              if (kind != null) _KindTag(kind),
-                                              // 편집 페이지는 늘 배경을 갖고 있어 표시가 뜻이 없다.
-                                              if (background != null &&
-                                                  !isFreePage)
-                                                _BackgroundBadge(
-                                                  background: background,
-                                                ),
-                                              Flexible(
-                                                child: Text(
-                                                  _nameOf(item),
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                    fontSize: 13,
-                                                    fontWeight: FontWeight.w500,
-                                                  ),
-                                                ),
-                                              ),
-                                              if (ordinals[index] case (
-                                                :final n,
-                                                :final total,
-                                              ))
-                                                _ordinal(
-                                                  cs,
-                                                  n,
-                                                  total,
-                                                  isSong:
-                                                      item is SongStagingItem,
-                                                ),
-                                              if (item is SongStagingItem &&
-                                                  item.song.hasChords)
-                                                ChordKeyChip(
-                                                  song: item.song,
-                                                  onTap: () => _openTranspose(
-                                                    context,
-                                                    entry.uid,
-                                                    item.song,
-                                                  ),
-                                                ),
-                                              if (overflowCounts[entry.uid]
-                                                  case final count?)
-                                                _overflowChip(count),
-                                            ],
-                                          ),
-                                          if (previewText.isNotEmpty)
-                                            Text(
-                                              previewText,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                color: cs.onSurfaceVariant,
-                                              ),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            LayoutBuilder(
+                                              builder: (context, box) {
+                                                // 줄 폭 = 글 칸 + 여백 8 + 번호 28 + ⋯ 32
+                                                final width = box.maxWidth + 68;
+                                                final head = _itemHead(
+                                                  context,
+                                                  entry,
+                                                  ordinals[index],
+                                                  width < songLineNarrow,
+                                                );
+                                                return ContiHeadLine(
+                                                  children: head,
+                                                );
+                                              },
                                             ),
-                                          // 송폼 요약 `Intro·V1·C ×2` — 보일 라벨이 없으면 줄도 없다.
-                                          if (item is SongStagingItem &&
-                                              _formSummary(
-                                                item.song,
-                                              ).isNotEmpty)
-                                            Text(
-                                              _formSummary(item.song),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 12,
-                                                color: cs.onSurfaceVariant,
+                                            if (previewText.isNotEmpty)
+                                              Text(
+                                                previewText,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  color: cs.onSurfaceVariant,
+                                                ),
                                               ),
-                                            ),
-                                        ],
+                                            // 송폼 요약 `Intro·V1·C ×2` — 보일 라벨이 없으면 줄도 없다.
+                                            if (item is SongStagingItem &&
+                                                _formSummary(
+                                                  item.song,
+                                                ).isNotEmpty)
+                                              Text(
+                                                _formSummary(item.song),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  color: cs.onSurfaceVariant,
+                                                ),
+                                              ),
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                                    for (final a in _itemActions(
-                                      cs,
-                                      entry,
-                                      compactIcon,
-                                    ))
-                                      a.button,
-                                    const SizedBox(width: 4),
-                                    _closeButton('제거', {
-                                      entry.uid,
-                                    }, compactIcon),
-                                    ContiDragHandle(
-                                      data: drag.data,
-                                      title: drag.title,
-                                      dragging: dragging,
-                                    ),
-                                  ],
+                                      ContiMenuButton.of(
+                                        _itemMenu(entry),
+                                        title: title,
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -11549,6 +11389,7 @@ Future<List<BibleStagingItem>> _bibleItemsFor({
         text: page.map((v) => '${v.verse}. ${v.text}').join('\n'),
         subText: versesText(page, subTextsByChapter[key]),
         extraText: versesText(page, extraTextsByChapter[key]),
+        verseRange: bibleVerseRange(page, verses),
       ),
     );
   }
@@ -14345,14 +14186,14 @@ class _PreviewBox extends StatelessWidget {
         isBible = false;
       case BibleStagingItem(
         :final text,
-        :final reference,
+        :final slideTitle,
         :final subText,
         :final extraText,
       ):
         sampleText = text;
         sampleEnglishText = subText;
         sampleExtraText = extraText;
-        titleText = reference;
+        titleText = slideTitle;
         isBible = true;
       case BlankStagingItem(
         :final mainText,
@@ -14396,7 +14237,7 @@ class _PreviewBox extends StatelessWidget {
               imagePath: imagePath,
               bibleHeader: switch (previewItem) {
                 final BibleStagingItem b => bibleHeaderFor(
-                  reference: b.reference,
+                  reference: b.slideTitle,
                   subText: b.subText,
                   extraText: b.extraText,
                   style: style,
@@ -16600,6 +16441,31 @@ class _ItemBackgroundDialogState extends State<_ItemBackgroundDialog> {
   }
 }
 
+/// 시계만 얹는 레이어(바탕이 단색)에 깔 그림. 배경 영상 파일이 없어진 편집 페이지는 PNG 가 투명이라
+/// 그대로 쓰면 배경 그림이 레이어에 가려진다 — 배경 그림까지 한 장으로 굽는다.
+@visibleForTesting
+Future<String> clockPageImage(SlidePageData page) async {
+  final image = page.imagePath!;
+  if (page.style.backgroundImagePath == null) return image;
+  try {
+    return await const PageComposer().compose(
+      elements: [
+        PageImageElement(
+          id: 'page',
+          rect: const Rect.fromLTWH(0, 0, 1, 1),
+          path: image,
+        ),
+      ],
+      background: SlideBackground.fromStyle(page.style),
+      style: page.style,
+    );
+  } catch (e, st) {
+    // 여기서 던지면 발표 보내기가 통째로 실패한다 — 배경 그림만 포기한다.
+    await AppLogger.instance.error('[overlay] 시계 페이지 배경 굽기 실패', e, st);
+    return image;
+  }
+}
+
 /// 이 페이지에 깔 배경 영상(항목 배경의 영상). 페이지 자체 미디어·PPT 이미지 페이지에는 깔지 않는다
 /// (슬라이드 편집 페이지는 깐다).
 /// [checkFile] 이면 영상 파일이 아직 있는지도 본다(발표 창에 보낼 때만 — 썸네일마다 stat 하지 않게).
@@ -17445,7 +17311,9 @@ class _PresenterConsoleState extends State<_PresenterConsole> {
       return switch (_view.searchScope) {
         // 한 곡의 여러 페이지 중 첫 페이지만 결과로 친다.
         SlideSearchScope.title =>
-          slide.pageIndexInItem == 0 && norm(slide.title ?? '').contains(q),
+          slide.pageIndexInItem == 0 &&
+              (norm(slide.title ?? '').contains(q) ||
+                  norm(slide.pageReference).contains(q)),
         SlideSearchScope.lyrics => norm(
           '${slide.mainText} ${slide.englishText} ${slide.extraText}',
         ).contains(q),

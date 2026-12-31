@@ -360,7 +360,7 @@ void main() {
     }
   });
 
-  // 실제 목록 위젯(ContiTreeList·ContiGroupHeader·ContiDragHandle·ContiInsertTarget)에
+  // 실제 목록 위젯(ContiTreeList·ContiGroupHeader·ContiRowDraggable·ContiInsertTarget)에
   // 순수 함수를 물려 끌어 놓기를 끝까지 해 본다.
   group('목록 위젯', () {
     late ContiLayout state;
@@ -475,16 +475,14 @@ void main() {
                       margin: EdgeInsets.only(
                         left: item.group == null ? 0 : 20,
                       ),
-                      child: Row(
-                        children: [
-                          Expanded(child: Text('항목 ${item.uid}')),
-                          ContiDragHandle(
-                            key: Key('h${item.uid}'),
-                            data: ContiRowDrag(item.uid),
-                            title: '항목 ${item.uid}',
-                            dragging: dragging,
-                          ),
-                        ],
+                      child: ContiRowDraggable(
+                        key: Key('h${item.uid}'),
+                        data: ContiRowDrag(item.uid),
+                        title: '항목 ${item.uid}',
+                        dragging: dragging,
+                        child: Row(
+                          children: [Expanded(child: Text('항목 ${item.uid}'))],
+                        ),
                       ),
                     ),
                   );
@@ -501,7 +499,7 @@ void main() {
         tester.getCenter(from),
         kind: PointerDeviceKind.mouse,
       );
-      await g.moveTo(tester.getCenter(from) + const Offset(0, 6));
+      await g.moveTo(tester.getCenter(from) + const Offset(0, 8));
       await g.moveTo(to);
       await tester.pump();
       await g.up();
