@@ -108,17 +108,28 @@ class _SlideInlineEditorState extends State<SlideInlineEditor> {
       child: TapRegion(
         groupId: EditableText,
         onTapOutside: (_) => _finish(),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            SlideRenderView(data: data.withText('', '', '')),
-            LayoutBuilder(
-              builder: (context, constraints) => ListenableBuilder(
-                listenable: Listenable.merge(_texts),
-                builder: (context, _) => _box(constraints.biggest),
+        // F5(발표 시작) 등으로 포커스를 뺏겨도 담는다. 다른 앱에 다녀오는 동안(창 비활성)은 계속 고친다.
+        child: Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onFocusChange: (focused) {
+            final app = WidgetsBinding.instance.lifecycleState;
+            if (!focused && (app == null || app == AppLifecycleState.resumed)) {
+              _finish();
+            }
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              SlideRenderView(data: data.withText('', '', '')),
+              LayoutBuilder(
+                builder: (context, constraints) => ListenableBuilder(
+                  listenable: Listenable.merge(_texts),
+                  builder: (context, _) => _box(constraints.biggest),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

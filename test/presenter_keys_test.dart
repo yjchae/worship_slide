@@ -185,6 +185,141 @@ void main() {
       await finish(tester);
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+    testWidgets('발표 중 준비 화면을 누르면 ←/→ 는 미리보기만, 발표 보기로 가면 다시 관객 화면을 옮긴다', (
+      tester,
+    ) async {
+      await startPresentation(tester);
+      await tester.tap(find.text('콘티 준비'));
+      await settle(tester);
+      await press(tester, LogicalKeyboardKey.escape); // 열려 있던 찬양 추가 창 닫기
+      // 아직 준비 화면을 누르지 않았으면 예전처럼 관객 화면을 넘긴다.
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      final shown = shownPage();
+      expect(shown, 2);
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ContiTreeList),
+          matching: find.text(title),
+        ),
+      );
+      await settle(tester);
+      calls.clear();
+      expect(find.text('찬양 · 1 / $pageCount'), findsOneWidget);
+      for (var i = 0; i < pageCount + 1; i++) {
+        await press(tester, LogicalKeyboardKey.arrowRight);
+      }
+      expect(find.text('찬양 · $pageCount / $pageCount'), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(find.text('찬양 · ${pageCount - 1} / $pageCount'), findsOneWidget);
+      // 추가 창이 미리보기를 가린 동안에도 관객 화면은 그대로다.
+      await tester.tap(find.text('찬양 추가'));
+      await settle(tester);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(called('updatePage'), 0);
+
+      await tester.tap(find.text('발표 보기'));
+      await settle(tester);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect(shownPage(), shown + 1);
+      await finish(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('준비 화면은 발표 보기의 페이지를 따라가고, 고치던 글은 F5 에 담겨 나간다', (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(const MaterialApp(home: PraiseHomePage()));
+      await settle(tester);
+      await tester.tap(find.text('찬양 추가'));
+      await settle(tester);
+      await tester.tap(find.text(title));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(find.text(title));
+      await settle(tester);
+      // 자료 추가 창에 가려진 미리보기는 방향키로 옮기지 않는다.
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      await tester.tap(find.byTooltip('자료 추가 닫기'));
+      await settle(tester);
+      expect(find.text('찬양 · 1 / $pageCount'), findsOneWidget);
+
+      // 1번은 맨 앞 빈 페이지라 두 번 넘기면 곡의 2쪽이다.
+      await tester.tap(find.text('발표 보기'));
+      await settle(tester);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      await tester.tap(find.text('콘티 준비'));
+      await settle(tester);
+      expect(find.text('찬양 · 2 / $pageCount'), findsOneWidget);
+
+      await tester.tap(find.bySemanticsLabel(RegExp('글자를 눌러 바로 수정')));
+      await settle(tester);
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(SlideInlineEditor),
+          matching: find.byType(TextField),
+        ),
+        '시작 직전에 고침',
+      );
+      calls.clear();
+      await press(tester, LogicalKeyboardKey.f5);
+      final opened = calls.firstWhere((c) => c.method == 'openWindow');
+      expect((opened.arguments as Map)['main_text'], '시작 직전에 고침');
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      await tester.tap(find.text('발표 종료'));
+      await settle(tester);
+      await tester.tap(find.text('콘티 준비'));
+      await settle(tester);
+      expect(find.text('찬양 · 3 / $pageCount'), findsOneWidget);
+      await finish(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('준비 화면에서 페이지를 넣거나 지워도 미리보기에 보이는 항목부터 발표한다', (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(const MaterialApp(home: PraiseHomePage()));
+      await settle(tester);
+      await tester.tap(find.text('찬양 추가'));
+      await settle(tester);
+      await tester.tap(find.text(title));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(find.text(title));
+      await settle(tester);
+      await tester.tap(find.byTooltip('자료 추가 닫기'));
+      await settle(tester);
+
+      Future<String> startAndStop() async {
+        await tester.tap(find.text('발표 시작'));
+        await settle(tester);
+        final at = tester
+            .widget<Text>(find.textContaining(RegExp(r'^발표 중 \d')))
+            .data!;
+        await tester.tap(find.text('발표 종료'));
+        await settle(tester);
+        await tester.tap(find.text('콘티 준비'));
+        await settle(tester);
+        return at;
+      }
+
+      await tester.tap(find.byTooltip('새 페이지 추가'));
+      await settle(tester);
+      await tester.tap(find.text('빈 페이지').last);
+      await settle(tester);
+      // 맨 앞 빈 화면 + 곡 + 자동 여백 + 넣은 빈 페이지.
+      final total = pageCount + 3;
+      expect(await startAndStop(), '발표 중 $total / $total');
+
+      await press(tester, LogicalKeyboardKey.delete);
+      await tester.tap(find.text('삭제').last);
+      await settle(tester);
+      // 끝 항목을 지우면 바로 앞 페이지(곡의 끝)로.
+      expect(find.text('찬양 · $pageCount / $pageCount'), findsOneWidget);
+      expect(await startAndStop(), '발표 중 ${pageCount + 1} / ${pageCount + 1}');
+      await finish(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
     testWidgets('준비 화면: 미리보기 글자를 눌러 그 자리에서 고치고 ⌘Z 로 되돌린다', (tester) async {
       tester.view.physicalSize = const Size(1280, 800);
       tester.view.devicePixelRatio = 1;

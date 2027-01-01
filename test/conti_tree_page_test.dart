@@ -218,6 +218,75 @@ void main() {
     await settle(tester);
   });
 
+  testWidgets('찬양·말씀 추가 창은 ESC 로 닫힌다(검색 칸에 커서·포커스 없음·발표 중)', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const MaterialApp(home: PraiseHomePage()));
+    await settle(tester);
+    Future<void> esc() async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+    }
+
+    for (final label in ['찬양 추가', '말씀 추가']) {
+      for (final typing in [true, false]) {
+        await tester.tap(find.text(label));
+        await settle(tester);
+        expect(find.text('자료 미리보기'), findsOneWidget);
+        if (typing) {
+          await tester.tap(find.byType(TextField).hitTestable().first);
+          await tester.pump();
+          expect(
+            FocusManager.instance.primaryFocus?.context
+                ?.findAncestorWidgetOfExactType<EditableText>(),
+            isNotNull,
+          );
+        } else {
+          FocusManager.instance.primaryFocus?.unfocus();
+          await tester.pump();
+        }
+        await esc();
+        expect(find.text('자료 미리보기'), findsNothing);
+      }
+    }
+
+    // 발표 중에도 창만 닫히고 발표는 그대로다.
+    await tester.tap(find.text('찬양 추가'));
+    await settle(tester);
+    await tester.tap(find.byTooltip('찬양 담기').first);
+    await settle(tester);
+    await tester.tap(find.text('발표 시작'));
+    await settle(tester);
+    await tester.tap(find.text('콘티 준비'));
+    await settle(tester);
+    await tester.tap(find.text('찬양 추가'));
+    await settle(tester);
+    await esc();
+    expect(find.text('자료 미리보기'), findsNothing);
+    expect(find.text('발표 종료'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('발표 종료'));
+    await tester.pumpWidget(const SizedBox());
+    await settle(tester);
+  });
+
+  testWidgets('아주 좁은 창(420)에서도 디자인 줄이 넘치지 않고 탭을 누를 수 있다', (tester) async {
+    tester.view.physicalSize = const Size(420, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const MaterialApp(home: PraiseHomePage()));
+    await settle(tester);
+    final bible = find.byKey(const ValueKey('design-tab-bible'));
+    await tester.ensureVisible(bible);
+    await tester.tap(bible);
+    await settle(tester);
+    expect(find.text('역본 나란히'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await settle(tester);
+  });
+
   testWidgets('800×600 큰 글자에서도 준비 화면이 넘치지 않는다', (tester) async {
     tester.view.physicalSize = const Size(800, 600);
     tester.view.devicePixelRatio = 1;

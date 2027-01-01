@@ -488,6 +488,10 @@ class _PraiseHomePageState extends State<PraiseHomePage>
   bool _isStagingCollapsed = false;
   // 최상위 탭: 0 편집(콘티·검색·디자인), 1 발표 보기
   late final TabController _mainTabController;
+
+  /// 발표 중 준비 화면을 한 번이라도 눌렀는지 — 그때부터 ←/→ 는 관객 화면이 아니라 미리보기를 옮긴다.
+  /// 탭을 옮기면 풀린다.
+  bool _preparationFocused = false;
   final Map<String, String> _slideNotes = {};
   // 발표자 휴대폰(리모컨)에 띄운 메시지. 페이지와 무관하고 콘티에 저장하지 않는다.
   // 알림처럼 보낸 지 60초 뒤 비운다(_messageTimer). id 는 보낼 때마다 올려 같은 글도 다시 뜨게 한다.
@@ -751,6 +755,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
   }
 
   void _onMainTabChanged() {
+    _preparationFocused = false;
     // 성경 음성 검색은 발표 보기에서만 쓴다.
     if (_mainTabController.index != 1 && _voice.value != null) _stopVoice();
     // 발표 전 번호 입력은 발표 보기에서만 보이므로 탭을 떠나면 버린다.
@@ -1903,6 +1908,9 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       );
       return;
     }
+    // 미리보기에서 고치던 글(SlideInlineEditor)은 포커스를 잃으면 담긴다 — 고친 글로 시작하게 먼저 놓는다.
+    FocusManager.instance.primaryFocus?.unfocus();
+    FocusManager.instance.applyFocusChangesIfNeeded();
     try {
       _pageTimers.clear();
       final pageData = (await _presentablePage(
@@ -1942,7 +1950,12 @@ class _PraiseHomePageState extends State<PraiseHomePage>
   }
 
   void _resetPresentationState() {
-    if (_isPresentationOpen) _presenterView.timer.stop();
+    if (_isPresentationOpen) {
+      _presenterView.timer.stop();
+      // 준비 화면도 마지막으로 나간 페이지를 보인다 — 다시 시작하면 보이는 그 페이지부터 나가게.
+      final slide = _allSlides.elementAtOrNull(_currentSlideIndex);
+      if (slide != null) _previewStagingUid = slide.stagingUid;
+    }
     // 발표가 끝나면 자동 넘기기도 멈춘다(다음 발표에서 저절로 넘어가지 않게).
     _presenterView.autoAdvance.stop();
     _pageTimers.clear();
@@ -3638,17 +3651,33 @@ class _PraiseHomePageState extends State<PraiseHomePage>
         !_presentationFocusNode.hasFocus &&
         !_isTextFieldFocused &&
         (_presenterKeys.contains(event.logicalKey) && _presenterKeysActive ||
-            _previewKeys.contains(event.logicalKey) && _previewKeysActive)) {
+            _previewKeys.contains(event.logicalKey) && _previewKeysActive ||
+            _closesResources(event))) {
       _presentationFocusNode.requestScopeFocus();
       FocusManager.instance.applyFocusChangesIfNeeded();
     }
     return false;
   }
 
+  /// ESC = 찬양·말씀 추가 창 닫기(검색 칸에 커서가 있어도). 발표 중 번호를 누르던 참이면 번호 취소가 먼저다.
+  bool _closesResources(KeyEvent event) =>
+      event is KeyDownEvent &&
+      event.logicalKey == LogicalKeyboardKey.escape &&
+      _showResources &&
+      _mainTabController.index == 0 &&
+      _slideJumpBuffer.isEmpty &&
+      ModalRoute.of(context)?.isCurrent != false;
+
   /// 넘기기·번호 이동·B·발표 종료. 발표 FocusScope 에 걸려 있어 handled 가 앱 기본 Shortcuts 를
   /// 막는다.
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is KeyUpEvent || !_presenterKeysActive) {
+    if (_closesResources(event)) {
+      _closeResources();
+      return KeyEventResult.handled;
+    }
+    if (event is KeyUpEvent ||
+        !_presenterKeysActive ||
+        _preparationFocused && _previewKeys.contains(event.logicalKey)) {
       return _handlePreviewKey(event);
     }
 
@@ -3859,7 +3888,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     final at = _indexAfterSelectedItem();
     if (at == 0 ||
         !_stagingItems.any((entry) => entry.uid == _previewStagingUid)) {
-      return '콘티 끝에 추가';
+      return _appendLabel;
     }
     return '${_stagingItems[at - 1].item.displayTitle} 다음에 추가';
   }
@@ -3994,11 +4023,22 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     return uid;
   }
 
+  /// 방금 넣거나 고친 항목을 미리보기에 띄운다. 준비 화면에서는 발표를 시작할 페이지도 그 항목으로 맞춘다
+  /// (이미 그 항목의 페이지면 그대로). 발표 보기의 현재 위치는 안 옮긴다. setState 안에서 항목을 바꾼 뒤 부른다.
+  void _showInPreview(int uid) {
+    _previewStagingUid = uid;
+    if (_isPresentationOpen || _mainTabController.index != 0) return;
+    if (_allSlides.elementAtOrNull(_currentSlideIndex)?.stagingUid == uid) {
+      return;
+    }
+    _currentSlideIndex = _findFirstSlideForStaging(uid);
+  }
+
   void _addBlankItem() {
     setState(() {
       final uid = _nextUid++;
       _insertNewItem(_indexAfterSelectedItem(), uid, const BlankStagingItem());
-      _previewStagingUid = uid;
+      _showInPreview(uid);
     });
   }
 
@@ -4126,7 +4166,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       } else {
         _itemBackgrounds[uid] = design;
       }
-      _previewStagingUid = uid;
+      _showInPreview(uid);
     });
     if (result.design != null) await _rememberSermonDesign(result.design!);
     await _sendCurrentSlide();
@@ -4163,7 +4203,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
           ),
         );
         _itemBackgrounds[uid] = result.design!;
-        _previewStagingUid = uid;
+        _showInPreview(uid);
       });
       await _rememberSermonDesign(result.design!);
       await _sendCurrentSlide();
@@ -4171,8 +4211,8 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       final result = await _showMediaDialog(kind: media);
       if (result == null || !mounted) return;
       setState(() {
-        _previewStagingUid = place(
-          BlankStagingItem(mainText: result.text, media: result.media),
+        _showInPreview(
+          place(BlankStagingItem(mainText: result.text, media: result.media)),
         );
       });
       await _sendCurrentSlide();
@@ -4258,7 +4298,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       _itemBackgrounds[uid] = result.background.copyWith(
         pageElements: result.elements,
       );
-      _previewStagingUid = uid;
+      _showInPreview(uid);
     });
     await _sendCurrentSlide();
   }
@@ -4334,7 +4374,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       _itemBackgrounds[uid] = result.background.copyWith(
         pageElements: result.elements,
       );
-      _previewStagingUid = uid;
+      _showInPreview(uid);
     });
     await _sendCurrentSlide();
     if (restoredPages) {
@@ -5770,7 +5810,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       setState(() {
         _itemBackgrounds[uid] = background;
         _setFreePageImages(uid, paths);
-        _previewStagingUid = uid;
+        _showInPreview(uid);
       });
       await _sendCurrentSlide();
       return true;
@@ -5778,7 +5818,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
 
     setState(() {
       _setBackground(uids ?? {uid}, result.background);
-      if (uids == null) _previewStagingUid = uid;
+      if (uids == null) _showInPreview(uid);
     });
     await _sendCurrentSlide();
     return true;
@@ -5874,7 +5914,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     if (design == null) {
       setState(() {
         _setBackground(targets, null);
-        if (uids == null) _previewStagingUid = uid;
+        if (uids == null) _showInPreview(uid);
       });
       await _sendCurrentSlide();
       return;
@@ -5917,7 +5957,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
           lyricsOffsetY: placement.offsetY,
         ),
       );
-      if (uids == null) _previewStagingUid = uid;
+      if (uids == null) _showInPreview(uid);
     });
     await _sendCurrentSlide();
   }
@@ -6006,7 +6046,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
         for (final item in items) {
           final uid = _nextUid++;
           _insertNewItem(insertIndex++, uid, item);
-          _previewStagingUid = uid;
+          _showInPreview(uid);
         }
       });
     }
@@ -6204,7 +6244,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
         // 슬라이드 사이에 자동 여백(빈 장)을 끼우지 않는다 — 원본 PPT 장 수 그대로.
         // 마지막 장은 두어 뒤에 담는 곡 앞에 평소처럼 여백이 붙게 한다.
         _noSpacerUids.addAll(uids.take(uids.length - 1));
-        _previewStagingUid = uids.first;
+        _showInPreview(uids.first);
       },
       flash: uids,
     );
@@ -7481,6 +7521,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     final nowKey = slides.isEmpty
         ? null
         : _slideInfoKey(slides[_currentSlideIndex.clamp(0, slides.length - 1)]);
+    final previewBefore = _previewStagingUid;
     final undo = _VoiceUndo.capture(this);
     setState(() {
       _editingGroupKey = null;
@@ -7495,6 +7536,9 @@ class _PraiseHomePageState extends State<PraiseHomePage>
         if (found >= 0) _currentSlideIndex = found;
       }
       _clampCurrentSlideIndex();
+      // 보던 항목을 지워 미리보기가 다른 항목으로 갔으면 시작할 페이지도 그리로.
+      final preview = _previewStagingUid;
+      if (preview != null && preview != previewBefore) _showInPreview(preview);
       _moveUndo = undo..after = _VoiceUndo.capture(this);
       _moveUndoSlideKey = nowKey;
       _moveUndoSeq = ++_undoSeq;
@@ -8744,6 +8788,10 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       for (final (index, slide) in slides.indexed)
         if (slide.stagingUid == uid && !slide.isAutoSpacer) index,
     ];
+    // 발표 전에는 지금 슬라이드가 곧 미리보기다(발표 보기에서 옮긴 페이지도, 발표를 시작할 페이지도 같다).
+    if (!_isPresentationOpen && pages.contains(_currentSlideIndex)) {
+      return (pages: pages, current: _currentSlideIndex);
+    }
     final page = _workspacePage;
     return (
       pages: pages,
@@ -8763,10 +8811,12 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     });
   }
 
-  /// 준비 화면에서 ←/→ 로 고른 항목의 페이지를 옮길 수 있을 때. 발표 중에는 방향키가 관객 화면을 넘긴다.
+  /// 준비 화면에서 ←/→ 로 고른 항목의 페이지를 옮길 수 있을 때. 발표 중에는 준비 화면을 누른 뒤부터다
+  /// ([_preparationFocused], 그 전에는 관객 화면을 넘긴다).
   bool get _previewKeysActive =>
-      !_isPresentationOpen &&
+      (!_isPresentationOpen || _preparationFocused) &&
       _mainTabController.index == 0 &&
+      !_showResources &&
       _stagingItems.isNotEmpty &&
       ModalRoute.of(context)?.isCurrent != false;
 
@@ -9275,7 +9325,11 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                                       sizing: StackFit.expand,
                                       children: [
                                         for (final (i, child) in [
-                                          workspace,
+                                          Listener(
+                                            onPointerDown: (_) =>
+                                                _preparationFocused = true,
+                                            child: workspace,
+                                          ),
                                           presenterConsole,
                                         ].indexed)
                                           ExcludeFocus(
@@ -11187,6 +11241,8 @@ class _StagingPanel extends StatelessWidget {
 
 // ── SearchAndBiblePanel (탭 패널) ─────────────────────────────────────────
 
+const _appendLabel = '콘티 끝에 추가';
+
 class _SearchAndBiblePanel extends StatelessWidget {
   const _SearchAndBiblePanel({
     required this.searchController,
@@ -11328,7 +11384,9 @@ class _SearchAndBiblePanel extends StatelessWidget {
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                insertionLabel,
+                tabController.index == 0 && insertionLabel != _appendLabel
+                    ? '＋ $insertionLabel · 더블클릭은 콘티 끝에 추가'
+                    : insertionLabel,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodySmall,
@@ -13031,22 +13089,35 @@ class _DesignRibbonState extends State<_DesignRibbon> {
       height: 40,
       child: Row(
         children: [
-          const SizedBox(width: 14),
-          Icon(Icons.palette_outlined, size: 16, color: cs.onSurfaceVariant),
-          const SizedBox(width: 6),
-          const Text(
-            '디자인',
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(width: 14),
-          for (final tab in _RibbonTab.values)
-            _RibbonTabButton(
-              key: ValueKey('design-tab-${tab.name}'),
-              tab: tab,
-              isSelected: !widget.isCollapsed && tab == _tab,
-              onTap: () => _selectTab(tab),
+          // 좁은 창(Windows 는 최소 크기가 없다)에서는 탭이 가로로 스크롤된다.
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  const SizedBox(width: 14),
+                  Icon(
+                    Icons.palette_outlined,
+                    size: 16,
+                    color: cs.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 6),
+                  const Text(
+                    '디자인',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(width: 14),
+                  for (final tab in _RibbonTab.values)
+                    _RibbonTabButton(
+                      key: ValueKey('design-tab-${tab.name}'),
+                      tab: tab,
+                      isSelected: !widget.isCollapsed && tab == _tab,
+                      onTap: () => _selectTab(tab),
+                    ),
+                ],
+              ),
             ),
-          const Spacer(),
+          ),
           TextButton.icon(
             onPressed: widget.onResetTextLayout,
             icon: const Icon(Icons.restart_alt_rounded, size: 16),
@@ -19710,28 +19781,34 @@ class _ElapsedClockState extends State<_ElapsedClock> {
           ],
         ),
         const SizedBox(height: 6),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Text(
-              _fmt(elapsed),
-              style: TextStyle(
-                fontSize: 30,
-                fontWeight: FontWeight.w800,
-                height: 1.0,
-                fontFeatures: const [FontFeature.tabularFigures()],
-                color: over ? cs.error : cs.onSurface,
+        // 글자 배율이 크면 좁은 칸을 넘는다 — 줄여서 한 줄로.
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                _fmt(elapsed),
+                style: TextStyle(
+                  fontSize: 30,
+                  fontWeight: FontWeight.w800,
+                  height: 1.0,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  color: over ? cs.error : cs.onSurface,
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
-            Padding(
-              padding: const EdgeInsets.only(bottom: 3),
-              child: Text(
-                TimeOfDay.now().format(context),
-                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+              const SizedBox(width: 8),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 3),
+                child: Text(
+                  TimeOfDay.now().format(context),
+                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
         const SizedBox(height: 6),
         ClipRRect(
