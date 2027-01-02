@@ -12,8 +12,10 @@ import 'package:worship_slides/src/features/praise/data/praise_repository.dart';
 import 'package:worship_slides/src/features/praise/domain/export_style.dart';
 import 'package:worship_slides/src/features/praise/domain/page_element.dart';
 import 'package:worship_slides/src/features/praise/domain/praise_song.dart';
+import 'package:worship_slides/src/features/praise/presentation/page_canvas.dart';
 import 'package:worship_slides/src/features/praise/presentation/page_to_free.dart';
 import 'package:worship_slides/src/features/praise/presentation/praise_home_page.dart';
+import 'package:worship_slides/src/features/praise/presentation/slide_page_data.dart';
 import 'package:worship_slides/src/features/praise/presentation/slide_render_view.dart';
 
 /// 발표 보기 '자유 편집 페이지로 바꾸기': 요소 목록 만들기(순수) + 곡이 앞/편집/뒤로 나뉘고 ⌘Z 로 돌아오는지.
@@ -110,6 +112,103 @@ void main() {
     );
     expect(bible, hasLength(1));
     expect((bible.single as PageTextElement).rich, isNull);
+  });
+
+  testWidgets("성경 '역본 나란히'는 그 모양 그대로: 글자 자리가 미리보기와 같다", (tester) async {
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final panel = style.copyWith(
+      bibleLayout: BibleLayout.panel,
+      bibleLineSpacing: 1.1,
+    );
+    const main = '1. 태초에 하나님이\n2. 땅이 혼돈하고';
+    const sub = '1. In the beginning\n2. Now the earth';
+    const header = (
+      title: '창세기 1장 1~2절',
+      label: '새번역',
+      subLabel: 'NIV',
+      extraLabel: '',
+    );
+    final els = freePageElements(
+      panel,
+      main: main,
+      sub: sub,
+      isBible: true,
+      title: '창 1:1-2',
+      header: header,
+    );
+    // 제목·구분선·(이름표·절 표) × 2
+    expect(els.map((e) => e.runtimeType), [
+      PageTextElement,
+      PageShapeElement,
+      PageTextElement,
+      PageTableElement,
+      PageTextElement,
+      PageTableElement,
+    ]);
+    // 저장 왕복에서 버려지지 않는다.
+    for (final e in els) {
+      expect(PageElement.fromJson(e.toJson()).runtimeType, e.runtimeType);
+    }
+
+    const texts = [
+      '창세기 1장 1~2절',
+      '새번역',
+      '태초에 하나님이',
+      '땅이 혼돈하고',
+      'NIV',
+      'In the beginning',
+      'Now the earth',
+    ];
+    Future<Map<String, Offset>> places(Widget page) async {
+      await tester.pumpWidget(
+        MaterialApp(home: SizedBox(width: 1920, height: 1080, child: page)),
+      );
+      return {
+        for (final t in texts)
+          t: tester.getTopLeft(
+            find.byWidgetPredicate(
+              (w) =>
+                  w is RichText &&
+                  w.text.toPlainText().replaceAll('\u2060', '') == t,
+            ),
+          ),
+      };
+    }
+
+    final preview = await places(
+      SlideRenderView(
+        data: SlidePageData(
+          mainText: main,
+          englishText: sub,
+          isBible: true,
+          pageIndex: 0,
+          totalPages: 1,
+          style: panel,
+          bibleHeader: header,
+        ),
+      ),
+    );
+    final free = await places(
+      PageCanvas(elements: els, backgroundColor: panel.backgroundColor),
+    );
+    for (final t in texts) {
+      expect((free[t]! - preview[t]!).distance, lessThan(2), reason: t);
+    }
+  });
+
+  test("'역본 나란히' 긴 절은 낱말 사이에서만 줄이 나뉜다", () {
+    final verse = List.filled(40, '하나님이 세상을').join(' ');
+    final els = freePageElements(
+      style.copyWith(bibleLayout: BibleLayout.panel),
+      main: '1. $verse',
+      isBible: true,
+      title: '창 1:1',
+    );
+    final text = els.whereType<PageTableElement>().single.cells.last.box.text;
+    expect(text, contains('\n'));
+    expect(text.replaceAll('\n', ' '), verse);
   });
 
   testWidgets('가운데 페이지만 바뀌고 앞뒤는 곡으로 남고, ⌘Z 로 한 곡이 돌아온다', (tester) async {

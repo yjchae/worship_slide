@@ -446,6 +446,7 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
 - **성경 '역본 나란히' 레이아웃** (기획 `.claude-office/work/20261202-1945-bible-layout/`): `ExportStyle.bibleLayout`(`enum BibleLayout { classic, panel }`, JSON `bible_layout`, 모르는 값 = classic)·`bibleAccentColor`(JSON `bible_accent_color`, 기본 `#D9C27A`) — `fromJson`·`ExportStyleStore` 두 곳. 전역 값이고 classic 은 예전 모양 그대로.
   panel = 왼쪽 위 제목(`bibleDisplayTitle`: `이사야 19장 1~2절`, 시편은 `편`, 한글 없는 책은 `Isaiah 19:1-2`) + 구분선 + 역본마다 이름표(강조색) 블록, 절 번호는 강조색·마침표 없음·내어쓰기, 보조·추가 블록은 본문 색 72% 를 배경에 섞은 색. **소제목(단락 제목)은 없다**(대표 결정 — DB·콘티 저장 형식 그대로).
   PPTX 는 `python_bridge` 가 성경 항목에 `display_title`·`version_label`·`sub_label`·`extra_label` 을 싣고(참조를 `exportPresentation(bibleVersions:)` 로 못 풀면 제목 = 참조, 이름표 없음) `ppt_tool.py` `_add_bible_panel_slide` 가 글 상자·선으로 그린다(자동 축소 없음). 배치 수치는 기획 폴더 `01-디자인.md`.
+  '자유 편집 페이지로 바꾸기'도 이 모양을 따른다(`page_to_free.dart` `_panelElements`: 제목·구분선 + 역본마다 이름표 글 상자·테두리 없는 절 표(번호 | 본문), 감긴 줄은 진짜 줄바꿈).
   발표 창은 panel 성경을 투명 `textOnly` PNG 로 구워 그림 페이지로 보낸다(`_presentablePage`, 배경은 네이티브가 깐다). 싱어·휴대폰·OBS 는 글 그대로 받는다.
   제목 크기는 본문(`bibleFontSize`)과 따로 `biblePanelTitleFontSize`(JSON `bible_panel_title_font_size`, 기본 42, 16~120 clamp, `fromJson`·`ExportStyleStore` 두 곳; PPTX 는 키가 없으면 본문 × 1.4). 제목 상자 높이 = max(0.8in, 크기 × 1.25pt)이고 0.8in 를 넘은 만큼 구분선(1.35in)·본문 시작(1.6in)을 내린다(본문 끝 7.1in·자동 축소 없음 그대로).
   제목 색도 따로 `biblePanelTitleTextColor`(JSON `bible_panel_title_text_color`, 기본 null = 본문 색 `bibleTextColor` 을 따름 — null 이면 JSON 에 안 쓴다, `fromJson`·`ExportStyleStore` 두 곳, 화면은 `effectiveBiblePanelTitleColor`; PPTX 도 키가 없으면 본문 색).

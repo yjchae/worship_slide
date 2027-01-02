@@ -3117,6 +3117,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
           extra: info.extraText,
           isBible: info.isBible,
           title: info.title,
+          header: info.bibleHeader,
         ),
       ),
     );

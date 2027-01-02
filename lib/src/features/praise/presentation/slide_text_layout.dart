@@ -156,7 +156,6 @@ class SlideTextLayout {
   /// 한글은 음절마다 줄이 나뉠 수 있어, 한글 음절 사이·한글과 ASCII 숫자·영문 사이('3천명', 'Jesus께서')에
   /// word joiner 를 넣어 낱말째 다음 줄로 보낸다. 영문끼리는 원래 안 나뉘므로 안 넣는다.
   /// 그 밖의 글자 옆엔 넣지 않는다 — 이모지 서로게이트 쌍·결합 문자·NFD 자모 사이에 끼면 글자가 깨진다.
-  @visibleForTesting
   static String keepWords(String s) => s.replaceAllMapped(
     RegExp(r'(?<=[가-힣])(?=[가-힣0-9A-Za-z])|(?<=[0-9A-Za-z])(?=[가-힣])'),
     (_) => '\u2060',
@@ -236,7 +235,6 @@ class SlideTextLayout {
 
   /// 역본 블록(본문 → 보조 → 추가): 이름표('' = 없음)·절 줄·글자·번호·이름표 스타일·번호 칸 폭.
   /// 글이 빈 블록은 뺀다. [fontScale] 은 이름표·번호·틈까지 같이 줄인다(제목·구분선은 안 탐).
-  @visibleForTesting
   static List<
     ({
       String label,
@@ -342,13 +340,13 @@ class SlideTextLayout {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (var b = 0; b < blocks.length; b++) ...[
-          if (b > 0) SizedBox(height: body * _panelBlockGap),
+          if (b > 0) SizedBox(height: body * panelBlockGap),
           if (blocks[b].label.isNotEmpty) ...[
             Text(blocks[b].label, style: blocks[b].labelStyle, softWrap: false),
-            SizedBox(height: body * _panelLabelGap),
+            SizedBox(height: body * panelLabelGap),
           ],
           for (final (i, (number, verse)) in blocks[b].lines.indexed) ...[
-            if (_gapBefore(i, number)) SizedBox(height: blocks[b].verseGap),
+            if (panelGapBefore(i, number)) SizedBox(height: blocks[b].verseGap),
             Row(
               crossAxisAlignment: CrossAxisAlignment.baseline,
               textBaseline: TextBaseline.alphabetic,
@@ -377,14 +375,14 @@ class SlideTextLayout {
     );
   }
 
-  static const double _panelBlockGap = 0.8;
-  static const double _panelLabelGap = 0.3;
+  static const double panelBlockGap = 0.8;
+  static const double panelLabelGap = 0.3;
 
   /// 한 블록 안 절 사이 틈 = 블록 글자 크기 × 이 값(PPTX space_before 와 같은 값).
   static const double _panelVerseGap = 0.4;
 
   /// 둘째 절부터, 번호 있는 줄 앞에만 틈을 둔다(이어진 줄·첫 절 앞은 없음).
-  static bool _gapBefore(int index, String number) =>
+  static bool panelGapBefore(int index, String number) =>
       index > 0 && number.isNotEmpty;
 
   /// '역본 나란히' 본문 영역 높이 대비 글자 높이.
@@ -402,15 +400,15 @@ class SlideTextLayout {
       return h;
     }
 
-    var height = (blocks.length - 1) * body * _panelBlockGap;
+    var height = (blocks.length - 1) * body * panelBlockGap;
     for (final b in blocks) {
       if (b.label.isNotEmpty) {
         height +=
             measure(b.label, b.labelStyle, double.infinity) +
-            body * _panelLabelGap;
+            body * panelLabelGap;
       }
       for (final (i, (number, verse)) in b.lines.indexed) {
-        if (_gapBefore(i, number)) height += b.verseGap;
+        if (panelGapBefore(i, number)) height += b.verseGap;
         height += measure(
           keepWords(verse),
           b.text,
@@ -470,7 +468,7 @@ class SlideTextLayout {
   static double editGap(SlidePageData data, double fontScale) =>
       (data.isBible ? data.style.bibleFontSize : data.style.fontSize) *
       fontScale *
-      (isPanel(data) ? _panelBlockGap : _blockGap(data));
+      (isPanel(data) ? panelBlockGap : _blockGap(data));
 
   static bool showsSub(SlidePageData data) =>
       data.style.includeEnglishLyrics && data.englishText.isNotEmpty;
