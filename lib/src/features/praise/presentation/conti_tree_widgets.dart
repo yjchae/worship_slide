@@ -10,6 +10,7 @@ import '../domain/conti_tree.dart';
 import '../domain/group_style.dart';
 import 'conti_insert_target.dart';
 import 'conti_song_row.dart';
+import 'preview_size.dart';
 
 /// 썸네일을 끄는 동안([isActive]) 마우스가 목록 가장자리에 가면 그쪽으로 저절로 스크롤한다.
 /// Draggable 은 스스로 스크롤하지 않아서, 멀리 있는 PPT 중간으로 옮기려면 필요하다.
@@ -156,25 +157,60 @@ class _ContiTreeListState extends State<ContiTreeList> {
   final _listKey = GlobalKey();
 
   @override
+  void initState() {
+    super.initState();
+    contiThumbSize.addListener(_keepPlace);
+  }
+
+  RenderSliverMultiBoxAdaptor? get _list {
+    final list = _listKey.currentContext?.findRenderObject();
+    return mounted &&
+            _controller.hasClients &&
+            list is RenderSliverMultiBoxAdaptor
+        ? list
+        : null;
+  }
+
+  /// 미리보기 크기가 바뀌면 줄 높이가 모두 바뀐다. 고른 줄(안 보이면 맨 위 줄)을 화면의 같은 자리에 둔다.
+  void _keepPlace() {
+    final list = _list;
+    if (list == null) return;
+    final top = _controller.offset;
+    final bottom = top + _controller.position.viewportDimension;
+    RenderBox? anchor;
+    for (var c = list.firstChild; c != null; c = list.childAfter(c)) {
+      final at = list.childScrollOffset(c)!;
+      final shown = at + c.size.height > top && at < bottom;
+      if (shown && (anchor == null || list.indexOf(c) == widget.revealIndex)) {
+        anchor = c;
+      }
+    }
+    if (anchor == null) return;
+    final index = list.indexOf(anchor);
+    final dy = list.childScrollOffset(anchor)! - top;
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _scrollTo(index, dy: dy, tries: 4),
+    );
+  }
+
+  @override
   void didUpdateWidget(ContiTreeList old) {
     super.didUpdateWidget(old);
     if (old.revealKey != widget.revealKey) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(4));
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
     }
   }
 
-  /// 아직 안 그려진 행은 그려진 행의 평균 높이로 어림해 옮긴 뒤 [tries] 번까지 다시 맞춘다.
-  void _reveal(int tries) {
+  void _reveal() {
     final index = widget.revealIndex;
-    final list = _listKey.currentContext?.findRenderObject();
-    if (!mounted ||
-        index == null ||
-        index >= widget.itemCount ||
-        _dragging.value ||
-        !_controller.hasClients ||
-        list is! RenderSliverMultiBoxAdaptor) {
-      return;
-    }
+    if (index != null && !_dragging.value) _scrollTo(index, tries: 4);
+  }
+
+  /// [index] 행이 보이게([dy] 가 있으면 화면 위에서 그만큼 아래에 오게) 스크롤한다.
+  /// 아직 안 그려진 행은 그려진 행의 평균 높이로 어림해 옮긴 뒤 [tries] 번까지 다시 맞춘다.
+  void _scrollTo(int index, {double? dy, required int tries}) {
+    final list = _list;
+    if (list == null || index >= widget.itemCount) return;
     final first = list.firstChild, last = list.lastChild;
     if (first == null || last == null) return;
     RenderBox? row = first;
@@ -183,7 +219,9 @@ class _ContiTreeListState extends State<ContiTreeList> {
     }
     final pos = _controller.position;
     double target;
-    if (row != null) {
+    if (row != null && dy != null) {
+      target = list.childScrollOffset(row)! - dy;
+    } else if (row != null) {
       final viewport = RenderAbstractViewport.of(row);
       final top = viewport.getOffsetToReveal(row, 0).offset;
       final bottom = viewport.getOffsetToReveal(row, 1).offset;
@@ -198,13 +236,16 @@ class _ContiTreeListState extends State<ContiTreeList> {
     target = target.clamp(pos.minScrollExtent, pos.maxScrollExtent);
     if (target != pos.pixels) _controller.jumpTo(target);
     if (row == null && tries > 0) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(tries - 1));
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _scrollTo(index, dy: dy, tries: tries - 1),
+      );
       WidgetsBinding.instance.scheduleFrame();
     }
   }
 
   @override
   void dispose() {
+    contiThumbSize.removeListener(_keepPlace);
     _controller.dispose();
     _dragging.dispose();
     _hint.dispose();

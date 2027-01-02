@@ -349,6 +349,60 @@ void main() {
     await close(t);
   });
 
+  testWidgets('긴 목록: 앞쪽을 고쳐도 스크롤 유지, 지우면 그 자리의 다음 항목, 크기를 바꿔도 고른 줄이 제자리', (
+    t,
+  ) async {
+    addTearDown(() => contiThumbSize.value = contiThumbDefault);
+    await open(t, [a]);
+    final live = items(t);
+    for (var i = 0; i < 160; i++) {
+      live.add((
+        uid: 1000 + i,
+        item: ImageStagingItem(
+          sourceName: '장면 $i',
+          imagePaths: const ['/없음.png'],
+        ),
+      ));
+    }
+    await tapLine(t, inList(find.text('에이')).first); // 다시 그리기
+    ContiItemRow rowOf(int uid) =>
+        rows(t).whereType<ContiItemRow>().firstWhere((r) => r.uid == uid);
+
+    final pos = t
+        .state<ScrollableState>(inList(find.byType(Scrollable)).first)
+        .position;
+    await t.drag(list, const Offset(0, -2000));
+    await settle(t);
+    final before = pos.pixels;
+    expect(before, greaterThan(500));
+    panel(t).onRowDrop(b, 0, ContiDropZone.before);
+    await settle(t);
+    expect(pos.pixels, closeTo(before, 120));
+
+    panel(t).onSelect(rowOf(1030));
+    await settle(t);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    panel(t).onSelect(rowOf(1035));
+    await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await settle(t);
+    await press(t, LogicalKeyboardKey.delete);
+    await t.tap(find.widgetWithText(FilledButton, '삭제'));
+    await settle(t);
+    expect(panel(t).selectedUid, 1036);
+    expect(inList(find.text('장면 36')).hitTestable(), findsOneWidget);
+
+    panel(t).onSelect(rowOf(1120));
+    await settle(t);
+    double top() => t.getTopLeft(inList(find.byKey(const ValueKey(1120)))).dy;
+    final top0 = top();
+    for (final size in [104.0, 152.0, 56.0]) {
+      contiThumbSize.value = size;
+      await settle(t);
+      expect(top(), closeTo(top0, 2), reason: '$size');
+    }
+    await close(t);
+  });
+
   testWidgets('미리보기 크기: 콘티 목록·하단 줄을 따로 키우고 줄인다(끌어서도), 자리보다 크게는 안 된다', (
     t,
   ) async {

@@ -37,7 +37,8 @@ void savePreviewSizes() {
     'conti': contiThumbSize.value,
     'strip': pageStripSize.value,
   });
-  _file().then((f) => f.writeAsString(text)).catchError((Object _) => File(''));
+  // 동기로 써서 버튼을 연달아 눌러도 쓰기가 겹치지 않게 한다.
+  _file().then((f) => f.writeAsStringSync(text)).catchError((Object _) {});
 }
 
 /// 미리보기 작게·크게 버튼. [max] = 지금 자리에서 실제로 커질 수 있는 한계.

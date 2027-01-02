@@ -6684,16 +6684,20 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       _trackedEdit('항목을 제거했습니다.', '항목 제거를 되돌렸습니다.', () => _dropItems(uids));
 
   /// 콘티 항목을 표시·배경까지 지운다(X·Delete·그룹 삭제 공통). setState 안에서 부른다.
+  /// 미리보기 항목을 지우면 그 자리의 다음 항목(없으면 앞 항목)으로 옮긴다.
   void _dropItems(Set<int> uids) {
+    final at = _stagingItems.indexWhere((e) => e.uid == _previewStagingUid);
+    bool stays(({int uid, StagingItem item}) e) => !uids.contains(e.uid);
+    final next =
+        _stagingItems.skip(at + 1).where(stays).firstOrNull ??
+        _stagingItems.where(stays).lastOrNull;
     _removeStagingWhere((e) => uids.contains(e.uid));
     for (final uid in uids) {
       _deletedSlideKeys.removeWhere((k) => k.startsWith('$uid:'));
       _itemBackgrounds.remove(uid);
     }
     if (uids.contains(_previewStagingUid)) {
-      _previewStagingUid = _stagingItems.isEmpty
-          ? null
-          : _stagingItems.first.uid;
+      _previewStagingUid = next?.uid;
     }
   }
 
@@ -11454,7 +11458,13 @@ class _StagingPanel extends StatelessWidget {
                       )
                     : ContiTreeList(
                         itemCount: lines.length,
-                        revealKey: (selectedUid, previewSlide),
+                        // 슬라이드 번호는 앞쪽 편집으로도 밀리므로 항목 안 쪽으로 본다.
+                        revealKey: (
+                          selectedUid,
+                          previewSlide < 0
+                              ? -1
+                              : slides[previewSlide].pageIndexInItem,
+                        ),
                         revealIndex: _revealIndex(),
                         onEndDrop: onEndDrop,
                         rowPath: (i) => switch (rows[lines[i].row]) {

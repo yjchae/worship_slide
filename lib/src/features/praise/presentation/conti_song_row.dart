@@ -280,15 +280,19 @@ class ContiSongLine extends StatelessWidget {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             if (number != null)
-                              Text(
-                                '$number',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: cs.onSurfaceVariant,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
+                              // 큰 글자에서 세 자리 번호가 두 줄로 꺾이지 않게.
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  '$number',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: cs.onSurfaceVariant,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ?arrow,
