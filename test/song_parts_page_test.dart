@@ -19,6 +19,7 @@ import 'package:worship_slides/src/features/praise/presentation/conti_insert_tar
 import 'package:worship_slides/src/features/praise/presentation/conti_song_row.dart';
 import 'package:worship_slides/src/features/praise/presentation/conti_tree_widgets.dart';
 import 'package:worship_slides/src/features/praise/presentation/praise_home_page.dart';
+import 'package:worship_slides/src/features/praise/presentation/preview_size.dart';
 
 /// 나뉜 곡을 한 곡으로 보기: 실제 페이지에서 붙여 넣기·옮기기·바꾸기·제거·묶기·풀기.
 /// 목록은 화면으로, 발표 보기 동작은 콘솔 위젯의 콜백으로 부른다.
@@ -201,6 +202,212 @@ void main() {
     await t.tap(find.descendant(of: menuItems(), matching: find.text(label)));
     await settle(t);
   }
+
+  /// 콘티 목록의 페이지 줄(쪽 번호는 곡 안에서 센다).
+  Finder pageLine(String title, int page) => inList(
+    find.byWidgetPredicate(
+      (w) => w is ContiSongLine && w.title == '$title $page쪽',
+    ),
+  );
+  List<String> pickedPages(WidgetTester t) => [
+    for (final i in (panel(t).selectedPages as Set<int>).toList()..sort())
+      slides(t)[i],
+  ];
+  Future<void> press(WidgetTester t, LogicalKeyboardKey key) async {
+    await t.sendKeyEvent(key);
+    await settle(t);
+  }
+
+  testWidgets('페이지 줄: 펼치기 → 클릭·Shift+클릭 → Delete 는 그 페이지만, ⌘/Ctrl+Z 로 되살린다', (
+    t,
+  ) async {
+    await open(t, [a, b]);
+    expect(pageLine('에이', 1), findsNothing, reason: '처음엔 접힘');
+    await t.tap(inList(find.byTooltip('페이지 4장 펼치기')));
+    await t.tap(inList(find.byTooltip('페이지 3장 펼치기')));
+    await settle(t);
+    expect(pageLine('에이', 4), findsOneWidget);
+
+    await tapLine(t, pageLine('에이', 2));
+    expect(pickedPages(t), ['a2']);
+    expect(panel(t).selectedUids, isEmpty, reason: '항목 고르기와 안 섞인다');
+    await tapLine(t, pageLine('에이', 3), LogicalKeyboardKey.shiftLeft);
+    expect(pickedPages(t), ['a2', 'a3']);
+    await press(t, LogicalKeyboardKey.delete);
+    expect(find.text('고른 페이지 2장을 삭제할까요?'), findsOneWidget);
+    await t.tap(find.text('취소'));
+    await settle(t);
+    expect(pickedPages(t), ['a2', 'a3']);
+    await press(t, LogicalKeyboardKey.delete);
+    await t.tap(find.widgetWithText(FilledButton, '삭제'));
+    await settle(t);
+    expect(slides(t), ['.', 'a1', 'a4', '.', 'b1', 'b2', 'b3']);
+    expect(items(t).length, 2);
+    // 이웃 페이지가 골라져 Delete 를 또 눌러도 곡째 지우는 창이 아니다.
+    expect(pickedPages(t), ['a4']);
+    await undo(t);
+    expect(slides(t), ['.', 'a1', 'a2', 'a3', 'a4', '.', 'b1', 'b2', 'b3']);
+
+    // 펼친 곡끼리는 범위가 이어지고(여백은 안 든다), ⌘/Ctrl 은 하나씩.
+    await tapLine(t, pageLine('에이', 4));
+    await tapLine(t, pageLine('비이', 2), LogicalKeyboardKey.shiftLeft);
+    expect(pickedPages(t), ['a4', 'b1', 'b2']);
+    await tapLine(t, pageLine('비이', 1), LogicalKeyboardKey.controlLeft);
+    expect(pickedPages(t), ['a4', 'b2']);
+
+    // 접으면 풀리고, 항목을 누르면 항목 고르기로 돌아온다.
+    await tapLine(t, inList(find.text('비이')).first);
+    expect(pickedPages(t), isEmpty);
+    expect(panel(t).selectedUids, {items(t).last.uid});
+    await close(t);
+  });
+
+  testWidgets('페이지를 고르고 ←/→ 로 옮겨도 Delete 는 그 페이지만 지운다', (t) async {
+    await open(t, [a, b]);
+    await t.tap(inList(find.byTooltip('페이지 4장 펼치기')));
+    await settle(t);
+    await tapLine(t, pageLine('에이', 1));
+    await press(t, LogicalKeyboardKey.arrowRight);
+    expect(pickedPages(t), ['a2']);
+    await press(t, LogicalKeyboardKey.delete);
+    await t.tap(find.widgetWithText(FilledButton, '삭제'));
+    await settle(t);
+    expect(slides(t), ['.', 'a1', 'a3', 'a4', '.', 'b1', 'b2', 'b3']);
+    // 모두 지운 곡은 줄이 남고 그렇다고 알린다.
+    await tapLine(t, pageLine('에이', 1));
+    await tapLine(t, pageLine('에이', 3), LogicalKeyboardKey.shiftLeft);
+    await press(t, LogicalKeyboardKey.delete);
+    await t.tap(find.widgetWithText(FilledButton, '삭제'));
+    await settle(t);
+    expect(inList(find.text('보이는 쪽 없음')), findsOneWidget);
+    await close(t);
+  });
+
+  testWidgets('나뉜 곡을 펼치면 조각의 페이지도 보이고 쪽 번호가 곡 전체로 이어진다', (t) async {
+    await open(t, [a, b]);
+    await paste(t, ['b2'], 'a2');
+    expect(lines(t).first, '{a1,a2 b2 a3,a4}');
+    panel(t).onToggleSong(rows(t).whereType<ContiSongRow>().single.song!);
+    await settle(t);
+    expect(
+      [
+        for (final l in panel(t).lines as List)
+          if ((l as dynamic).slide != null) (l as dynamic).page,
+      ],
+      [1, 2, 4, 5],
+    );
+    await close(t);
+  });
+
+  testWidgets('그룹 안 PPT: 하단 줄은 그룹 슬라이드 전체, 넘기면 목록 선택이 따라가며 스크롤한다', (t) async {
+    await open(t, [a]);
+    final live = items(t);
+    for (var i = 0; i < 40; i++) {
+      live.add((
+        uid: 1000 + i,
+        item: ImageStagingItem(
+          sourceName: '장면 $i',
+          imagePaths: const ['/없음.png'],
+        ),
+      ));
+    }
+    dynamic canvas() => widgetOf(t, '_PreparationCanvas');
+    await tapLine(t, inList(find.text('에이')).first); // 다시 그리기
+    await tapLine(t, inList(find.text('장면 0')));
+    expect(canvas().pageCount, 1, reason: '그룹 밖이면 그 항목만');
+
+    ContiItemRow rowOf(int uid) =>
+        rows(t).whereType<ContiItemRow>().firstWhere((r) => r.uid == uid);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    panel(t).onSelect(rowOf(1039));
+    await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await settle(t);
+    await t.tap(find.byIcon(Icons.create_new_folder_outlined));
+    await settle(t);
+    await t.enterText(find.byType(TextField).last, '송구영신');
+    await t.pump();
+    await t.tap(find.text('만들기'));
+    await settle(t);
+
+    panel(t).onSelect(rowOf(1001));
+    await settle(t);
+    expect(canvas().pageCount, 40);
+    expect(canvas().selectedPage, 1);
+    await press(t, LogicalKeyboardKey.arrowRight);
+    expect(panel(t).selectedUids, {1002});
+    canvas().onPageSelected(38);
+    await settle(t);
+    expect(panel(t).selectedUids, {1038});
+    expect(inList(find.text('장면 38')).hitTestable(), findsOneWidget);
+    canvas().onPageSelected(0);
+    await settle(t);
+    expect(inList(find.text('장면 0')).hitTestable(), findsOneWidget);
+    // 곡은 그 곡 페이지만.
+    panel(t).onSelect(rowOf(items(t).first.uid));
+    await settle(t);
+    expect(canvas().pageCount, 4);
+    await close(t);
+  });
+
+  testWidgets('미리보기 크기: 콘티 목록·하단 줄을 따로 키우고 줄인다(끌어서도), 자리보다 크게는 안 된다', (
+    t,
+  ) async {
+    addTearDown(() {
+      contiThumbSize.value = contiThumbDefault;
+      pageStripSize.value = pageStripMin;
+    });
+    await open(t, [a, b]);
+    final strip = find.byWidgetPredicate(
+      (w) => w.runtimeType.toString() == '_WorkspacePageStrip',
+    );
+    Finder button(Finder of, String tip) =>
+        find.descendant(of: of, matching: find.byTooltip(tip));
+    final card = find.byWidgetPredicate(
+      (w) => w.runtimeType.toString() == '_StagingPanel',
+    );
+    double row() =>
+        t.getSize(inList(find.byKey(ValueKey(items(t)[0].uid)))).height;
+    final (row0, strip0) = (row(), t.getSize(strip).height);
+    await t.tap(button(card, '미리보기 크게'));
+    await settle(t);
+    expect(row(), greaterThan(row0));
+    expect(t.getSize(strip).height, strip0);
+    await t.tap(button(strip, '미리보기 크게'));
+    await settle(t);
+    expect(t.getSize(strip).height, strip0 + 24);
+    await t.drag(find.byTooltip('끌어서 미리보기 크기 조절'), const Offset(0, -60));
+    await settle(t);
+    expect(t.getSize(strip).height, greaterThan(strip0 + 50));
+    await t.tap(button(card, '미리보기 작게'));
+    await settle(t);
+    expect(row(), row0);
+    for (var i = 0; i < 20; i++) {
+      final more = button(card, '미리보기 크게');
+      if (more.evaluate().isEmpty) break;
+      await t.tap(more);
+      await t.pump();
+    }
+    expect(button(card, '콘티 칸을 넓히면 더 크게 볼 수 있습니다'), findsOneWidget);
+    await close(t);
+    // 크게 둔 채 창이 작아져도 넘치지 않는다.
+    await open(t, [a, b], size: const Size(800, 600), textScale: 1.6);
+    await close(t);
+  });
+
+  testWidgets('좁은 창·큰 글자에서 펼친 목록이 넘치지 않는다', (t) async {
+    for (final (size, scale) in [
+      (const Size(800, 600), 1.6),
+      (const Size(640, 600), 1.0),
+    ]) {
+      await open(t, [a, b], size: size, textScale: scale);
+      for (final e in items(t)) {
+        panel(t).onTogglePages(e.uid);
+        await settle(t);
+      }
+      expect(t.takeException(), isNull, reason: '$size $scale');
+      await close(t);
+    }
+  });
 
   testWidgets('붙여 넣기: 곡 중간 = 그 곡, 끝에 다른 곡 = 별개, 후렴 = 그 곡, 곡 전체 = 두 줄', (
     t,
@@ -1092,8 +1299,8 @@ void main() {
         // 칩이 없는 줄은 제목 한 줄 + 미리보기 한 줄 그대로.
         final plain = inList(find.byKey(ValueKey(plainUid)));
         expect(t.getSize(plain).height, lessThan(60 * scale), reason: reason);
-        // 칩 하나인 줄도 제목 120px 이 남는 폭이면 제목만 줄어 한 줄이다.
-        if (width >= 240) {
+        // 칩 하나인 줄도 제목 120px 이 남는 폭이면 제목만 줄어 한 줄이다(240 은 미리보기가 그 자리를 쓴다).
+        if (width > 240) {
           final oneChip = inList(find.byKey(ValueKey(oneChipUid)));
           Finder inRow(Finder f) => find.descendant(of: oneChip, matching: f);
           final title = t.getRect(inRow(find.textContaining('조 칩 하나만')));

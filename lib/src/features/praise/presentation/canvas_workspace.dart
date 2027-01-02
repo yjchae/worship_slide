@@ -37,7 +37,7 @@ class _CanvasWorkspace extends StatelessWidget {
         final dockConti = width >= 590;
         const minCenter = 278.0;
         final maxNavigator = (width - minCenter - (dockInspector ? 276 : 0))
-            .clamp(292.0, 480.0)
+            .clamp(292.0, 640.0)
             .toDouble();
         // 큰 창에서는 콘티 행의 편집·헌금송·배경 버튼까지 한눈에 보인다.
         final preferredWidth =
@@ -432,15 +432,18 @@ class _PreparationCanvas extends StatelessWidget {
                 ),
               ),
             ),
-            if (pageCount > 1 && constraints.maxHeight >= 190) ...[
-              const Divider(),
+            if (pageCount > 1 && constraints.maxHeight >= 200)
               _WorkspacePageStrip(
+                // 큰 미리보기 자리는 남긴다.
+                maxHeight: (constraints.maxHeight - 240).clamp(
+                  pageStripMin,
+                  pageStripMax,
+                ),
                 pageCount: pageCount,
                 pageAt: pageAt,
                 selected: selectedPage,
                 onSelected: onPageSelected,
               ),
-            ],
           ],
         ),
       ),
@@ -450,12 +453,14 @@ class _PreparationCanvas extends StatelessWidget {
 
 class _WorkspacePageStrip extends StatefulWidget {
   const _WorkspacePageStrip({
+    required this.maxHeight,
     required this.pageCount,
     required this.pageAt,
     required this.selected,
     required this.onSelected,
   });
 
+  final double maxHeight;
   final int pageCount;
   final SlidePageData Function(int index) pageAt;
   final int selected;
@@ -466,14 +471,26 @@ class _WorkspacePageStrip extends StatefulWidget {
 }
 
 class _WorkspacePageStripState extends State<_WorkspacePageStrip> {
-  static const _height = 49.0;
+  double get _height =>
+      pageStripSize.value.clamp(pageStripMin, widget.maxHeight);
   static const _padding = EdgeInsets.symmetric(vertical: 5, horizontal: 2);
   static const _gap = 7.0;
   static const _inset = 2.0;
-  static final double _thumbWidth =
+  double get _thumbWidth =>
       (_height - _padding.vertical - _inset * 2) * 16 / 9 + _inset * 2;
 
   final _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    pageStripSize.addListener(_resized);
+  }
+
+  void _resized() {
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) => _showSelected());
+  }
 
   @override
   void didUpdateWidget(_WorkspacePageStrip old) {
@@ -485,6 +502,7 @@ class _WorkspacePageStripState extends State<_WorkspacePageStrip> {
 
   @override
   void dispose() {
+    pageStripSize.removeListener(_resized);
     _scroll.dispose();
     super.dispose();
   }
@@ -510,7 +528,7 @@ class _WorkspacePageStripState extends State<_WorkspacePageStrip> {
     final cs = Theme.of(context).colorScheme;
     final _WorkspacePageStrip(:pageCount, :pageAt, :selected, :onSelected) =
         widget;
-    return Row(
+    final strip = Row(
       children: [
         IconButton(
           tooltip: '이전 미리보기',
@@ -565,6 +583,37 @@ class _WorkspacePageStripState extends State<_WorkspacePageStrip> {
               : null,
           icon: const Icon(Icons.chevron_right_rounded),
         ),
+      ],
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Tooltip(
+                message: '끌어서 미리보기 크기 조절',
+                child: Listener(
+                  onPointerUp: (_) => savePreviewSizes(),
+                  child: _PanelResizeHandle(
+                    crossExtent: 24,
+                    color: cs.outlineVariant,
+                    onDrag: (dy) => pageStripSize.value = (_height - dy).clamp(
+                      pageStripMin,
+                      widget.maxHeight,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            PreviewSizeButtons(
+              size: pageStripSize,
+              min: pageStripMin,
+              max: widget.maxHeight,
+            ),
+          ],
+        ),
+        strip,
       ],
     );
   }

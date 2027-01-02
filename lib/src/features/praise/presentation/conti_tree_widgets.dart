@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../../../app_colors.dart';
@@ -124,9 +125,15 @@ class ContiTreeList extends StatefulWidget {
     required this.itemBuilder,
     required this.onEndDrop,
     this.rowPath,
+    this.revealIndex,
+    this.revealKey,
   });
 
   final int itemCount;
+
+  /// [revealKey] 가 바뀌면 [revealIndex] 행이 보이게 스크롤한다(이미 보이면 그대로).
+  final int? revealIndex;
+  final Object? revealKey;
 
   /// 행 하나. [dragging] 은 항목 행·머리줄이 끌기 시작·끝을 알리는 값이다.
   final Widget Function(
@@ -146,6 +153,55 @@ class _ContiTreeListState extends State<ContiTreeList> {
   final _controller = ScrollController();
   final _dragging = ValueNotifier<bool>(false);
   final _hint = ValueNotifier<ContiDropHint?>(null);
+  final _listKey = GlobalKey();
+
+  @override
+  void didUpdateWidget(ContiTreeList old) {
+    super.didUpdateWidget(old);
+    if (old.revealKey != widget.revealKey) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(4));
+    }
+  }
+
+  /// 아직 안 그려진 행은 그려진 행의 평균 높이로 어림해 옮긴 뒤 [tries] 번까지 다시 맞춘다.
+  void _reveal(int tries) {
+    final index = widget.revealIndex;
+    final list = _listKey.currentContext?.findRenderObject();
+    if (!mounted ||
+        index == null ||
+        index >= widget.itemCount ||
+        _dragging.value ||
+        !_controller.hasClients ||
+        list is! RenderSliverMultiBoxAdaptor) {
+      return;
+    }
+    final first = list.firstChild, last = list.lastChild;
+    if (first == null || last == null) return;
+    RenderBox? row = first;
+    while (row != null && list.indexOf(row) != index) {
+      row = list.childAfter(row);
+    }
+    final pos = _controller.position;
+    double target;
+    if (row != null) {
+      final viewport = RenderAbstractViewport.of(row);
+      final top = viewport.getOffsetToReveal(row, 0).offset;
+      final bottom = viewport.getOffsetToReveal(row, 1).offset;
+      target = bottom > top ? top : pos.pixels.clamp(bottom, top);
+    } else {
+      final start = list.childScrollOffset(first)!;
+      final height = list.childScrollOffset(last)! + last.size.height - start;
+      final from = list.indexOf(first);
+      final count = list.indexOf(last) - from + 1;
+      target = start + (index - from) * height / count;
+    }
+    target = target.clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    if (target != pos.pixels) _controller.jumpTo(target);
+    if (row == null && tries > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(tries - 1));
+      WidgetsBinding.instance.scheduleFrame();
+    }
+  }
 
   @override
   void dispose() {
@@ -207,6 +263,7 @@ class _ContiTreeListState extends State<ContiTreeList> {
             controller: _controller,
             slivers: [
               SliverList.builder(
+                key: _listKey,
                 itemCount: widget.itemCount,
                 itemBuilder: (context, i) => _row(context, i, cs),
               ),

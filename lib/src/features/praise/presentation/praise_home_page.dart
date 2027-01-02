@@ -96,6 +96,7 @@ import 'slide_group.dart';
 import 'slide_inline_editor.dart';
 import 'slide_page_data.dart';
 import 'thumb_select.dart';
+import 'preview_size.dart';
 import 'slide_render_view.dart';
 import 'style_fields.dart';
 import 'slide_text_layout.dart';
@@ -187,6 +188,9 @@ class _SlideInfo {
     return formatted ? s.withPageFormat(pageFormat, isBible: isBible) : s;
   }
 }
+
+/// 콘티 목록의 한 줄: 행 번호([ContiRow]) + 페이지 줄이면 슬라이드 번호와 쪽 번호.
+typedef _ContiLine = ({int row, int? slide, int page});
 
 /// 발표 보기에서 복사·옮기는 콘티 항목 하나: 새 항목 + 배경 + 이 항목에 담긴 원래 페이지들.
 typedef _SlidePiece = ({
@@ -520,6 +524,11 @@ class _PraiseHomePageState extends State<PraiseHomePage>
   final Map<int, int> _songParts = {};
   // 콘티 목록에서 조각까지 펼친 묶음 번호. 이 실행 동안만.
   final Set<int> _expandedSongs = {};
+  // 콘티 목록에서 페이지까지 펼친 항목 uid. 이 실행 동안만.
+  final Set<int> _expandedItems = {};
+  // 콘티 목록에서 고른 페이지(슬라이드 키)와 Shift 범위의 기준. 늘 [_selectedPages] 로 본다.
+  final Set<String> _markedPages = {};
+  String? _pageAnchor;
   // 묶기·풀기 뒤 포커스를 옮길 줄(그 곡 줄의 화살표 또는 풀린 첫 줄).
   final FocusNode _songFocus = FocusNode();
   int? _songFocusUid;
@@ -7277,6 +7286,8 @@ class _PraiseHomePageState extends State<PraiseHomePage>
         ..clear()
         ..addAll(songParts);
       _expandedSongs.clear();
+      _expandedItems.clear();
+      _markedPages.clear();
       _groupStyles = Map.of(groupStyles);
       _missingBgm = _missingMusicOf(_groupStyles);
       _emptyGroups.clear();
@@ -7348,7 +7359,9 @@ class _PraiseHomePageState extends State<PraiseHomePage>
 
   /// 고른 항목(보이는 것만). 다중 선택이 미리보기 항목을 잃었으면(다른 경로로 미리보기가 바뀜) 미리보기 하나다.
   /// 접힌 곡 묶음은 조각 하나만 골라져 있어도 전부 고른 것이다.
+  /// 페이지를 골라 둔 동안에는 비어 있다(항목 고르기와 섞지 않는다).
   Set<int> get _selectedUids {
+    if (_selectedPages.isNotEmpty) return const {};
     final base = _stagingSelected.contains(_previewStagingUid)
         ? _stagingSelected
         : {?_previewStagingUid};
@@ -7359,6 +7372,125 @@ class _PraiseHomePageState extends State<PraiseHomePage>
               when uids.any(base.contains))
             ...uids,
     };
+  }
+
+  /// 항목 uid → 보이는 페이지의 슬라이드 번호(지운 페이지·자동 여백 제외).
+  static Map<int, List<int>> _pagesByItem(List<_SlideInfo> slides) {
+    final out = <int, List<int>>{};
+    for (final (i, s) in slides.indexed) {
+      if (!s.isAutoSpacer) (out[s.stagingUid] ??= []).add(i);
+    }
+    return out;
+  }
+
+  /// 콘티 목록에 그릴 줄: [rows] 의 줄마다 하나 + 펼친 항목(또는 펼친 묶음의 조각)이면 그 페이지들.
+  /// 쪽 번호는 항목 안에서, 묶음이면 곡 전체에서 센다.
+  List<_ContiLine> _contiLines(
+    List<ContiRow> rows,
+    Map<int, List<int>> pages,
+  ) => [
+    for (final (i, row) in rows.indexed) ...[
+      (row: i, slide: null, page: 0),
+      if (row is ContiItemRow && row is! ContiSongRow)
+        if (pages[row.uid] case final own?
+            when own.length > 1 &&
+                (row.song != null || _expandedItems.contains(row.uid)))
+          for (final (k, slide) in own.indexed)
+            (
+              row: i,
+              slide: slide,
+              page:
+                  k +
+                  1 +
+                  [
+                    for (final u
+                        in row.song?.uids.takeWhile((u) => u != row.uid) ??
+                            const <int>[])
+                      pages[u]?.length ?? 0,
+                  ].fold(0, (a, b) => a + b),
+            ),
+    ],
+  ];
+
+  /// 콘티 목록에 펼쳐져 보이는 페이지들(목록 순서의 슬라이드 번호).
+  List<int> _visiblePages(List<_SlideInfo> slides) => [
+    for (final line in _contiLines(_contiRows(), _pagesByItem(slides)))
+      ?line.slide,
+  ];
+
+  /// 고른 페이지(슬라이드 번호). 안 보이게 됐거나 미리보기가 다른 항목으로 갔으면 비어 있다.
+  Set<int> get _selectedPages {
+    if (_markedPages.isEmpty) return const {};
+    final slides = _allSlides;
+    final marked = {
+      for (final i in _visiblePages(slides))
+        if (_markedPages.contains(_slideInfoKey(slides[i]))) i,
+    };
+    return marked.any((i) => slides[i].stagingUid == _previewStagingUid)
+        ? marked
+        : const {};
+  }
+
+  /// 콘티 목록의 페이지 줄 클릭: 그냥 = 한 장, Shift = 범위, ⌘/Ctrl = 하나씩.
+  void _onContiPageTap(int index) {
+    final kb = HardwareKeyboard.instance;
+    final slides = _allSlides;
+    final visible = _visiblePages(slides);
+    final current = _selectedPages;
+    final r = applyContiSelect(
+      visible: visible,
+      selected: current,
+      anchor: current.isEmpty
+          ? null
+          : visible
+                .where((i) => _slideInfoKey(slides[i]) == _pageAnchor)
+                .firstOrNull,
+      uid: index,
+      shift: kb.isShiftPressed,
+      toggle: kb.isControlPressed || kb.isMetaPressed,
+    );
+    final focus = r.selected.contains(index)
+        ? index
+        : visible.where(r.selected.contains).lastOrNull ?? index;
+    _selectPreviewPage(focus);
+    setState(() {
+      _markedPages
+        ..clear()
+        ..addAll([for (final i in r.selected) _slideInfoKey(slides[i])]);
+      _pageAnchor = r.anchor == null ? null : _slideInfoKey(slides[r.anchor!]);
+    });
+    if (!_isPresentationOpen) _sendCurrentSlide();
+  }
+
+  void _toggleItemPages(int uid) => setState(() {
+    if (!_expandedItems.remove(uid)) _expandedItems.add(uid);
+    _markedPages.clear();
+  });
+
+  /// 콘티 목록에서 고른 페이지를 지운다(확인·되돌리기는 [_deleteSlides]). 지운 뒤에는 같은 항목의 이웃 페이지를
+  /// 골라 둔다 — 안 그러면 Delete 를 한 번 더 눌렀을 때 항목째 지우는 창이 뜬다.
+  Future<void> _deleteSelectedPages() async {
+    final before = _allSlides;
+    final selected = _selectedPages;
+    if (selected.isEmpty) return;
+    final gone = {for (final i in selected) _slideInfoKey(before[i])};
+    final last = selected.reduce((a, b) => a > b ? a : b);
+    final own = _pagesByItem(before)[before[last].stagingUid]!;
+    final neighbors = [
+      ...own.where((i) => i > last),
+      ...own.reversed.where((i) => i < last && !selected.contains(i)),
+    ].map((i) => _slideInfoKey(before[i])).toList();
+    await _deleteSlides(selected.toList());
+    if (!mounted) return;
+    final slides = _allSlides;
+    final at = {for (final (i, s) in slides.indexed) _slideInfoKey(s): i};
+    if (gone.any(at.containsKey)) return; // 취소
+    final next = neighbors.where(at.containsKey).firstOrNull;
+    setState(() {
+      _markedPages.clear();
+      if (next != null) _markedPages.add(_pageAnchor = next);
+    });
+    if (next != null) _selectPreviewPage(at[next]!);
   }
 
   /// 콘티 줄 클릭: 그냥 = 하나, Shift = 범위, ⌘/Ctrl = 하나씩 더하기·빼기. 곡 줄은 조각 전부가 한 몸이다.
@@ -7421,6 +7553,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
         ..clear()
         ..addAll(selected);
       _stagingAnchor = anchor;
+      _markedPages.clear();
       _previewStagingUid = focus;
       _workspacePage = null;
       if (!_isPresentationOpen) {
@@ -7502,10 +7635,14 @@ class _PraiseHomePageState extends State<PraiseHomePage>
             event.logicalKey != LogicalKeyboardKey.backspace) ||
         _mainTabController.index != 0 ||
         ModalRoute.of(context)?.isCurrent == false ||
-        _isTextFieldFocused ||
-        _selectedUids.isEmpty) {
+        _isTextFieldFocused) {
       return false;
     }
+    if (_selectedPages.isNotEmpty) {
+      _deleteSelectedPages();
+      return true;
+    }
+    if (_selectedUids.isEmpty) return false;
     _deleteSelectedItems();
     return true;
   }
@@ -8816,31 +8953,62 @@ class _PraiseHomePageState extends State<PraiseHomePage>
           .firstOrNull ??
       _stagingItems.firstOrNull;
 
-  /// 미리보기 항목의 페이지들(슬라이드 번호)과 지금 고른 페이지(없으면 -1).
+  /// 하단 줄에 함께 보일 항목: 그룹 안의 그림(PPT) 항목이면 같은 그룹에서 이어진 그림 항목 전부, 아니면 그 항목만.
+  Set<int> _previewUids() {
+    final entry = _previewEntry;
+    if (entry == null) return const {};
+    final group = _itemGroups[entry.uid];
+    if (group == null || entry.item is! ImageStagingItem) return {entry.uid};
+    bool joins(({int uid, StagingItem item}) e) =>
+        e.item is ImageStagingItem && _itemGroups[e.uid] == group;
+    final at = _stagingItems.indexOf(entry);
+    return {
+      for (final e
+          in _stagingItems.take(at + 1).toList().reversed.takeWhile(joins))
+        e.uid,
+      for (final e in _stagingItems.skip(at).takeWhile(joins)) e.uid,
+    };
+  }
+
+  /// 하단 줄의 페이지들(슬라이드 번호)과 지금 고른 페이지(없으면 -1). 고른 페이지는 늘 미리보기 항목의 것이다.
   ({List<int> pages, int current}) _previewPages(List<_SlideInfo> slides) {
     final uid = _previewEntry?.uid;
+    final uids = _previewUids();
     final pages = [
       for (final (index, slide) in slides.indexed)
-        if (slide.stagingUid == uid && !slide.isAutoSpacer) index,
+        if (uids.contains(slide.stagingUid) && !slide.isAutoSpacer) index,
     ];
+    final own = pages.where((i) => slides[i].stagingUid == uid);
     // 발표 전에는 지금 슬라이드가 곧 미리보기다(발표 보기에서 옮긴 페이지도, 발표를 시작할 페이지도 같다).
-    if (!_isPresentationOpen && pages.contains(_currentSlideIndex)) {
+    if (!_isPresentationOpen && own.contains(_currentSlideIndex)) {
       return (pages: pages, current: _currentSlideIndex);
     }
     final page = _workspacePage;
     return (
       pages: pages,
-      current: pages.firstWhere(
+      current: own.firstWhere(
         (index) =>
             page?.uid == uid && slides[index].pageIndexInItem == page?.page,
-        orElse: () => pages.firstOrNull ?? -1,
+        orElse: () => own.firstOrNull ?? -1,
       ),
     );
   }
 
   void _selectPreviewPage(int globalIndex) {
     final slide = _allSlides[globalIndex];
+    // 페이지를 골라 둔 채 옮기면 고르기도 따라간다(그대로 두면 Delete 가 안 보고 있는 페이지를 지운다).
+    final follow = _selectedPages.isNotEmpty;
     setState(() {
+      if (follow) {
+        _markedPages
+          ..clear()
+          ..add(_pageAnchor = _slideInfoKey(slide));
+      }
+      if (_previewStagingUid != slide.stagingUid) {
+        _stagingSelected.clear();
+        _stagingAnchor = null;
+      }
+      _previewStagingUid = slide.stagingUid;
       _workspacePage = (uid: slide.stagingUid, page: slide.pageIndexInItem);
       if (!_isPresentationOpen) _currentSlideIndex = globalIndex;
     });
@@ -8966,7 +9134,20 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                         Builder(
                           builder: (context) {
                             // 편집 탭에는 콘티만. 발표 제어·슬라이드 순서는 발표 보기 탭으로 갔다.
+                            final contiRows = _contiRows();
+                            final itemPages = _pagesByItem(slides);
                             final stagingPanel = _StagingPanel(
+                              slides: slides,
+                              itemPages: itemPages,
+                              lines: _contiLines(contiRows, itemPages),
+                              pageAt: (i) => _buildSlidePageData(i, slides),
+                              previewSlide: _previewPages(slides).current,
+                              selectedPages: _selectedPages,
+                              expandedItems: _expandedItems,
+                              onTogglePages: _toggleItemPages,
+                              onSelectPage: _onContiPageTap,
+                              onEditPage: _editSlide,
+                              onDeletePage: _deleteSlide,
                               stagingItems: _stagingItems,
                               selectedUid: _previewStagingUid,
                               selectedUids: _selectedUids,
@@ -8999,7 +9180,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
                               ),
                               onRemove: _removeFromStaging,
                               onDropSong: _addSongToStaging,
-                              rows: _contiRows(),
+                              rows: contiRows,
                               onRowDrop: _dropOnRow,
                               rejectOf: _groupRejectOf,
                               onEndDrop: _dropOnListEnd,
@@ -10246,6 +10427,17 @@ class _ToggleChip extends StatelessWidget {
 
 class _StagingPanel extends StatelessWidget {
   const _StagingPanel({
+    required this.slides,
+    required this.itemPages,
+    required this.lines,
+    required this.pageAt,
+    required this.previewSlide,
+    required this.selectedPages,
+    required this.expandedItems,
+    required this.onTogglePages,
+    required this.onSelectPage,
+    required this.onEditPage,
+    required this.onDeletePage,
     required this.stagingItems,
     required this.selectedUid,
     required this.selectedUids,
@@ -10304,6 +10496,22 @@ class _StagingPanel extends StatelessWidget {
   });
 
   final List<({int uid, StagingItem item})> stagingItems;
+
+  final List<_SlideInfo> slides;
+  // 항목 uid → 보이는 페이지(슬라이드 번호)
+  final Map<int, List<int>> itemPages;
+  // 화면에 그릴 줄(행 + 펼친 항목의 페이지)
+  final List<_ContiLine> lines;
+  // 줄이 실제로 보일 때만 부른다
+  final SlidePageData Function(int slide) pageAt;
+  // 큰 미리보기에 뜬 페이지(없으면 -1)와 고른 페이지들
+  final int previewSlide;
+  final Set<int> selectedPages;
+  final Set<int> expandedItems;
+  final ValueChanged<int> onTogglePages;
+  final ValueChanged<int> onSelectPage;
+  final ValueChanged<int> onEditPage;
+  final ValueChanged<int> onDeletePage;
 
   /// 이어진 저장본 이름. 없으면 머리줄 보조 줄이 없다.
   final String? contiName;
@@ -10571,6 +10779,126 @@ class _StagingPanel extends StatelessWidget {
     return (data: ContiRowDrag(own.first, uids: uids), title: '항목 $units개');
   }
 
+  /// 항목들 [uids] 의 첫 페이지 미리보기. 보이는 페이지가 없으면 빈 칸.
+  Widget _thumb(ColorScheme cs, Iterable<int> uids) {
+    final first = uids.expand((u) => itemPages[u] ?? const <int>[]).firstOrNull;
+    return first == null
+        ? ColoredBox(
+            color: cs.surfaceContainerHighest,
+            child: Icon(
+              Icons.visibility_off_outlined,
+              size: 16,
+              color: cs.onSurfaceVariant,
+            ),
+          )
+        : ConsoleSlideView(data: pageAt(first));
+  }
+
+  static const _noPages = '보이는 쪽 없음';
+
+  /// 페이지가 아래에 펼쳐진 줄·페이지 줄에서 '뒤'는 그 페이지들 다음이라 선 대신 글로 알린다.
+  static ContiSongMark _afterMark(String title) => (
+    top: false,
+    line: false,
+    indent: 0,
+    chip: '뒤에 놓기',
+    message: "'$title' 뒤에 놓기",
+  );
+
+  /// 펼친 항목의 페이지 한 줄.
+  Widget _pageLine(ColorScheme cs, _ContiLine line) {
+    final row = rows[line.row] as ContiItemRow;
+    final index = line.slide!;
+    final slide = slides[index];
+    final title =
+        '${_PraiseHomePageState._itemTitle(stagingItems[row.index].item)} ${line.page}쪽';
+    final texts = [
+      for (final t in slide.mainText.split('\n'))
+        if (t.trim().isNotEmpty) t.trim(),
+    ];
+    return contiIndent(
+      cs,
+      row.depth,
+      Padding(
+        key: ValueKey('page:${_PraiseHomePageState._slideInfoKey(slide)}'),
+        padding: const EdgeInsets.only(left: 20),
+        child: ContiInsertTarget(
+          groupPath: row.group,
+          rejectOf: (data, _) => rejectOf(data, line.row, ContiDropZone.after),
+          songMark: (_, _) => _afterMark(title),
+          onDrop: (data, _) => onRowDrop(data, line.row, ContiDropZone.after),
+          child: ContiSongLine(
+            number: line.page,
+            thumb: ConsoleSlideView(data: pageAt(index)),
+            current: index == previewSlide,
+            head: (_) => [
+              _title(
+                texts.firstOrNull ??
+                    (slide.imagePath != null ? '${line.page}쪽' : '빈 페이지'),
+              ),
+            ],
+            preview: texts.skip(1).join(' '),
+            title: title,
+            menuTooltip: '페이지 메뉴',
+            menu: [
+              (label: '이 페이지 수정', onTap: () => onEditPage(index)),
+              (label: '이 페이지 삭제', onTap: () => onDeletePage(index)),
+            ],
+            selected: selectedPages.contains(index),
+            flash: false,
+            onTap: () => onSelectPage(index),
+            semanticLabel: title,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 묶음이 아닌 평범한 항목 한 줄.
+  Widget _itemLine(
+    BuildContext context,
+    ContiItemRow row,
+    ValueNotifier<bool> dragging,
+    ({int n, int total})? ordinal,
+  ) {
+    final cs = Theme.of(context).colorScheme;
+    final entry = stagingItems[row.index];
+    final (:uid, :item) = entry;
+    final title = _PraiseHomePageState._itemTitle(item);
+    final pages = itemPages[uid] ?? const [];
+    final drag = _dragOf([uid], title);
+    return ContiRowDraggable(
+      data: drag.data,
+      title: drag.title,
+      dragging: dragging,
+      child: ContiSongLine(
+        number: row.number,
+        arrow: pages.length > 1
+            ? ContiSongArrow(
+                title: title,
+                count: pages.length,
+                pages: true,
+                expanded: expandedItems.contains(uid),
+                onToggle: () => onTogglePages(uid),
+              )
+            : null,
+        thumb: _thumb(cs, [uid]),
+        focusNode: songFocusUid == uid ? songFocus : null,
+        head: (narrow) => _itemHead(context, entry, ordinal, narrow),
+        preview: pages.isEmpty ? _noPages : _previewOf(entry),
+        // 송폼 요약 `Intro·V1·C ×2` — 보일 라벨이 없으면 줄도 없다.
+        form: item is SongStagingItem ? _formSummary(item.song) : '',
+        title: title,
+        menuTooltip: '항목 메뉴',
+        menu: _itemMenu(entry),
+        selected: selectedUids.contains(uid),
+        flash: flashUids.contains(uid),
+        onTap: () => onSelect(row),
+        semanticLabel: '${row.number}번, $title',
+      ),
+    );
+  }
+
   /// 곡 묶음 줄([ContiSongRow]) 또는 펼친 묶음의 조각 줄.
   Widget _songRow(
     BuildContext context,
@@ -10593,7 +10921,12 @@ class _StagingPanel extends StatelessWidget {
             : ValueKey(row.uid),
         groupPath: row.group,
         rejectOf: (data, zone) => rejectOf(data, rowIndex, zone),
-        songMark: (data, zone) => contiSongMark(row, data, zone, title),
+        songMark: (data, zone) =>
+            row is! ContiSongRow &&
+                zone == ContiDropZone.after &&
+                (itemPages[row.uid]?.length ?? 0) > 1
+            ? _afterMark(title)
+            : contiSongMark(row, data, zone, title),
         onDrop: (data, zone) => onRowDrop(data, rowIndex, zone),
         child: row is ContiSongRow
             ? _songLine(context, cs, row, title, dragging, ordinal)
@@ -10731,6 +11064,7 @@ class _StagingPanel extends StatelessWidget {
           onToggle: () => onToggleSong(song),
           focusNode: songFocusUid == row.uid ? songFocus : null,
         ),
+        thumb: _thumb(cs, uids),
         head: (narrow) => [
           if (firstSong == null) _KindTag(_kindOf(first)!),
           if (!narrow)
@@ -10840,6 +11174,7 @@ class _StagingPanel extends StatelessWidget {
       title: drag.title,
       dragging: dragging,
       child: ContiSongLine(
+        thumb: _thumb(cs, [uid]),
         head: (narrow) => [
           Padding(
             padding: const EdgeInsets.only(right: 6),
@@ -10873,6 +11208,21 @@ class _StagingPanel extends StatelessWidget {
         ].join(', '),
       ),
     );
+  }
+
+  /// 미리보기 페이지의 줄. 펼쳐져 있지 않으면 그 항목(접힌 곡 묶음)의 줄.
+  int? _revealIndex() {
+    final page = lines.indexWhere((l) => l.slide == previewSlide);
+    if (page >= 0) return page;
+    final item = lines.indexWhere(
+      (l) => switch (rows[l.row]) {
+        ContiSongRow(:final song, :final expanded) =>
+          !expanded && song!.uids.contains(selectedUid),
+        ContiItemRow(:final uid) => uid == selectedUid,
+        _ => false,
+      },
+    );
+    return item < 0 ? null : item;
   }
 
   Widget _buildCard(BuildContext context, ColorScheme cs) {
@@ -10939,335 +11289,271 @@ class _StagingPanel extends StatelessWidget {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '콘티 순서',
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: cs.onSurface,
+        child: LayoutBuilder(
+          builder: (context, box) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '콘티 순서',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: cs.onSurface,
+                      ),
                     ),
                   ),
-                ),
-                Text(
-                  '$unitCount개',
-                  style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
-                ),
-                const SizedBox(width: 4),
-                PopupMenuButton<_AddPage>(
-                  icon: const Icon(Icons.add_box_outlined, size: 18),
-                  tooltip: '새 페이지 추가',
-                  style: compactIcon,
-                  iconColor: cs.onSurfaceVariant,
-                  onSelected: onAddBlank,
-                  itemBuilder: (_) =>
-                      _addPageMenuItems(pageTemplates, workspace: true),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.create_new_folder_outlined, size: 18),
-                  tooltip: '그룹 만들기 (폴더)',
-                  style: compactIcon,
-                  color: cs.onSurfaceVariant,
-                  onPressed: onCreateGroup,
-                ),
-                IconButton(
-                  icon: const Icon(Icons.link_rounded, size: 18),
-                  tooltip: switch (bindReject) {
-                    null => '한 곡으로 묶기',
-                    SongBindReject.tooFew =>
-                      '한 곡으로 묶기: 이어진 줄을 2개 이상 골라 주세요 (Shift+클릭)',
-                    SongBindReject.alreadyOne => '이미 한 곡으로 묶여 있어요',
-                    SongBindReject.notAdjacent => '이어진 항목을 골라 주세요',
-                    SongBindReject.differentGroup => '같은 그룹 안의 항목만 묶을 수 있어요',
-                    SongBindReject.noSong => '곡이 하나 이상 있어야 해요',
-                  },
-                  style: compactIcon,
-                  color: cs.onSurfaceVariant,
-                  onPressed: bindReject == null ? onBindSongs : null,
-                ),
-                PopupMenuButton<VoidCallback>(
-                  tooltip: '콘티 관리',
-                  style: compactIcon,
-                  icon: Icon(
-                    Icons.more_vert_rounded,
+                  Text(
+                    '$unitCount개',
+                    style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+                  ),
+                  const SizedBox(width: 4),
+                  PopupMenuButton<_AddPage>(
+                    icon: const Icon(Icons.add_box_outlined, size: 18),
+                    tooltip: '새 페이지 추가',
+                    style: compactIcon,
+                    iconColor: cs.onSurfaceVariant,
+                    onSelected: onAddBlank,
+                    itemBuilder: (_) =>
+                        _addPageMenuItems(pageTemplates, workspace: true),
+                  ),
+                  IconButton(
+                    icon: const Icon(
+                      Icons.create_new_folder_outlined,
+                      size: 18,
+                    ),
+                    tooltip: '그룹 만들기 (폴더)',
+                    style: compactIcon,
                     color: cs.onSurfaceVariant,
+                    onPressed: onCreateGroup,
                   ),
-                  onSelected: (action) => action(),
-                  itemBuilder: (_) => [
-                    PopupMenuItem(
-                      value: onImportText,
-                      child: const ListTile(
-                        dense: true,
-                        leading: Icon(Icons.playlist_add_rounded),
-                        title: Text('콘티 글로 한 번에 넣기'),
-                      ),
+                  IconButton(
+                    icon: const Icon(Icons.link_rounded, size: 18),
+                    tooltip: switch (bindReject) {
+                      null => '한 곡으로 묶기',
+                      SongBindReject.tooFew =>
+                        '한 곡으로 묶기: 이어진 줄을 2개 이상 골라 주세요 (Shift+클릭)',
+                      SongBindReject.alreadyOne => '이미 한 곡으로 묶여 있어요',
+                      SongBindReject.notAdjacent => '이어진 항목을 골라 주세요',
+                      SongBindReject.differentGroup => '같은 그룹 안의 항목만 묶을 수 있어요',
+                      SongBindReject.noSong => '곡이 하나 이상 있어야 해요',
+                    },
+                    style: compactIcon,
+                    color: cs.onSurfaceVariant,
+                    onPressed: bindReject == null ? onBindSongs : null,
+                  ),
+                  PopupMenuButton<VoidCallback>(
+                    tooltip: '콘티 관리',
+                    style: compactIcon,
+                    icon: Icon(
+                      Icons.more_vert_rounded,
+                      color: cs.onSurfaceVariant,
                     ),
-                    const PopupMenuDivider(),
-                    PopupMenuItem(
-                      value: onSaveConti,
-                      child: const ListTile(
-                        dense: true,
-                        leading: Icon(Icons.save_outlined),
-                        title: Text('콘티 저장'),
+                    onSelected: (action) => action(),
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: onImportText,
+                        child: const ListTile(
+                          dense: true,
+                          leading: Icon(Icons.playlist_add_rounded),
+                          title: Text('콘티 글로 한 번에 넣기'),
+                        ),
                       ),
-                    ),
-                    PopupMenuItem(
-                      value: onLoadConti,
-                      child: const ListTile(
-                        dense: true,
-                        leading: Icon(Icons.folder_open_outlined),
-                        title: Text('콘티 불러오기'),
+                      const PopupMenuDivider(),
+                      PopupMenuItem(
+                        value: onSaveConti,
+                        child: const ListTile(
+                          dense: true,
+                          leading: Icon(Icons.save_outlined),
+                          title: Text('콘티 저장'),
+                        ),
                       ),
-                    ),
-                    PopupMenuItem(
-                      value: onNewConti,
-                      enabled: stagingItems.isNotEmpty,
-                      child: const ListTile(
-                        dense: true,
-                        leading: Icon(Icons.note_add_outlined),
-                        title: Text('새 콘티'),
+                      PopupMenuItem(
+                        value: onLoadConti,
+                        child: const ListTile(
+                          dense: true,
+                          leading: Icon(Icons.folder_open_outlined),
+                          title: Text('콘티 불러오기'),
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-                IconButton(
-                  icon: const Icon(Icons.expand_less_rounded),
-                  iconSize: 18,
-                  tooltip: '예배 콘티 접기',
-                  style: compactIcon,
-                  color: cs.onSurfaceVariant,
-                  onPressed: onToggleCollapsed,
-                ),
-              ],
-            ),
-            if (contiName != null)
-              Tooltip(
-                message: contiName,
-                child: Text(
-                  '저장본: $contiName',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                ),
+                      PopupMenuItem(
+                        value: onNewConti,
+                        enabled: stagingItems.isNotEmpty,
+                        child: const ListTile(
+                          dense: true,
+                          leading: Icon(Icons.note_add_outlined),
+                          title: Text('새 콘티'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.expand_less_rounded),
+                    iconSize: 18,
+                    tooltip: '예배 콘티 접기',
+                    style: compactIcon,
+                    color: cs.onSurfaceVariant,
+                    onPressed: onToggleCollapsed,
+                  ),
+                ],
               ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: rows.isEmpty
-                  ? Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.queue_music_rounded,
-                            size: 36,
-                            color: cs.outline,
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            '찬양은 더블클릭하거나 여기로 끌어 놓고,\n성경 구절은 골라 담으면 순서대로 담깁니다',
-                            style: TextStyle(
-                              fontSize: 13,
-                              height: 1.5,
-                              color: cs.onSurfaceVariant,
+              Row(
+                children: [
+                  Expanded(
+                    child: contiName == null
+                        ? const SizedBox()
+                        : Tooltip(
+                            message: contiName,
+                            child: Text(
+                              '저장본: $contiName',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: cs.onSurfaceVariant,
+                              ),
                             ),
-                            textAlign: TextAlign.center,
                           ),
-                        ],
-                      ),
-                    )
-                  : ContiTreeList(
-                      itemCount: rows.length,
-                      onEndDrop: onEndDrop,
-                      rowPath: (i) => switch (rows[i]) {
-                        ContiHeaderRow(:final name) => name,
-                        ContiItemRow(:final group) => group,
-                      },
-                      itemBuilder: (context, rowIndex, dragging) {
-                        final row = rows[rowIndex];
-                        if (row is ContiHeaderRow) {
-                          final selectedIndex = stagingItems.indexWhere(
-                            (e) => e.uid == selectedUid,
-                          );
-                          return ContiGroupHeader(
-                            key: ValueKey('group:${row.key}'),
-                            header: row,
-                            holdsSelected:
-                                row.collapsed &&
-                                selectedIndex >= row.start &&
-                                selectedIndex < row.start + row.count,
-                            canMoveUp: row.start > 0,
-                            canMoveDown:
-                                row.start + row.count < stagingItems.length,
-                            dragging: dragging,
-                            onDrop: (data, zone) =>
-                                onRowDrop(data, rowIndex, zone),
+                  ),
+                  if (rows.isNotEmpty)
+                    PreviewSizeButtons(
+                      size: contiThumbSize,
+                      min: contiThumbMin,
+                      max: songThumbWidth(box.maxWidth, contiThumbMax),
+                      fullTooltip: '콘티 칸을 넓히면 더 크게 볼 수 있습니다',
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: rows.isEmpty
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.queue_music_rounded,
+                              size: 36,
+                              color: cs.outline,
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              '찬양은 더블클릭하거나 여기로 끌어 놓고,\n성경 구절은 골라 담으면 순서대로 담깁니다',
+                              style: TextStyle(
+                                fontSize: 13,
+                                height: 1.5,
+                                color: cs.onSurfaceVariant,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
+                        ),
+                      )
+                    : ContiTreeList(
+                        itemCount: lines.length,
+                        revealKey: (selectedUid, previewSlide),
+                        revealIndex: _revealIndex(),
+                        onEndDrop: onEndDrop,
+                        rowPath: (i) => switch (rows[lines[i].row]) {
+                          ContiHeaderRow(:final name) => name,
+                          ContiItemRow(:final group) => group,
+                        },
+                        itemBuilder: (context, lineIndex, dragging) {
+                          final line = lines[lineIndex];
+                          if (line.slide != null) return _pageLine(cs, line);
+                          final rowIndex = line.row;
+                          final row = rows[rowIndex];
+                          if (row is ContiHeaderRow) {
+                            final selectedIndex = stagingItems.indexWhere(
+                              (e) => e.uid == selectedUid,
+                            );
+                            return ContiGroupHeader(
+                              key: ValueKey('group:${row.key}'),
+                              header: row,
+                              holdsSelected:
+                                  row.collapsed &&
+                                  selectedIndex >= row.start &&
+                                  selectedIndex < row.start + row.count,
+                              canMoveUp: row.start > 0,
+                              canMoveDown:
+                                  row.start + row.count < stagingItems.length,
+                              dragging: dragging,
+                              onDrop: (data, zone) =>
+                                  onRowDrop(data, rowIndex, zone),
+                              rejectOf: (data, zone) =>
+                                  rejectOf(data, rowIndex, zone),
+                              onToggle: () => onToggleGroup(row.key),
+                              onAddSub: () =>
+                                  onAddSubGroup(row.name, row.startUid),
+                              moveTargets: () => moveTargetsFor(row),
+                              editing: editingGroupKey == row.key,
+                              editIsNew: editingNew,
+                              onSubmitName: (t) =>
+                                  onCommitName(row.name, row.startUid, t),
+                              onCancelEdit: onCancelEdit,
+                              onRename: () =>
+                                  onRenameGroup(row.name, row.startUid),
+                              onCreateSub: () =>
+                                  onCreateSubGroup(row.name, row.startUid),
+                              onMove: (d) =>
+                                  onMoveGroup(row.name, row.startUid, d),
+                              onUngroup: () =>
+                                  onUngroup(row.name, row.startUid),
+                              onDelete: () =>
+                                  onDeleteGroup(row.name, row.startUid),
+                              onEditStyle: () =>
+                                  onEditGroupStyle(row.name, row.startUid),
+                              style: groupStyles[row.name],
+                              musicMissing: missingBgm.contains(
+                                groupStyles[row.name]?.music?.path,
+                              ),
+                            );
+                          }
+                          if ((row as ContiItemRow).song != null) {
+                            return _songRow(
+                              context,
+                              row,
+                              rowIndex,
+                              dragging,
+                              ordinals[row.index],
+                            );
+                          }
+                          final target = ContiInsertTarget(
+                            key: ValueKey(row.uid),
+                            groupPath: row.group,
                             rejectOf: (data, zone) =>
                                 rejectOf(data, rowIndex, zone),
-                            onToggle: () => onToggleGroup(row.key),
-                            onAddSub: () =>
-                                onAddSubGroup(row.name, row.startUid),
-                            moveTargets: () => moveTargetsFor(row),
-                            editing: editingGroupKey == row.key,
-                            editIsNew: editingNew,
-                            onSubmitName: (t) =>
-                                onCommitName(row.name, row.startUid, t),
-                            onCancelEdit: onCancelEdit,
-                            onRename: () =>
-                                onRenameGroup(row.name, row.startUid),
-                            onCreateSub: () =>
-                                onCreateSubGroup(row.name, row.startUid),
-                            onMove: (d) =>
-                                onMoveGroup(row.name, row.startUid, d),
-                            onUngroup: () => onUngroup(row.name, row.startUid),
-                            onDelete: () =>
-                                onDeleteGroup(row.name, row.startUid),
-                            onEditStyle: () =>
-                                onEditGroupStyle(row.name, row.startUid),
-                            style: groupStyles[row.name],
-                            musicMissing: missingBgm.contains(
-                              groupStyles[row.name]?.music?.path,
+                            songMark: (_, zone) =>
+                                zone == ContiDropZone.after &&
+                                    lines
+                                            .elementAtOrNull(lineIndex + 1)
+                                            ?.slide !=
+                                        null
+                                ? _afterMark(
+                                    _PraiseHomePageState._itemTitle(
+                                      stagingItems[row.index].item,
+                                    ),
+                                  )
+                                : null,
+                            onDrop: (data, zone) =>
+                                onRowDrop(data, rowIndex, zone),
+                            child: _itemLine(
+                              context,
+                              row,
+                              dragging,
+                              ordinals[row.index],
                             ),
                           );
-                        }
-                        if ((row as ContiItemRow).song != null) {
-                          return _songRow(
-                            context,
-                            row,
-                            rowIndex,
-                            dragging,
-                            ordinals[row.index],
-                          );
-                        }
-                        final index = row.index;
-                        final entry = stagingItems[index];
-                        final item = entry.item;
-                        final cs = Theme.of(context).colorScheme;
-                        final isSelected = selectedUids.contains(entry.uid);
-                        final previewText = _previewOf(entry);
-                        final title = _PraiseHomePageState._itemTitle(item);
-                        final drag = _dragOf([entry.uid], title);
-                        final target = ContiInsertTarget(
-                          key: ValueKey(entry.uid),
-                          groupPath: row.group,
-                          rejectOf: (data, zone) =>
-                              rejectOf(data, rowIndex, zone),
-                          onDrop: (data, zone) =>
-                              onRowDrop(data, rowIndex, zone),
-                          child: ContiRowDraggable(
-                            data: drag.data,
-                            title: drag.title,
-                            dragging: dragging,
-                            child: Material(
-                              color: isSelected
-                                  ? cs.secondaryContainer
-                                  : flashUids.contains(entry.uid)
-                                  ? cs.primary.withValues(alpha: 0.14)
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(
-                                AppRadius.control,
-                              ),
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(
-                                  AppRadius.control,
-                                ),
-                                focusNode: songFocusUid == entry.uid
-                                    ? songFocus
-                                    : null,
-                                onTap: () => onSelect(row),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
-                                    vertical: 6,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      SizedBox(
-                                        width: 28,
-                                        child: Center(
-                                          child: Text(
-                                            '${row.number}',
-                                            style: TextStyle(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w600,
-                                              color: cs.onSurfaceVariant,
-                                              fontFeatures: const [
-                                                FontFeature.tabularFigures(),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            LayoutBuilder(
-                                              builder: (context, box) {
-                                                // 줄 폭 = 글 칸 + 여백 8 + 번호 28 + ⋯ 32
-                                                final width = box.maxWidth + 68;
-                                                final head = _itemHead(
-                                                  context,
-                                                  entry,
-                                                  ordinals[index],
-                                                  width < songLineNarrow,
-                                                );
-                                                return ContiHeadLine(
-                                                  children: head,
-                                                );
-                                              },
-                                            ),
-                                            if (previewText.isNotEmpty)
-                                              Text(
-                                                previewText,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  color: cs.onSurfaceVariant,
-                                                ),
-                                              ),
-                                            // 송폼 요약 `Intro·V1·C ×2` — 보일 라벨이 없으면 줄도 없다.
-                                            if (item is SongStagingItem &&
-                                                _formSummary(
-                                                  item.song,
-                                                ).isNotEmpty)
-                                              Text(
-                                                _formSummary(item.song),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  color: cs.onSurfaceVariant,
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                      ),
-                                      ContiMenuButton.of(
-                                        _itemMenu(entry),
-                                        title: title,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                        // 그룹 안 항목은 단계만큼 들여쓰고 왼쪽에 세로 가이드선을 긋는다. 놓을 자리 선도 들여쓴 자리에서 시작한다.
-                        return contiIndent(cs, row.depth, target);
-                      },
-                    ),
-            ),
-          ],
+                          // 그룹 안 항목은 단계만큼 들여쓰고 왼쪽에 세로 가이드선을 긋는다. 놓을 자리 선도 들여쓴 자리에서 시작한다.
+                          return contiIndent(cs, row.depth, target);
+                        },
+                      ),
+              ),
+            ],
+          ),
         ),
       ),
     );

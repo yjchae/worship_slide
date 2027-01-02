@@ -4,9 +4,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
 import '../../../app_colors.dart';
+import 'preview_size.dart';
 
 /// 이보다 좁은 줄(들여쓴 뒤 폭)은 첫 줄을 접어 내리고 배지·칩을 줄인다.
 const songLineNarrow = 240.0;
+
+/// 폭 [width] 줄의 미리보기 폭. 번호·⋯·여백을 빼고 글 자리 124 를 먼저 남긴다. 너무 작으면 0(안 그림).
+/// [size] = 사용자가 고른 폭.
+double songThumbWidth(double width, double size) {
+  final w = (width - 200).clamp(0.0, size);
+  return w < 36 ? 0 : w;
+}
 
 /// ⋯ 메뉴 한 줄. null 은 구분선.
 typedef ContiSongMenuItem = ({String label, VoidCallback onTap});
@@ -135,7 +143,11 @@ class ContiSongArrow extends StatelessWidget {
     required this.expanded,
     required this.onToggle,
     this.focusNode,
+    this.pages = false,
   });
+
+  /// 펼치면 조각이 아니라 페이지가 나오는 줄(한 항목).
+  final bool pages;
 
   final String title;
   final int count;
@@ -146,7 +158,12 @@ class ContiSongArrow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final action = expanded ? '조각 접기' : '조각 $count개 펼치기';
+    final action = switch ((pages, expanded)) {
+      (false, true) => '조각 접기',
+      (false, false) => '조각 $count개 펼치기',
+      (true, true) => '페이지 접기',
+      (true, false) => '페이지 $count장 펼치기',
+    };
     return MergeSemantics(
       child: Semantics(
         label: "'$title' $action",
@@ -164,8 +181,8 @@ class ContiSongArrow extends StatelessWidget {
               color: cs.onSurfaceVariant,
             ),
             style: IconButton.styleFrom(
-              minimumSize: const Size(24, 32),
-              maximumSize: const Size(24, 32),
+              minimumSize: const Size(28, 24),
+              maximumSize: const Size(28, 24),
               padding: EdgeInsets.zero,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               hoverColor: cs.surfaceContainerHighest,
@@ -178,13 +195,16 @@ class ContiSongArrow extends StatelessWidget {
   }
 }
 
-/// 콘티 목록의 곡 묶음 줄([arrow] 있음) 또는 펼친 묶음의 조각 줄([arrow] 없음 — 번호·화살표 자리를 비워
-/// 글이 곡 제목과 같은 세로선에서 시작한다).
+/// 콘티 목록의 모든 줄(항목·곡 묶음·조각·페이지): 번호(아래에 펼치기 [arrow]) · 미리보기 [thumb] · 글 · ⋯.
 class ContiSongLine extends StatelessWidget {
   const ContiSongLine({
     super.key,
     this.number,
     this.arrow,
+    this.thumb,
+    this.current = false,
+    this.menuTooltip,
+    this.focusNode,
     required this.head,
     required this.preview,
     this.form = '',
@@ -198,6 +218,12 @@ class ContiSongLine extends StatelessWidget {
 
   final int? number;
   final Widget? arrow;
+
+  /// 슬라이드 미리보기(16:9 로 맞춘다). [current] = 지금 큰 미리보기에 뜬 페이지.
+  final Widget? thumb;
+  final bool current;
+  final String? menuTooltip;
+  final FocusNode? focusNode;
 
   /// 첫 줄(제목·태그·칩). 인자는 좁은 줄([songLineNarrow] 미만)인지.
   final List<Widget> Function(bool narrow) head;
@@ -234,19 +260,27 @@ class ContiSongLine extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppRadius.control),
         child: InkWell(
           borderRadius: BorderRadius.circular(AppRadius.control),
+          focusNode: focusNode,
           onTap: onTap,
           child: LayoutBuilder(
-            builder: (context, box) {
-              return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 28,
-                      child: number == null
-                          ? null
-                          : Center(
-                              child: Text(
+            builder: (context, box) => ValueListenableBuilder(
+              valueListenable: contiThumbSize,
+              builder: (context, size, _) {
+                final thumbWidth = songThumbWidth(box.maxWidth, size);
+                return Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 28,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (number != null)
+                              Text(
                                 '$number',
                                 style: TextStyle(
                                   fontSize: 13,
@@ -257,32 +291,57 @@ class ContiSongLine extends StatelessWidget {
                                   ],
                                 ),
                               ),
-                            ),
-                    ),
-                    SizedBox(width: 24, child: arrow),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Wrap(
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: head(box.maxWidth < songLineNarrow),
-                          ),
-                          if (preview.isNotEmpty) small(preview, 11),
-                          if (form.isNotEmpty) small(form, 12),
-                        ],
+                            ?arrow,
+                          ],
+                        ),
                       ),
-                    ),
-                    ContiMenuButton.of(
-                      menu,
-                      title: title,
-                      tooltip: arrow != null ? '곡 메뉴' : '조각 메뉴',
-                    ),
-                  ],
-                ),
-              );
-            },
+                      if (thumb case final thumb? when thumbWidth > 0)
+                        Container(
+                          width: thumbWidth,
+                          margin: const EdgeInsets.only(right: 8),
+                          foregroundDecoration: BoxDecoration(
+                            border: Border.all(
+                              color: current ? cs.primary : cs.outlineVariant,
+                              width: current ? 2 : 1,
+                            ),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: AspectRatio(
+                              aspectRatio: 16 / 9,
+                              child: ExcludeSemantics(
+                                child: MediaQuery.withNoTextScaling(
+                                  child: thumb,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ContiHeadLine(
+                              children: head(box.maxWidth < songLineNarrow),
+                            ),
+                            if (preview.isNotEmpty) small(preview, 11),
+                            if (form.isNotEmpty) small(form, 12),
+                          ],
+                        ),
+                      ),
+                      ContiMenuButton.of(
+                        menu,
+                        title: title,
+                        tooltip:
+                            menuTooltip ?? (arrow != null ? '곡 메뉴' : '조각 메뉴'),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
           ),
         ),
       ),
