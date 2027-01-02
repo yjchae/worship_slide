@@ -2246,8 +2246,9 @@ def _drop_unused_parts(prs):
                 rels.pop(rid)
 
 
-def _baked_pages(prs, folder, to_pdf, slides):
-    """지금 prs 를 구워 숨기지 않은 슬라이드마다 (1920x1080 그림, slides[i])."""
+def _baked_pages(prs, folder, to_pdf, slides, report):
+    """지금 prs 를 구워 숨기지 않은 슬라이드마다 (1920x1080 그림, slides[i]).
+    report(0~1 또는 None) = 이번 굽기가 어디까지 됐는지. PDF 만들기가 8할이다(164장 실측 65초 / 13초)."""
     import pymupdf
     from PIL import Image
 
@@ -2257,13 +2258,14 @@ def _baked_pages(prs, folder, to_pdf, slides):
     prs.save(str(stripped))
     pdf_dir = folder / "pdf"
     pdf_dir.mkdir()
-    pdf_path = to_pdf(stripped, pdf_dir)
+    pdf_path = to_pdf(stripped, pdf_dir, lambda part: report(None if part is None else part * 0.8))
     pymupdf.TOOLS.mupdf_display_errors(False)
     pymupdf.TOOLS.mupdf_display_warnings(False)
     with pymupdf.open(str(pdf_path)) as document:
         if document.page_count != len(slides):
             raise RuntimeError(f"구운 쪽 수({document.page_count})가 슬라이드 수({len(slides)})와 다릅니다")
-        for page, info in zip(document, slides):
+        for done, (page, info) in enumerate(zip(document, slides)):
+            report(0.8 + 0.2 * done / len(slides))
             if info["hidden"]:
                 continue
             zoom = min(CANVAS_W / max(page.rect.width, 1), CANVAS_H / max(page.rect.height, 1))
@@ -2318,8 +2320,14 @@ def _bake_backgrounds(prs, slides, removals, frame, out_dir, to_pdf):
     }
     with tempfile.TemporaryDirectory(prefix="praise_ppt_layout_") as temp:
         crops = {}  # id(spot) → A 판 조각 경로
+        passes = 2 if any(spots.values()) else 1
+
+        def report(part, number=1):
+            extra = {} if part is None else {"percent": round(3 + 94 * (number - 1 + part) / passes, 1)}
+            _progress("render", **({"n": 2} if number == 2 else {}), **extra)
+
         if any(spots.values()):
-            for image, info in _baked_pages(prs, Path(temp) / "a", to_pdf, slides):
+            for image, info in _baked_pages(prs, Path(temp) / "a", to_pdf, slides, report):
                 for k, spot in enumerate(spots.get(info["index"], ())):
                     box = tuple(round(v) for v in spot["box"])
                     if box[2] <= box[0] or box[3] <= box[1]:
@@ -2333,7 +2341,8 @@ def _bake_backgrounds(prs, slides, removals, frame, out_dir, to_pdf):
             _progress("render", n=2)
         from PIL import Image
 
-        for image, info in _baked_pages(prs, Path(temp) / "b", to_pdf, slides):
+        for image, info in _baked_pages(
+                prs, Path(temp) / "b", to_pdf, slides, lambda part: report(part, passes)):
             path = Path(out_dir) / f"bg_{info['index']:03d}.png"
             image.save(path)
             info["background_png"] = str(path)
@@ -2362,7 +2371,7 @@ def _bake_backgrounds(prs, slides, removals, frame, out_dir, to_pdf):
 
 
 def layout_presentation(pptx_path, out_dir, to_pdf=None, source_name=None, source_dir=None):
-    """pptx → 결과 dict. to_pdf(pptx, 폴더) → pdf 경로를 주면 배경 그림까지 굽는다(None 이면 굽지 않음 — 테스트용).
+    """pptx → 결과 dict. to_pdf(pptx, 폴더, 진행 알림(0~1, 모르면 None)) → pdf 경로를 주면 배경 그림까지 굽는다(None 이면 굽지 않음 — 테스트용).
     source_dir = 원본 PPT 폴더(연결만 한 동영상의 상대 경로 기준, 없으면 pptx 폴더)."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -2375,7 +2384,7 @@ def layout_presentation(pptx_path, out_dir, to_pdf=None, source_name=None, sourc
     _char_em.cache_clear()
     total = len(prs.slides)
     for index, slide in enumerate(prs.slides, start=1):
-        _progress("read", n=index, total=total)
+        _progress("read", n=index, total=total, percent=round(3 * index / total, 1))
         if slide._element.get("show") in ("0", "false"):
             slides.append({
                 "index": index, "hidden": True, "title": _slide_title(slide), "background_png": None,
@@ -2396,7 +2405,7 @@ def layout_presentation(pptx_path, out_dir, to_pdf=None, source_name=None, sourc
             _number_steps(info)
     used = _used_fonts(slides)
     if used - APP_FONTS:
-        _progress("fonts")
+        _progress("fonts", percent=97)
     installed = installed_fonts() if used - APP_FONTS else {}
     embedded = [f for f in _embedded if f["family"] in used - APP_FONTS - installed.keys()]
     return {

@@ -316,7 +316,7 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
 - `clipboard <out.png>` — 클립보드 그림 → `{path}`(복사한 그림 파일이면 그 경로) / `{"error": "clipboard_empty"}`. Windows 편집 페이지 붙여넣기용
 - `layout <pptx|ppt> <작업 폴더>` — 슬라이드마다 편집 페이지 요소(`page_elements` 형식) + 요소를 지우고 구운 배경 PNG(`python/pptx_layout.py`).
   계약은 `planning/ppt-style-editor/shapes-contract.md`. 그림·배경은 작업 폴더에 생기고 앱이 `page_images/` 로 복사한 뒤 지운다. `{"error": "libreoffice_missing"}`.
-  stderr 에 진행 줄 `{"progress": "read", "n", "total"}`·`render`·`fonts`·`convert`. SIGTERM 을 받으면(`Cancelled`) 자식 프로세스 그룹(`_run_child`)을 죽이고 임시 폴더를 지운 뒤 130 으로 나간다
+  stderr 에 진행 줄 `{"progress": "read", "n", "total"}`·`render`·`fonts`·`convert`, `percent`(전체 0~100, 모르면 없음 → 앱은 흐르는 막대). macOS LibreOffice 는 굽는 동안 진행을 안 알려 줘서 10장이 넘으면 쪽 범위 8묶음쯤으로 나눠 둘씩 동시에 굽고 합친다(`_convert_in_ranges`, 프로필 `libreoffice_profile_0·1`, 실패하면 한 번에). SIGTERM 을 받으면(`Cancelled`) 자식 프로세스 그룹(`_run_child`)을 죽이고 임시 폴더를 지운 뒤 130 으로 나간다
   글: 문단 `pPr/defRPr` 서식도 읽는다. 자동 번호(`buAutoNum`)는 앱 번호 목록(늘 1부터)이 아니라 PPT 에 보이던 번호(시작 번호·모양) 그대로 글자로 넣는다(`_auto_number` — 성경 절 번호). 번호 색은 `buClr`, 내어쓰기는 감긴 줄 앞 빈칸으로 맞춘다(`_keep_words`, 왼쪽 정렬만). 앱 목록·이 PC 에 없는 글꼴은 PPT 에 심은 것을 풀어 `fonts_installed` 에 싣는다(`_embedded_fonts`, 다시 켠 뒤엔 Dart `embeddedFontFiles` 가 캐시에서 찾는다).
   글꼴 파일은 이름마다 보통(400·기울임 아님)과 굵게를 OS/2 표로 고른다(`_pick_faces` = Dart `pickFontFaces`). 줄·문단 간격은 줄 서식 `line-height`(PowerPoint 한 줄 = 글자 크기 × 1.2, 글꼴 무관 — `LINE_EM`), 글자 간격·외곽선·번짐·그림자와 사진 테두리·그림자도 옮긴다. 못 옮긴 꾸밈만 `effects_lost`.
   Flutter 는 한글을 음절에서 끊어서, 감기는 한글 줄은 낱말 앞에서 **진짜 줄바꿈으로 나눠** 싣고(`_keep_words`, 글 상자·사각형만 — 표 칸·특수 모양은 아직) 글에 맞춘 상자(spAutoFit)는 높이로 PowerPoint 줄 수를 알아내 폭을 넓힌다(`_fit_grow`).

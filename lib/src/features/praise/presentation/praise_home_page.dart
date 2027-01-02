@@ -6091,11 +6091,13 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     }
 
     final progress = ValueNotifier<String>("'$name' 을 읽는 중…");
+    final fraction = ValueNotifier<double?>(null);
     // 취소하면 창을 닫고 ppt_tool 을 끊는다(자식 soffice·PowerPoint 변환까지). 끝나기를 기다린 뒤 작업 폴더를 지운다.
     var cancelled = false;
     final cancel = Completer<void>();
     _showProgressDialog(
       progress,
+      fraction: fraction,
       onCancel: () {
         if (cancelled) return;
         cancelled = true;
@@ -6113,6 +6115,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
         onProgress: (line) {
           if (pptLayoutProgressLabel(line) case final label?) {
             progress.value = "'$name' — $label";
+            fraction.value = pptLayoutProgressFraction(line);
           }
         },
       );
@@ -6124,6 +6127,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       }
     }
     progress.dispose();
+    fraction.dispose();
     if (cancelled || !mounted) {
       await dropWork();
       return;
@@ -6155,7 +6159,8 @@ class _PraiseHomePageState extends State<PraiseHomePage>
 
     final total = layout.editable.length;
     final making = ValueNotifier<String>('페이지를 만드는 중… (0 / $total)');
-    _showProgressDialog(making);
+    final makingFraction = ValueNotifier<double?>(0);
+    _showProgressDialog(making, fraction: makingFraction);
     final made =
         <({String name, SlideBackground background, List<String> pngs})>[];
     var failed = 0;
@@ -6186,6 +6191,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
       lost = pptLayoutLost(layout, copied);
       for (final page in pptLayoutPages(layout, copied)) {
         making.value = '페이지를 만드는 중… (${made.length + failed + 1} / $total)';
+        makingFraction.value = (made.length + failed) / total;
         try {
           made.add((
             name: page.name,
@@ -6200,6 +6206,7 @@ class _PraiseHomePageState extends State<PraiseHomePage>
     } finally {
       await dropWork();
       making.dispose();
+      makingFraction.dispose();
       if (mounted) Navigator.of(context, rootNavigator: true).pop();
     }
     final problems = pptImportProblems(
@@ -6471,8 +6478,10 @@ class _PraiseHomePageState extends State<PraiseHomePage>
   }
 
   /// 닫기는 호출한 쪽에서 `Navigator.of(context, rootNavigator: true).pop()`.
+  /// [fraction](0~1, null = 아직 모름)을 주면 동그라미 대신 진행 막대와 퍼센트를 보인다.
   void _showProgressDialog(
     ValueNotifier<String> progress, {
+    ValueNotifier<double?>? fraction,
     VoidCallback? onCancel,
   }) {
     unawaited(
@@ -6482,20 +6491,46 @@ class _PraiseHomePageState extends State<PraiseHomePage>
         builder: (_) => PopScope(
           canPop: false,
           child: AlertDialog(
-            content: Row(
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2.5),
+                Row(
+                  children: [
+                    if (fraction == null) ...[
+                      const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2.5),
+                      ),
+                      const SizedBox(width: 16),
+                    ],
+                    Expanded(
+                      child: ValueListenableBuilder<String>(
+                        valueListenable: progress,
+                        builder: (_, text, _) => Text(text),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: ValueListenableBuilder<String>(
-                    valueListenable: progress,
-                    builder: (_, text, _) => Text(text),
+                if (fraction != null) ...[
+                  const SizedBox(height: 16),
+                  ValueListenableBuilder<double?>(
+                    valueListenable: fraction,
+                    builder: (_, value, _) => Row(
+                      children: [
+                        Expanded(child: LinearProgressIndicator(value: value)),
+                        const SizedBox(width: 12),
+                        SizedBox(
+                          width: 44,
+                          child: Text(
+                            value == null ? '' : '${(value * 100).floor()}%',
+                            textAlign: TextAlign.end,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
             actions: [

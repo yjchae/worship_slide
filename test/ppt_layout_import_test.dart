@@ -279,6 +279,9 @@ void main() {
       '애니메이션 배경 굽는 중…',
     );
     expect(pptLayoutProgressLabel({'progress': 'later'}), isNull);
+    expect(pptLayoutProgressFraction({'percent': 41.5}), closeTo(0.415, 1e-9));
+    expect(pptLayoutProgressFraction({'percent': 100}), 1.0);
+    expect(pptLayoutProgressFraction({'progress': 'render'}), isNull);
   });
 
   test('빠진 것 세기: 못 옮긴 그림·배경(숨긴 장 제외) → 알림 문구', () {

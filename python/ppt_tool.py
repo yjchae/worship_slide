@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unicodedata
 import urllib.parse
 import uuid
@@ -1576,21 +1577,110 @@ def _convert_to_pdf(source_path, output_dir, on_powerpoint_failed=None):
     return _convert_with_libreoffice(source_path, output_dir)
 
 
-def _convert_to_pdf_for_layout(source_path, output_dir):
+def _convert_to_pdf_for_layout(source_path, output_dir, on_progress=lambda part: None):
     """편집 페이지 배경 굽기. 글·표·도형은 앱이 그리므로 macOS 는 '파일 액세스 부여' 창에 막히는 PowerPoint 대신
     LibreOffice 를 먼저 쓰고, 없거나 실패하면 PowerPoint. Windows 는 그런 창이 없어 PowerPoint 먼저."""
     if sys.platform != "darwin" or get_libreoffice_executable() is None:
         return _convert_to_pdf(source_path, output_dir)
     try:
+        try:
+            pdf = _convert_in_ranges(source_path, output_dir, on_progress)
+        except Exception as error:
+            print(
+                json.dumps({"warning": f"나눠 굽지 못해 한 번에 굽습니다: {error}"}, ensure_ascii=True),
+                file=sys.stderr,
+            )
+            pdf = None
+        if pdf is not None:
+            return pdf
+        on_progress(None)  # LibreOffice 는 굽는 동안 진행 상황을 알려 주지 않는다
         return _convert_with_libreoffice(source_path, output_dir)
     except Exception as error:
         if not powerpoint_available():
             raise
+        on_progress(None)
         print(
             json.dumps({"warning": f"LibreOffice 로 못 구워 PowerPoint 로 굽습니다: {error}"}, ensure_ascii=True),
             file=sys.stderr,
         )
         return _convert_with_powerpoint(source_path, output_dir)
+
+
+_RANGE_WORKERS = 2  # 동시에 띄울 LibreOffice 수. 저마다 파일을 통째로 열어 메모리를 쓰므로 더 늘리지 않는다.
+
+
+def _page_ranges(total):
+    """나눠 구울 쪽 범위(1부터, 끝 포함). 묶음마다 파일을 새로 여니 8묶음쯤·10장 이상으로만 나눈다."""
+    size = max(10, -(-total // 8))
+    return [(first, min(first + size - 1, total)) for first in range(1, total + 1, size)]
+
+
+def _convert_in_ranges(source_path, output_dir, on_progress):
+    """쪽 범위로 나눠 구워 on_progress(0~1) 로 실제 진행을 알린다(macOS). 나눌 만큼 길지 않으면 None."""
+    import pymupdf
+
+    # MuPDF 는 경고를 stdout 에 찍는다 — 앱이 읽는 결과 JSON 이 깨진다.
+    pymupdf.TOOLS.mupdf_display_errors(False)
+    pymupdf.TOOLS.mupdf_display_warnings(False)
+    total = len(Presentation(str(source_path)).slides)
+    ranges = _page_ranges(total)
+    if len(ranges) < 2:
+        return None
+    env = _libreoffice_env_with_fonts(_embedded_font_dir(source_path, output_dir / "embedded"))
+    parts = output_dir / "parts"
+    waiting, running, done = list(ranges), {}, 0
+    on_progress(0)
+    try:
+        while waiting or running:
+            for slot in range(_RANGE_WORKERS):
+                if slot in running or not waiting:
+                    continue
+                first, last = waiting.pop(0)
+                folder = parts / f"{first:04d}"
+                folder.mkdir(parents=True)
+                # 같은 프로필로는 둘을 동시에 못 띄운다.
+                profile = get_cache_root().parent / f"libreoffice_profile_{slot}"
+                profile.mkdir(parents=True, exist_ok=True)
+                page_range = json.dumps({"PageRange": {"type": "string", "value": f"{first}-{last}"}})
+                running[slot] = (first, last, folder, subprocess.Popen(
+                    [
+                        get_libreoffice_executable(),
+                        f"-env:UserInstallation={profile.resolve().as_uri()}",
+                        "--headless",
+                        "--convert-to",
+                        f"pdf:impress_pdf_Export:{page_range}",
+                        "--outdir",
+                        str(folder),
+                        str(source_path),
+                    ],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    env=env,
+                    start_new_session=True,  # 취소하면 soffice.bin 까지 그룹째 죽인다(_kill_tree)
+                ))
+            time.sleep(0.1)
+            for slot, (first, last, folder, process) in list(running.items()):
+                if process.poll() is None:
+                    continue
+                del running[slot]
+                if process.returncode or not list(folder.glob("*.pdf")):
+                    raise RuntimeError(f"{first}-{last}쪽 변환 실패({process.returncode})")
+                done += last - first + 1
+                on_progress(done / total)
+    finally:
+        for *_, process in running.values():
+            _kill_tree(process)
+            process.wait()
+    target = output_dir / "slides.pdf"
+    with pymupdf.open() as merged:
+        for first, last in ranges:
+            with pymupdf.open(str(next((parts / f"{first:04d}").glob("*.pdf")))) as part:
+                if part.page_count != last - first + 1:
+                    raise RuntimeError(f"{first}-{last}쪽인데 {part.page_count}쪽이 나왔습니다")
+                merged.insert_pdf(part)
+        merged.save(str(target))
+    return target
 
 
 def _convert_with_libreoffice(source_path, output_dir):

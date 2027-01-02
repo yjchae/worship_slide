@@ -183,6 +183,13 @@ String? pptLayoutProgressLabel(Map<String, dynamic> progress) =>
       _ => null,
     };
 
+/// 진행 줄의 `percent`(0~100) → 막대 값 0~1. 얼마나 남았는지 모르는 단계(PowerPoint 변환 등)면 null.
+double? pptLayoutProgressFraction(Map<String, dynamic> progress) =>
+    switch (progress['percent']) {
+      final num percent => (percent / 100).clamp(0.0, 1.0).toDouble(),
+      _ => null,
+    };
+
 /// 복사하지 못해 빠진 그림 요소 수 · 배경 PNG 가 없는(못 구웠거나 못 옮긴) 장 수. 숨긴 장은 뺀다.
 ({int images, int backgrounds}) pptLayoutLost(
   PptLayout layout,

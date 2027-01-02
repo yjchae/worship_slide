@@ -652,6 +652,37 @@ def check_progress(sample, tmp):
     assert out.getvalue() == ""
 
 
+def check_ranges(tmp):
+    """긴 PPT 는 쪽 범위로 나눠 굽는다: 순서·장 수 그대로, percent 는 뒤로 안 가고 끝까지 오른다."""
+    import contextlib
+    assert ppt_tool._page_ranges(10) == [(1, 10)]
+    assert ppt_tool._page_ranges(23) == [(1, 10), (11, 20), (21, 23)]
+    spans = ppt_tool._page_ranges(164)
+    assert len(spans) == 8 and spans[-1][1] == 164, spans
+    if sys.platform != "darwin" or ppt_tool.get_libreoffice_executable() is None:
+        return
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    for n in range(1, 24):  # 장마다 배경색이 달라 순서가 섞이면 드러난다
+        fill = prs.slides.add_slide(prs.slide_layouts[6]).background.fill
+        fill.solid()
+        fill.fore_color.rgb = RGBColor(n * 10, 0, 0)
+    long = tmp / "long.pptx"
+    prs.save(str(long))
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        result = pptx_layout.layout_presentation(long, tmp / "out_long", ppt_tool._convert_to_pdf_for_layout)
+    assert "warning" not in err.getvalue(), err.getvalue()
+    for n, slide in enumerate(result["slides"], start=1):
+        with Image.open(slide["background_png"]) as image:
+            red = image.convert("RGB").getpixel((960, 540))[0]
+        assert abs(red - n * 10) <= 2, (n, red)
+    lines = [json.loads(line) for line in err.getvalue().splitlines()]
+    percents = [line["percent"] for line in lines if "percent" in line]
+    assert percents == sorted(percents) and percents[-1] > 90, percents
+    assert len({p for p in percents if 3 < p < 3 + 94 * 0.8}) >= 2, percents  # 변환 중에도 오른다
+
+
 _TREE_SCRIPT = """
 import signal, subprocess, sys
 sys.path.insert(0, sys.argv[1])
@@ -1155,7 +1186,7 @@ def check_big_file(tmp):
     assert big.stat().st_size > 1_000_000
     baked = []
 
-    def fake_pdf(source, folder):
+    def fake_pdf(source, folder, _):
         import pymupdf
 
         with zipfile.ZipFile(source) as archive:
@@ -1212,6 +1243,7 @@ def main():
         check_decoration(tmp)
         check_custom_handles()
         check_progress(sample, tmp)
+        check_ranges(tmp)
         check_sigterm_kills_tree(tmp)
         check_big_file(tmp)
         check_effects(tmp)
