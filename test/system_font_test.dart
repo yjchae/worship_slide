@@ -26,6 +26,30 @@ void main() {
     expect(names.keys, contains(info.displayName));
   });
 
+  test('굵은·기울임 파일이 먼저 나와도 보통을 고르고 굵게는 따로', () {
+    (FontFileRef, int, bool) face(String path, int w, [bool i = false]) =>
+        ((path: path, index: 0), w, i);
+    List<String> pick(List<(FontFileRef, int, bool)> f) => [
+      for (final r in pickFontFaces(f)) r.path,
+    ];
+    expect(
+      pick([
+        face('bi', 700, true),
+        face('b', 700),
+        face('i', 400, true),
+        face('r', 400),
+      ]),
+      ['r', 'b'],
+    );
+    expect(pick([face('semilight', 350), face('r', 400)]), ['r']);
+    expect(pick([face('b', 700)]), ['b']);
+    final bold = File('assets/fonts/Pretendard-Bold.ttf').readAsBytesSync();
+    expect(
+      fontFaces((o, n) => bold.sublist(o, o + n)).single.weight,
+      greaterThanOrEqualTo(700),
+    );
+  });
+
   test('TTC: 글꼴마다 번호, 떼어 낸 글꼴은 그 글꼴 이름만 가진 TTF', () {
     const ttc = '/System/Library/Fonts/AppleSDGothicNeo.ttc';
     if (!File(ttc).existsSync()) {

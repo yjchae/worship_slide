@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
@@ -23,18 +24,29 @@ const pageInlineKeys = {
   'background', // 형광펜
   'size',
   'font',
+  ...pageDecorationKeys,
+};
+
+/// PPT 에서 가져온 글자 꾸밈(리본에 칸은 없다). 값은 빈칸으로 나눈 글, 길이는 540pt 기준 pt.
+const pageDecorationKeys = {
+  'spacing', // 글자 간격(숫자)
+  'outline', // 색 투명도 두께
+  'glow', // 색 투명도 반지름
+  'text_shadow', // 색 투명도 번짐 거리 방향(도)
 };
 
 /// 글자 한 덩어리(같은 서식).
 typedef PageSpan = ({String text, Map<String, Object> attrs});
 
 /// 한 줄(문단). [list] = 'bullet' | 'ordered' | null.
+/// [height] = 줄 높이(글자 크기의 배수, PPT 줄 간격 + 문단 앞 간격, Quill 의 `line-height`). null = 글꼴 높이 그대로.
 @immutable
 class PageRichLine {
-  const PageRichLine(this.spans, {this.list});
+  const PageRichLine(this.spans, {this.list, this.height});
 
   final List<PageSpan> spans;
   final String? list;
+  final double? height;
 
   String get text => spans.map((s) => s.text).join();
 }
@@ -73,6 +85,7 @@ List<PageRichLine> pageRichLinesFromOps(List ops) {
           PageRichLine(
             spans,
             list: list == 'bullet' || list == 'ordered' ? list as String : null,
+            height: pageLineHeight(raw['line-height']),
           ),
         );
         spans = [];
@@ -82,6 +95,10 @@ List<PageRichLine> pageRichLinesFromOps(List ops) {
   if (spans.isNotEmpty || lines.isEmpty) lines.add(PageRichLine(spans));
   return lines;
 }
+
+/// 줄 높이 서식 값(틀리면 null).
+double? pageLineHeight(Object? v) =>
+    v is num && v.isFinite && v > 0 ? v.toDouble().clamp(0.1, 20) : null;
 
 void _addSpan(List<PageSpan> spans, String text, Map<String, Object> attrs) {
   if (spans.isNotEmpty && mapEquals(spans.last.attrs, attrs)) {
@@ -120,7 +137,11 @@ List<Map<String, Object>> pageRichOps(
     for (final s in line.spans) {
       add(s.text, s.attrs);
     }
-    add('\n', {'list': ?line.list, 'align': ?align});
+    add('\n', {
+      'list': ?line.list,
+      'align': ?align,
+      'line-height': ?line.height,
+    });
   }
   return ops;
 }
@@ -161,7 +182,59 @@ TextStyle? pageInlineStyle(Map<String, Object> a, double fontScale) {
     backgroundColor: pageAttrColor(a, 'background'),
     fontSize: size == null ? null : size * fontScale,
     fontFamily: a['font'] is String ? a['font'] as String : null,
+    letterSpacing: a['spacing'] is num
+        ? (a['spacing'] as num).toDouble() * fontScale
+        : null,
+    shadows: pageTextShadows(a, fontScale),
   );
+}
+
+/// 글자 외곽선·번짐·그림자(가져온 PPT 꾸밈) → 글자 뒤에 깔 그림자들. 없으면 null.
+/// 외곽선은 글자를 둘레로 조금씩 민 그림자라 글자 안쪽은 안 깎인다(PowerPoint 는 선 반이 안쪽으로 들어간다).
+List<Shadow>? pageTextShadows(Map<String, Object> a, double scale) {
+  // 첫 칸은 색, 나머지는 숫자. 하나라도 틀리면 안 그린다.
+  (Color, List<double>)? read(String key, int count) {
+    final v = a[key];
+    if (v is! String) return null;
+    final parts = v.split(' ');
+    final color = tryParseHexColor(parts.first);
+    final n = [for (final p in parts.skip(1)) ?double.tryParse(p)];
+    if (color == null || n.length != count || n.any((x) => !x.isFinite)) {
+      return null;
+    }
+    return (color.withValues(alpha: n[0].clamp(0, 1)), n);
+  }
+
+  Offset at(double degrees, double distance) =>
+      Offset.fromDirection(degrees * math.pi / 180, distance);
+
+  final out = <Shadow>[];
+  if (read('text_shadow', 4) case (final color, final n)) {
+    out.add(
+      Shadow(
+        color: color,
+        blurRadius: n[1].clamp(0, 100) * scale,
+        offset: at(n[3], n[2].clamp(0, 200) * scale),
+      ),
+    );
+  }
+  if (read('glow', 2) case (final color, final n)) {
+    // 흐린 그림자 하나는 PPT 번짐보다 옅다 — 반지름 절반 둘레에 겹쳐 글자를 부풀린다.
+    final r = n[1].clamp(0, 100) * scale;
+    for (var i = 0; i < 8; i++) {
+      out.add(
+        Shadow(color: color, blurRadius: r / 2, offset: at(i * 45, r / 2)),
+      );
+    }
+  }
+  if (read('outline', 2) case (final color, final n)) {
+    for (var i = 0; i < 8; i++) {
+      out.add(
+        Shadow(color: color, offset: at(i * 45, n[1].clamp(0, 40) * scale / 2)),
+      );
+    }
+  }
+  return out.isEmpty ? null : out;
 }
 
 /// 글자 크기 서식(pt, 범위 안으로). 없거나 틀리면 null.
@@ -194,6 +267,7 @@ Widget pageListMarker({
   required String list,
   required int index,
   required Map<String, Object> firstAttrs,
+  double? height,
 }) {
   final base = pageBaseStyle(element, fontScale);
   final size = pageAttrSize(firstAttrs);
@@ -209,6 +283,8 @@ Widget pageListMarker({
             fontWeight: list == 'bullet' ? FontWeight.w700 : null,
             fontSize: size == null ? null : size * fontScale,
             color: pageAttrColor(firstAttrs),
+            height: height,
+            shadows: pageTextShadows(firstAttrs, fontScale),
           ),
         ),
       ),
@@ -252,7 +328,7 @@ List<_LaidLine> _layLines(PageTextElement e, double fontScale) {
       _LaidLine(
         line,
         TextSpan(
-          style: base,
+          style: base.copyWith(height: line.height),
           children: [
             for (final s in line.spans)
               TextSpan(
@@ -278,7 +354,6 @@ class PageTextBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final strut = StrutStyle.fromTextStyle(pageBaseStyle(element, fontScale));
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -294,7 +369,7 @@ class PageTextBlock extends StatelessWidget {
                 child: RichText(
                   text: l.span,
                   textAlign: element.align,
-                  strutStyle: strut,
+                  strutStyle: StrutStyle.fromTextStyle(l.span.style!),
                   textScaler: TextScaler.noScaling,
                 ),
               ),
@@ -309,6 +384,7 @@ class PageTextBlock extends StatelessWidget {
                     list: list,
                     index: l.index,
                     firstAttrs: l.line.spans.firstOrNull?.attrs ?? const {},
+                    height: l.line.height,
                   ),
                 ),
             ],
@@ -320,14 +396,13 @@ class PageTextBlock extends StatelessWidget {
 
 /// [PageTextBlock] 이 [width] 칸에서 차지할 높이.
 double measurePageText(PageTextElement e, double fontScale, double width) {
-  final strut = StrutStyle.fromTextStyle(pageBaseStyle(e, fontScale));
   var height = 0.0;
   for (final l in _layLines(e, fontScale)) {
     final painter = TextPainter(
       text: l.span,
       textAlign: e.align,
       textDirection: TextDirection.ltr,
-      strutStyle: strut,
+      strutStyle: StrutStyle.fromTextStyle(l.span.style!),
       textScaler: TextScaler.noScaling,
     )..layout(maxWidth: (width - l.indent).clamp(0, double.infinity));
     height += painter.height;
@@ -491,29 +566,33 @@ PageTextElement applyBoxFormat(PageTextElement e, String key, Object? value) {
   if (key == 'align') return box;
   final lines = [
     for (final line in pageRichLines(e))
-      PageRichLine([
-        for (final s in line.spans)
-          (
-            text: s.text,
-            attrs: switch (key) {
-              'clear' => const <String, Object>{},
-              'italic' ||
-              'underline' ||
-              'strike' when value == true => {...s.attrs, key: true},
-              'background' when value is Color => {
-                ...s.attrs,
-                key: colorToHex(value),
+      PageRichLine(
+        [
+          for (final s in line.spans)
+            (
+              text: s.text,
+              attrs: switch (key) {
+                'clear' => const <String, Object>{},
+                'italic' ||
+                'underline' ||
+                'strike' when value == true => {...s.attrs, key: true},
+                'background' when value is Color => {
+                  ...s.attrs,
+                  key: colorToHex(value),
+                },
+                'list' => s.attrs,
+                'step' => {
+                  ...s.attrs,
+                  if (pageAttrSize(s.attrs) case final size?)
+                    'size': '${pageSizeStep(size, value as int).round()}',
+                },
+                _ => {...s.attrs}..remove(key),
               },
-              'list' => s.attrs,
-              'step' => {
-                ...s.attrs,
-                if (pageAttrSize(s.attrs) case final size?)
-                  'size': '${pageSizeStep(size, value as int).round()}',
-              },
-              _ => {...s.attrs}..remove(key),
-            },
-          ),
-      ], list: key == 'list' ? value as String? : line.list),
+            ),
+        ],
+        list: key == 'list' ? value as String? : line.list,
+        height: line.height,
+      ),
   ];
   return box.copyWith(rich: encodePageRich(lines));
 }

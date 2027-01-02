@@ -63,6 +63,27 @@ void main() {
     expect(text.toJson()['color'], '#112233');
   });
 
+  test('사진 테두리·그림자: 있으면 왕복하고 없으면 키도 없다', () {
+    expect(image.toJson().keys, isNot(contains('stroke')));
+    expect(image.toJson().keys, isNot(contains('shadow')));
+    final json = {
+      ...image.toJson(),
+      'stroke': '#FFFFFF',
+      'stroke_width': 3.0,
+      'shadow': const PageShadow().toJson(),
+    };
+    final framed = PageElement.fromJson(json)! as PageImageElement;
+    expect((framed.strokeWidth, framed.shadow), (3.0, const PageShadow()));
+    expect(framed.toJson(), json);
+    expect(
+      framed.copyWith(rect: const Rect.fromLTWH(0, 0, 0.5, 0.5)).toJson(),
+      {
+        ...json,
+        'rect': [0.0, 0.0, 0.5, 0.5],
+      },
+    );
+  });
+
   test('틀린 요소는 버리고 나머지는 남긴다(모르는 종류는 보존)', () {
     final list = PageElement.listFromJson([
       {

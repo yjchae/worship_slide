@@ -223,6 +223,106 @@ void main() {
     }
   }
 
+  for (final align in [TextAlign.left, TextAlign.center]) {
+    testWidgets('PPT 줄 높이·글자 간격·번짐이 있어도 같다 $align', (t) async {
+      final ops = [
+        {
+          'insert': '$long 간격',
+          'attributes': {
+            'spacing': 3,
+            'glow': '#000000 0.5 7',
+            'outline': '#FF0000 1 2',
+          },
+        },
+        {
+          'insert': '\n',
+          'attributes': {'line-height': 1.8},
+        },
+        {
+          'insert': '작은 줄',
+          'attributes': {'size': '20'},
+        },
+        {
+          'insert': '\n',
+          'attributes': {'line-height': 2.9},
+        },
+        {'insert': '좁은 줄 $long'},
+        {
+          'insert': '\n',
+          'attributes': {'line-height': 0.9},
+        },
+        {'insert': '글머리 $long'},
+        {
+          'insert': '\n',
+          'attributes': {'list': 'bullet', 'line-height': 1.5},
+        },
+        {'insert': '높이 없는 줄\n'},
+      ];
+      await expectSameLayout(
+        t,
+        PageTextElement(
+          id: 'a',
+          rect: const Rect.fromLTWH(0.1, 0.05, 0.6, 0.9),
+          fontSize: 32,
+          align: align,
+          rich: jsonEncode(ops),
+          text: pageRichLinesFromOps(ops).map((l) => l.text).join('\n'),
+        ),
+      );
+      // 편집기에서도 외곽선과 번짐이 함께 보인다.
+      final shadows = <int>{};
+      void visit(InlineSpan s) {
+        s.visitChildren((c) {
+          shadows.add(c.style?.shadows?.length ?? 0);
+          return true;
+        });
+      }
+
+      for (final o in t.renderObjectList<RenderParagraph>(
+        find.byType(RichText),
+      )) {
+        visit(o.text);
+      }
+      expect(shadows, contains(16));
+    });
+  }
+
+  test('편집·나누기·되돌리기 뒤에도 가져온 꾸밈과 줄 높이가 남는다', () {
+    const deco = {'spacing': 3, 'glow': '#000000 0.5 7'};
+    final ops = [
+      {'insert': '주님의 은혜', 'attributes': deco},
+      {
+        'insert': '\n',
+        'attributes': {'line-height': 1.8},
+      },
+    ];
+    final c = QuillController(
+      document: pageEditorDocument(
+        PageTextElement(
+          id: 'a',
+          rect: const Rect.fromLTWH(0, 0, 1, 1),
+          rich: jsonEncode(ops),
+        ),
+      ),
+      selection: const TextSelection.collapsed(offset: 3),
+    );
+    addTearDown(c.dispose);
+    List<PageRichLine> lines() =>
+        pageRichLinesFromOps(c.document.toDelta().toJson());
+    c.replaceText(3, 0, '큰', const TextSelection.collapsed(offset: 4));
+    c.replaceText(4, 0, '\n', const TextSelection.collapsed(offset: 5));
+    expect(lines().map((l) => (l.text, l.height)), [
+      ('주님의큰', 1.8),
+      (' 은혜', 1.8),
+    ]);
+    for (final l in lines()) {
+      expect(l.spans.single.attrs, deco);
+    }
+    c.undo();
+    expect(lines().first.spans.first.attrs, deco);
+    expect(lines().first.height, 1.8);
+  });
+
   testWidgets('평문 상자(rich 없음)도 같다', (t) async {
     await expectSameLayout(
       t,

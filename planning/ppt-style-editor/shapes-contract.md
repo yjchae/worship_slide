@@ -51,7 +51,7 @@ ppt_tool layout <pptx|ppt 경로> <작업 폴더>
   "slides": [ /* 슬라이드마다 하나, 원본 순서, 숨긴 장 포함 */ ],
   "fonts": ["맑은 고딕", "배달의민족 도현"],   // 요소가 쓰는 글꼴 전부(빈 글 상자 제외)
   "fonts_missing": ["맑은 고딕"],            // 그중 앱 목록에도 이 PC 에도 없는 것
-  "fonts_installed": [                       // 앱 목록엔 없지만 이 PC 에 깔렸거나 PPT 에 심은 것 — 앱이 이 파일을 읽어 그 이름으로 올린다(복사 안 함). 심은 글꼴은 보통·굵게가 같은 family 로 두 줄일 수 있다
+  "fonts_installed": [                       // 앱 목록엔 없지만 이 PC 에 깔렸거나 PPT 에 심은 것 — 앱이 이 파일을 읽어 그 이름으로 올린다(복사 안 함). 보통·굵게 파일이 따로 있으면 같은 family 로 두 줄이다(기울임 파일은 안 싣고 앱이 기울인다)
     {"family": "배달의민족 도현", "path": "/System/Library/AssetsV2/…/BMDoHyeon-Regular.otf", "index": 0}  // index = TTC 안 몇 번째
   ]
 }
@@ -67,7 +67,7 @@ ppt_tool layout <pptx|ppt 경로> <작업 폴더>
   "background_png": "/작업폴더/bg_003.png" | null,  // 1920x1080 PNG. 요소로 바꾼 도형을 지운 슬라이드(마스터·배경 등 포함)
   "elements": [ /* page_elements 그대로, 뒤가 위 */ ],
   "dropped": {"chart": 1, "vertical_text": 1},  // 요소로 못 바꿔 그림으로 떼어 낸 도형 수(까닭별). 3차부터 그룹은 못 바꾼 자식마다 센다
-  "effects_lost": 2,          // 요소로 받았지만 꾸밈(그림자·네온·윤곽선 글자·그림 테두리)을 버린 요소 수
+  "effects_lost": 2,          // 요소로 받았지만 꾸밈을 못 옮긴 요소 수(글자 그라데이션·반사·안쪽 그림자, 점선·그라데이션 사진 테두리, 투명 사진의 그림자 등)
   "steps": 3,                 // 클릭 단계 장 수(1 = 애니메이션 없음, 숨긴 장도 1). 요소 appear·disappear 의 최댓값 + 1
   "anim_lost": {"exit": 1}    // 살리지 못한 애니메이션(아래 표) — 0 이 아닌 것만, 하나도 없으면 키 없음
 }
@@ -210,7 +210,8 @@ ppt_tool layout <pptx|ppt 경로> <작업 폴더>
 ### 그림 `type: "image"`
 
 ```jsonc
-{"type":"image","id":"…","rect":[…],"path":"/작업폴더/s003_2.png"}
+{"type":"image","id":"…","rect":[…],"path":"/작업폴더/s003_2.png",
+ "stroke":"#FFFFFF","stroke_width":3,"shadow":{…}}   // 셋 다 있을 때만. 형식은 도형과 같고 선은 사진 가장자리 가운데
 ```
 
 모든 요소에 `"appear": k`·`"disappear": k` 가 붙을 수 있다(위 '애니메이션').
@@ -224,6 +225,13 @@ ppt_tool layout <pptx|ppt 경로> <작업 폴더>
 - 글자 속성(상자 기본값과 다를 때만): `bold`(true/false), `italic`·`underline`·`strike`(true 만), `color`("#RRGGBB"), `size`(문자열 pt, 소수 1자리까지 예 `"20"`·`"43.2"`), `font`(글꼴 이름).
 - 줄 속성: `list`: `"bullet"`(buChar·buBlip). 글이 없는 문단엔 안 붙인다. 자동 번호(buAutoNum)는 목록이 아니라 **PPT 에 보이던 번호 그대로 글자**로 줄 앞에 넣는다(`5. `, 시작 번호·모양 반영 — 앱 번호 목록은 늘 1부터라 성경 절 번호가 바뀐다). 번호 색은 `buClr`, 감긴 줄과 줄바꿈(`<a:br>`) 뒷줄은 앞에 빈칸을 넣어 번호 뒤에 맞춘다(줄바꿈 뒷줄은 내어쓰기가 있을 때만).
 - 같은 서식 덩어리는 합친다(`pageRichOps` 와 같은 규칙) — 서식 없는 글과 줄 끝 `\n` 은 한 op.
+
+PPT 에서 가져온 꾸밈(리본에 칸은 없다. 편집해도 남고, 모르는 앱은 무시한다). 길이는 모두 540pt 기준 pt:
+
+- 줄 서식 `line-height`(숫자) = 줄 높이 ÷ 글자 크기. PowerPoint 한 줄은 글꼴과 무관하게 1.2 라서 `1.2 × 줄 간격 비율`이고,
+  문단 앞·뒤 간격은 그 문단 첫 줄에 더한다(첫 문단 앞·마지막 문단 뒤는 뺀다). 한 줄뿐인 100% 글에는 안 싣는다.
+- 글자 서식 `spacing`(숫자) = 글자 간격, `outline` = `"#색 투명도 두께"`, `glow` = `"#색 투명도 반지름"`,
+  `text_shadow` = `"#색 투명도 번짐 거리 방향(도)"`.
 
 ## 상속·색·글꼴 (Python 이 푼 값만 나간다)
 

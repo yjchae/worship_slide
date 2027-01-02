@@ -107,7 +107,7 @@ class FontLibrary {
   /// 이번 실행에서 시스템 파일로 올린 글꼴 이름.
   static final Set<String> systemFamilies = {};
   static final Set<String> _missing = {};
-  static Future<Map<String, ({String path, int index})>>? _systemIndex;
+  static Future<Map<String, List<FontFileRef>>>? _systemIndex;
 
   /// 앱 목록(내장·무료 폰트)에 있는 이름인지.
   static bool isAppFont(String family) =>
@@ -155,13 +155,13 @@ class FontLibrary {
       () => indexFontFiles(dirs),
     ));
     for (final family in wanted) {
-      final hit = index[family];
-      if (hit != null &&
-          await loadSystemFont(family, hit.path, index: hit.index)) {
-        continue;
-      }
-      // 이 PC 에 없으면 전에 가져온 PPT 가 심어 온 글꼴(파이썬이 풀어 둔 캐시)에서 — 보통·굵게 파일을 모두.
       var loaded = false;
+      for (final hit in index[family] ?? const <FontFileRef>[]) {
+        loaded =
+            await loadSystemFont(family, hit.path, index: hit.index) || loaded;
+      }
+      if (loaded) continue;
+      // 이 PC 에 없으면 전에 가져온 PPT 가 심어 온 글꼴(파이썬이 풀어 둔 캐시)에서 — 보통·굵게 파일을 모두.
       for (final path in await Isolate.run(() => embeddedFontFiles(family))) {
         loaded = await loadSystemFont(family, path) || loaded;
       }
@@ -294,10 +294,10 @@ List<String> embeddedFontFiles(String family, {String? dir}) {
   return found..sort();
 }
 
-/// [dirs] 아래 ttf·otf·ttc 를 훑어 {이름(name ID 1·4·16, 모든 언어): (파일, TTC 안 번호)}. 처음 찾은 파일이 이긴다.
-/// 파일 전체가 아니라 머리·name 테이블만 읽는다.
-Map<String, ({String path, int index})> indexFontFiles(List<String> dirs) {
-  final found = <String, ({String path, int index})>{};
+/// [dirs] 아래 ttf·otf·ttc 를 훑어 {이름(name ID 1·4·16, 모든 언어): [보통, 굵게(있을 때)] (파일, TTC 안 번호)}.
+/// 파일 전체가 아니라 머리·name·OS/2 테이블만 읽는다.
+Map<String, List<FontFileRef>> indexFontFiles(List<String> dirs) {
+  final found = <String, List<(FontFileRef, int, bool)>>{};
   for (final dir in dirs) {
     final d = Directory(dir);
     if (!d.existsSync()) continue;
@@ -314,9 +314,15 @@ Map<String, ({String path, int index})> indexFontFiles(List<String> dirs) {
           return file.readSync(length);
         }
 
-        fontFaceNames(read).forEach((name, face) {
-          found.putIfAbsent(name, () => (path: entity.path, index: face));
-        });
+        for (final f in fontFaces(read)) {
+          for (final name in f.names) {
+            (found[name] ??= []).add((
+              (path: entity.path, index: f.face),
+              f.weight,
+              f.italic,
+            ));
+          }
+        }
       } catch (_) {
         // 깨진 파일·권한 없음은 건너뛴다.
       } finally {
@@ -324,12 +330,53 @@ Map<String, ({String path, int index})> indexFontFiles(List<String> dirs) {
       }
     }
   }
-  return found;
+  return {
+    for (final MapEntry(:key, :value) in found.entries)
+      key: pickFontFaces(value),
+  };
 }
 
-/// TTF/OTF/TTC 의 이름들 → {이름: TTC 안 번호(아니면 0)}. name ID 1·4·16 을 **모든 언어**로 읽는다
-/// (PPT 는 '맑은 고딕'처럼 한글 이름으로 적기도 한다). [read] = (오프셋, 길이) → 바이트.
+typedef FontFileRef = ({String path, int index});
+
+/// 한 이름의 글꼴 파일들(파일, 굵기, 기울임) → [보통, 굵게(있을 때)]. 기울임은 앱이 기울여 그린다.
+/// 규칙은 python/pptx_layout.py `_pick_faces` 와 같다.
+List<FontFileRef> pickFontFaces(List<(FontFileRef, int, bool)> faces) {
+  // 앞선 것이 비기면 이긴다.
+  FontFileRef? best(
+    Iterable<(FontFileRef, int, bool)> of,
+    int Function((FontFileRef, int, bool)) score,
+  ) {
+    (FontFileRef, int, bool)? hit;
+    for (final f in of) {
+      if (hit == null || score(f) < score(hit)) hit = f;
+    }
+    return hit?.$1;
+  }
+
+  final regular = best(faces, (f) => (f.$3 ? 10000 : 0) + (f.$2 - 400).abs());
+  final bold = best(
+    faces.where((f) => !f.$3 && f.$2 >= 600),
+    (f) => (f.$2 - 700).abs(),
+  );
+  return [?regular, if (bold != regular) ?bold];
+}
+
+/// TTF/OTF/TTC 의 이름들 → {이름: TTC 안 번호(아니면 0)}. 같은 이름이면 첫 글꼴.
 Map<String, int> fontFaceNames(
+  Uint8List Function(int offset, int length) read,
+) {
+  final names = <String, int>{};
+  for (final f in fontFaces(read)) {
+    for (final name in f.names) {
+      names.putIfAbsent(name, () => f.face);
+    }
+  }
+  return names;
+}
+
+/// TTF/OTF/TTC 의 글꼴마다 이름·굵기·기울임. 이름은 name ID 1·4·16 을 **모든 언어**로 읽는다
+/// (PPT 는 '맑은 고딕'처럼 한글 이름으로 적기도 한다). [read] = (오프셋, 길이) → 바이트.
+List<({int face, Set<String> names, int weight, bool italic})> fontFaces(
   Uint8List Function(int offset, int length) read,
 ) {
   final head = ByteData.sublistView(read(0, 12));
@@ -340,14 +387,32 @@ Map<String, int> fontFaceNames(
     final table = ByteData.sublistView(read(12, 4 * count));
     offsets = [for (var i = 0; i < count; i++) table.getUint32(4 * i)];
   }
-  final names = <String, int>{};
+  final faces = <({int face, Set<String> names, int weight, bool italic})>[];
   for (var face = 0; face < offsets.length; face++) {
     final base = offsets[face];
     final numTables = ByteData.sublistView(read(base + 4, 2)).getUint16(0);
     final dir = ByteData.sublistView(read(base + 12, 16 * numTables));
+    final names = <String>{};
+    var weight = 400;
+    var italic = false;
     for (var i = 0; i < numTables; i++) {
-      if (dir.getUint32(16 * i) != 0x6E616D65) continue; // 'name'
-      final bytes = read(dir.getUint32(16 * i + 8), dir.getUint32(16 * i + 12));
+      final tag = dir.getUint32(16 * i);
+      final at = dir.getUint32(16 * i + 8), size = dir.getUint32(16 * i + 12);
+      if (tag == 0x4F532F32 && size >= 64) {
+        // 'OS/2'
+        final d = ByteData.sublistView(read(at, 64));
+        final w = d.getUint16(4), selection = d.getUint16(62);
+        weight = w == 0
+            ? 400
+            : w < 10
+            ? w * 100
+            : w;
+        // 굵게 표시가 있으면 굵기 값이 400 이어도 굵은 글꼴.
+        if (selection & 0x20 != 0 && weight < 700) weight = 700;
+        italic = selection & 0x01 != 0;
+      }
+      if (tag != 0x6E616D65) continue; // 'name'
+      final bytes = read(at, size);
       final d = ByteData.sublistView(bytes);
       final count = d.getUint16(2);
       final strings = d.getUint16(4);
@@ -372,11 +437,12 @@ Map<String, int> fontFaceNames(
           continue;
         }
         final trimmed = name.trim();
-        if (trimmed.isNotEmpty) names.putIfAbsent(trimmed, () => face);
+        if (trimmed.isNotEmpty) names.add(trimmed);
       }
     }
+    faces.add((face: face, names: names, weight: weight, italic: italic));
   }
-  return names;
+  return faces;
 }
 
 /// TTC 면 [index] 번째 글꼴만 떼어 낸 TTF/OTF 바이트(메모리에서만), 아니면 그대로. 못 읽으면 null.

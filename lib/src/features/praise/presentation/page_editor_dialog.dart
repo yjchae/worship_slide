@@ -1442,6 +1442,7 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
           final ok =
               pageInlineKeys.contains(key) ||
               key == 'align' ||
+              key == 'line-height' ||
               (key == 'list' && (value == 'bullet' || value == 'ordered'));
           if (ok) continue;
           final clear = Attribute.fromKeyValue(key as String, null);
@@ -1658,7 +1659,9 @@ class _PageEditorDialogState extends State<PageEditorDialog> {
   void _formatInEditor(String key, Object? value) {
     final e = _byId(_editingId);
     if (e is! PageTextElement) return;
-    Attribute? attr(String k, Object? v) => Attribute.fromKeyValue(k, v);
+    // Quill 이 모르는 키(가져온 글자 간격·번짐)는 글자 서식으로 만들어야 지워진다.
+    Attribute attr(String k, Object? v) =>
+        Attribute.fromKeyValue(k, v) ?? Attribute(k, AttributeScope.inline, v);
     switch (key) {
       case 'align':
         // 정렬은 상자 하나다. 편집기 줄마다에도 넣어 바로 보이게 한다(저장되는 rich 에는 안 남는다).

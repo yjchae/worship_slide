@@ -552,6 +552,17 @@ sealed class PageElement {
         id: id,
         rect: rect,
         path: path,
+        stroke: tryParseHexColor(
+          raw['stroke'] is String ? raw['stroke'] as String : null,
+        ),
+        strokeWidth: switch (raw['stroke_width']) {
+          final num v when v.isFinite => v.toDouble().clamp(
+            0.0,
+            PageShapeElement.maxStrokeWidth,
+          ),
+          _ => 0,
+        },
+        shadow: PageShadow.fromJson(raw['shadow']),
         appear: appear,
         disappear: disappear,
         rot: rot,
@@ -665,6 +676,9 @@ final class PageImageElement extends PageElement {
     required super.id,
     required super.rect,
     required this.path,
+    this.stroke,
+    this.strokeWidth = 0,
+    this.shadow,
     super.appear,
     super.disappear,
     super.rot,
@@ -673,6 +687,12 @@ final class PageImageElement extends PageElement {
   });
 
   final String path;
+
+  /// PPT 에서 가져온 테두리(540pt 기준 pt, 그림 가장자리 가운데에 긋는다)와 그림자. 편집 창에 칸은 없다.
+  /// 없으면 JSON 키도 없다(옛 페이지 그대로).
+  final Color? stroke;
+  final double strokeWidth;
+  final PageShadow? shadow;
 
   @override
   PageImageElement copyWith({
@@ -688,6 +708,9 @@ final class PageImageElement extends PageElement {
     id: id ?? this.id,
     rect: rect ?? this.rect,
     path: path ?? this.path,
+    stroke: stroke,
+    strokeWidth: strokeWidth,
+    shadow: shadow,
     appear: appear ?? this.appear,
     disappear: disappear ?? this.disappear,
     rot: rot ?? this.rot,
@@ -701,6 +724,11 @@ final class PageImageElement extends PageElement {
     'id': id,
     'rect': _rectJson,
     'path': path,
+    if (stroke != null) ...{
+      'stroke': colorToHex(stroke!),
+      'stroke_width': strokeWidth,
+    },
+    if (shadow != null) 'shadow': shadow!.toJson(),
     ..._appearJson,
   };
 
@@ -710,6 +738,9 @@ final class PageImageElement extends PageElement {
       other.id == id &&
       other.rect == rect &&
       other.path == path &&
+      other.stroke == stroke &&
+      other.strokeWidth == strokeWidth &&
+      other.shadow == shadow &&
       other.appear == appear &&
       other.disappear == disappear &&
       other.rot == rot &&
@@ -717,8 +748,19 @@ final class PageImageElement extends PageElement {
       other.animOut == animOut;
 
   @override
-  int get hashCode =>
-      Object.hash(id, rect, path, appear, disappear, rot, animIn, animOut);
+  int get hashCode => Object.hash(
+    id,
+    rect,
+    path,
+    stroke,
+    strokeWidth,
+    shadow,
+    appear,
+    disappear,
+    rot,
+    animIn,
+    animOut,
+  );
 }
 
 /// 글 상자. 글은 상자 너비에서 줄을 바꾸고 [valign] 대로 놓인다(넘치면 위아래로 삐져나온다).

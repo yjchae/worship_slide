@@ -318,6 +318,7 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
   계약은 `planning/ppt-style-editor/shapes-contract.md`. 그림·배경은 작업 폴더에 생기고 앱이 `page_images/` 로 복사한 뒤 지운다. `{"error": "libreoffice_missing"}`.
   stderr 에 진행 줄 `{"progress": "read", "n", "total"}`·`render`·`fonts`·`convert`. SIGTERM 을 받으면(`Cancelled`) 자식 프로세스 그룹(`_run_child`)을 죽이고 임시 폴더를 지운 뒤 130 으로 나간다
   글: 문단 `pPr/defRPr` 서식도 읽는다. 자동 번호(`buAutoNum`)는 앱 번호 목록(늘 1부터)이 아니라 PPT 에 보이던 번호(시작 번호·모양) 그대로 글자로 넣는다(`_auto_number` — 성경 절 번호). 번호 색은 `buClr`, 내어쓰기는 감긴 줄 앞 빈칸으로 맞춘다(`_keep_words`, 왼쪽 정렬만). 앱 목록·이 PC 에 없는 글꼴은 PPT 에 심은 것을 풀어 `fonts_installed` 에 싣는다(`_embedded_fonts`, 다시 켠 뒤엔 Dart `embeddedFontFiles` 가 캐시에서 찾는다).
+  글꼴 파일은 이름마다 보통(400·기울임 아님)과 굵게를 OS/2 표로 고른다(`_pick_faces` = Dart `pickFontFaces`). 줄·문단 간격은 줄 서식 `line-height`(PowerPoint 한 줄 = 글자 크기 × 1.2, 글꼴 무관 — `LINE_EM`), 글자 간격·외곽선·번짐·그림자와 사진 테두리·그림자도 옮긴다. 못 옮긴 꾸밈만 `effects_lost`.
   Flutter 는 한글을 음절에서 끊어서, 감기는 한글 줄은 낱말 앞에서 **진짜 줄바꿈으로 나눠** 싣고(`_keep_words`, 글 상자·사각형만 — 표 칸·특수 모양은 아직) 글에 맞춘 상자(spAutoFit)는 높이로 PowerPoint 줄 수를 알아내 폭을 넓힌다(`_fit_grow`).
   사진의 EXIF 회전 표시는 1로 지운다(`_without_orientation` — PowerPoint 는 무시, Flutter 는 또 돌린다).
   애니메이션은 클릭 순서 + 나타내기·끝내기 효과(`anim_in`·`anim_out`, 아래 편집 페이지 '움직이는 효과')를 살린다: 요소에 클릭 단계 `appear`(나타남)·`disappear`(사라짐, > appear)를 싣는다(0 이면 키 없음). 단계 s 에서 보임 = appear ≤ s < disappear.
@@ -747,6 +748,7 @@ Flutter가 서브프로세스로 호출하고 stdout의 JSON을 읽는다.
     Quill 단축키 덮기는 `customShortcuts` — **Quill 기본과 같은 `const SingleActivator` 면 같은 객체라 맵에서 Quill 것에 덮인다**(Esc 는 `includeRepeats: false` 로 달리 둔다).
     **편집 화면 = 굽기**: 굽기 렌더를 줄 단위 `PageTextBlock`(`page_rich_text.dart`)으로 바꿨다 — 줄마다 RichText, strut = 상자 기본 서식, 줄 간격 0, 목록은 왼쪽 기호 칸(폭 = flutter_quill `TextBlockUtils` 공식) + 내어쓰기, 기호 크기·색은 줄 첫 글자. 편집기는 같은 값(`DefaultStyles` paragraph·lists·align 간격 0, `indentWidthBuilder`, `customLeadingBlockBuilder` = 같은 `pageListMarker`)에 글자는 pt 그대로 + `textScaler`.
     정렬은 상자 하나 — 편집기에 넣을 때 줄마다 `align` 을 넣고(`pageEditorDocument`) 돌려받을 때 뺀다(`pageRichOf`). 받는 서식은 `pageInlineKeys`(굵게·기울임·밑줄·취소선·색·형광펜 `background`·크기·글꼴) + 목록(bullet·ordered)뿐이고 나머지(Quill 단축키의 제목·코드·들여쓰기, 붙여 넣은 서식)는 편집 중 바로 걷어 낸다(`_stripUnsupported`). `bold:false` = 굵은 상자 안 보통 글자(`customStyleBuilder`).
+    PPT 에서 가져온 꾸밈도 받는다: 글자 `spacing`·`outline`·`glow`·`text_shadow`(`pageDecorationKeys`, `pageTextShadows` 가 그림자로 그린다)·줄 `line-height`(줄마다 strut). 리본에 칸은 없다. Quill 은 모르는 서식을 새로 친 글자에 안 이어서 `_KeepDecorationRule` 이 잇는다.
     `_renderVersion` 2(다시 열어 확인하면 새 방식으로 구워져 옛 페이지의 글머리 감김·작은 글자 줄 높이가 조금 달라질 수 있다 — 감수). 일치는 `test/page_text_layout_test.dart` 가 1px 안으로 고정. `measurePageText` 가 넘침 경고·'편집 페이지로 바꾸기'(`page_to_free.dart`) 측정.
     **리본**(`page_editor_ribbon.dart`, 두 줄 늘 자리 차지 — 고르기를 바꿔도 캔버스가 안 튄다): 줄 1 그림·붙여 넣기·글 상자 | 복제·삭제 | 순서 4개 | 되돌리기·다시 하기, 줄 2 '글자 서식' 글꼴(`FontFamilyPicker`, 목록에 없으면 '(없는 글꼴)')·크기(입력+목록+한 단계 크게/작게)·B I U S·색·형광펜(없음/색, PPT `<a:highlight>` 도 이걸로 온다)·정렬·글머리·번호·서식 지우기. 섞인 값은 빈칸, 글 상자를 안 고르면 모두 비활성 + 안내.
     편집 중이면 고른 글자에(Quill `formatSelection`, 커서만이면 다음 글자), **상자만 골랐으면 글 전체**(`applyBoxFormat`: 글꼴·크기·색·굵게는 상자 기본값 + 같은 속성 직접 지정 지움, 기울임·밑줄·취소선·목록은 모든 글자/줄, 한 단계 크게는 크기 차이 유지). 정렬은 늘 상자 단위. 편집 밖 ⌘/Ctrl+B·I·U 도 같은 길.

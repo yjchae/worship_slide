@@ -341,8 +341,9 @@ def check_main(result, tmp):
     assert ops == [
         {"insert": "굵은"},
         {"insert": "기울임", "attributes": {"bold": False, "italic": True, "size": "20"}},
-        {"insert": "\n글머리"},
-        {"insert": "\n", "attributes": {"list": "bullet"}},
+        {"insert": "\n", "attributes": {"line-height": 1.2}},
+        {"insert": "글머리"},
+        {"insert": "\n", "attributes": {"list": "bullet", "line-height": 1.2}},
     ], ops
     x, y, w, h = styled["rect"]  # 기본 안쪽 여백(좌우 0.1in·위아래 0.05in)을 뺀 자리
     assert close(x, 1.1 / 13.333) and close(y, 2.05 / 7.5) and close(w, 5.8 / 13.333) and close(h, 1.9 / 7.5), styled["rect"]
@@ -582,7 +583,61 @@ def check_font_names():
     font = Path(__file__).resolve().parent.parent / "assets" / "fonts" / "Pretendard-Regular.ttf"
     if font.exists():
         with open(font, "rb") as f:
-            assert "Pretendard" in pptx_layout._font_names(f)
+            assert "Pretendard" in pptx_layout._font_faces(f)[0][0]
+    # 굵은·기울임 파일이 먼저 나와도 보통을 고르고, 굵게는 따로(기울임 아닌 것)
+    face = lambda name, weight, italic=False: (name, 0, weight, italic)
+    pick = lambda *faces: [f[0] for f in pptx_layout._pick_faces(list(faces))]
+    assert pick(face("bi", 700, True), face("b", 700), face("i", 400, True), face("r", 400)) == ["r", "b"]
+    assert pick(face("semilight", 350), face("r", 400)) == ["r"]
+    assert pick(face("b", 700)) == ["b"] and pick(face("i", 400, True)) == ["i"]
+
+
+def check_decoration(tmp):
+    """줄·문단 간격, 글자 간격·외곽선·번짐·그림자, 사진 테두리·그림자가 요소에 실린다."""
+    picture = tmp / "deco.png"
+    Image.new("RGB", (40, 40), (0, 255, 0)).save(picture)
+    clear = tmp / "clear.png"
+    Image.new("RGBA", (40, 40), (0, 255, 0, 90)).save(clear)
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    tf = textbox(slide, 1, 1, 8, 4, "").text_frame
+    tf.text = "첫째\v이어\n둘째"
+    ns = f'xmlns:a="{A[1:-1]}"'
+    for para in tf.paragraphs:
+        ppr = para._p.get_or_add_pPr()
+        for xml in ('<a:lnSpc {}><a:spcPct val="150000"/></a:lnSpc>', '<a:spcBef {}><a:spcPct val="50000"/></a:spcBef>',
+                    '<a:spcAft {}><a:spcPts val="1000"/></a:spcAft>'):
+            ppr.append(etree.fromstring(xml.format(ns)))
+        for run in para.runs:
+            run.font.size = Pt(20)
+    rpr = tf.paragraphs[1].runs[0]._r.get_or_add_rPr()
+    rpr.set("spc", "300")
+    for xml in ('<a:ln {} w="25400"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln>',
+                '<a:effectLst {}><a:glow rad="88900"><a:srgbClr val="000000"><a:alpha val="50000"/></a:srgbClr></a:glow>'
+                '<a:outerShdw blurRad="12700" dist="25400" dir="2700000"><a:srgbClr val="0000FF"/></a:outerShdw></a:effectLst>'):
+        rpr.append(etree.fromstring(xml.format(ns)))
+    plain = textbox(slide, 1, 6, 8, 1, "한 줄").text_frame.paragraphs[0].runs[0]._r.get_or_add_rPr()
+    plain.append(etree.fromstring(f'<a:effectLst {ns}><a:glow><a:srgbClr val="000000"/></a:glow></a:effectLst>'))  # 반지름 없음
+    for path, border in ((picture, True), (clear, False)):
+        pic = slide.shapes.add_picture(str(path), Inches(9), Inches(1), Inches(2), Inches(2))
+        if border:
+            pic.line.color.rgb, pic.line.width = RGBColor(255, 255, 255), Pt(3)
+        pic._element.spPr.append(etree.fromstring(
+            f'<a:effectLst {ns}><a:outerShdw blurRad="12700" dist="25400" dir="2700000"><a:srgbClr val="000000"/></a:outerShdw></a:effectLst>'))
+    prs.save(str(tmp / "deco.pptx"))
+    info = pptx_layout.layout_presentation(tmp / "deco.pptx", tmp / "out_deco")["slides"][0]
+    text, single, framed, glass = info["elements"]
+    ops = json.loads(text["rich"])
+    heights = [op["attributes"]["line-height"] for op in ops if "line-height" in op.get("attributes", {})]
+    # 1.2 × 150% = 1.8. 둘째 문단 첫 줄만 + 앞 문단 뒤 10pt + 줄 높이의 50%(12pt) = 22 / 20
+    assert sum(op["insert"].count("\n") for op in ops) == 3 and heights == [1.8, 1.8, 2.9], ops
+    deco = next(op["attributes"] for op in ops if op["insert"] == "둘째")
+    assert deco == {"spacing": 3, "outline": "#FF0000 1 2", "glow": "#000000 0.5 7", "text_shadow": "#0000FF 1 1 2 45"}, deco
+    assert "rich" not in single, single
+    assert (framed["stroke"], framed["stroke_width"]) == ("#FFFFFF", 3) and framed["shadow"]["dist"] == 2, framed
+    assert not {"stroke", "shadow"} & glass.keys(), glass  # 비치는 그림의 네모 그림자는 안 넣고 센다
+    assert info["effects_lost"] == 1, info
 
 
 def check_progress(sample, tmp):
@@ -1069,7 +1124,7 @@ def check_auto_number(tmp):
     spans = [("30. 여호와는 나의 목자시니 내게 부족함이 없으리로다 그가 나를 푸른 풀밭에", {"size": 24, "bold": False, "font": "Pretendard"})]
     for room in range(200, 600, 20):
         for bullet in (7, -7):
-            assert pptx_layout._wrapped_lines(spans, bullet, room) == len(pptx_layout._keep_words([(spans, bullet)], room)), room
+            assert pptx_layout._wrapped_lines(spans, bullet, room) == len(pptx_layout._keep_words([(spans, bullet, (1, None, 0))], room)), room
     assert "ordered" not in (first.get("rich") or "") + (second.get("rich") or "")
 
 
@@ -1142,7 +1197,7 @@ def main():
         sample = tmp / "main.pptx"
         make_main(sample, picture)
         can_bake = ppt_tool.get_libreoffice_executable() is not None or ppt_tool.powerpoint_available()
-        bake = ppt_tool._convert_to_pdf if can_bake else None
+        bake = ppt_tool._convert_to_pdf_for_layout if can_bake else None
         result = pptx_layout.layout_presentation(sample, tmp / "out", bake)
         check_main(result, tmp)
         geom = tmp / "geom.pptx"
@@ -1154,6 +1209,7 @@ def main():
         check_groups(pptx_layout.layout_presentation(groups, tmp / "out_groups", bake), bake is not None)
         check_sizes(tmp, bake)
         check_font_names()
+        check_decoration(tmp)
         check_custom_handles()
         check_progress(sample, tmp)
         check_sigterm_kills_tree(tmp)

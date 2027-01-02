@@ -2,6 +2,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_quill/flutter_quill.dart';
+// ignore: experimental_member_use — InsertRule 은 여기서만 나온다
+import 'package:flutter_quill/internal.dart' show InsertRule;
+import 'package:flutter_quill/quill_delta.dart';
 
 import '../domain/page_element.dart';
 import 'page_rich_text.dart';
@@ -122,10 +125,27 @@ class PageTextEditor extends StatelessWidget {
                 },
               ),
             ),
-            // bold:false = 굵은 상자 안의 보통 글자(Quill 은 키만 보고 굵게 한다).
-            customStyleBuilder: (a) => a.key == 'bold' && a.value == false
-                ? const TextStyle(fontWeight: FontWeight.w400)
-                : const TextStyle(),
+            // 외곽선·번짐은 한 글자의 꾸밈을 모두 모아야 한다(customStyleBuilder 는 하나씩만 준다).
+            textSpanBuilder: (_, node, _, text, style, recognizer) => TextSpan(
+              text: text,
+              style: style?.copyWith(
+                shadows: pageTextShadows(
+                  pageInlineAttrs(node.style.toJson() ?? const {}),
+                  fontScale,
+                ),
+              ),
+              recognizer: recognizer,
+            ),
+            customStyleBuilder: (a) => switch (a.key) {
+              // bold:false = 굵은 상자 안의 보통 글자(Quill 은 키만 보고 굵게 한다).
+              'bold' when a.value == false => const TextStyle(
+                fontWeight: FontWeight.w400,
+              ),
+              'line-height' => TextStyle(height: pageLineHeight(a.value)),
+              // textScaler 는 글자 크기만 키우므로 굽기와 같은 캔버스 px 값을 준다.
+              'spacing' => pageInlineStyle({'spacing': a.value}, fontScale)!,
+              _ => const TextStyle(),
+            },
             // ignore: experimental_member_use — 목록 기호를 굽기와 같은 위젯으로 그리는 길이 이것뿐이다.
             customLeadingBlockBuilder: (node, config) {
               final list = config.attribute.value;
@@ -138,6 +158,9 @@ class PageTextEditor extends StatelessWidget {
                 list: list as String,
                 index: config.index ?? 1,
                 firstAttrs: first is Map ? pageInlineAttrs(first) : const {},
+                height: pageLineHeight(
+                  node.style.attributes['line-height']?.value,
+                ),
               );
             },
             customShortcuts: {
@@ -196,7 +219,38 @@ Document pageEditorDocument(PageTextElement e) => Document.fromJson(
       _ => null,
     },
   ),
-);
+)..setCustomRules(const [_KeepDecorationRule()]);
+
+/// 새로 친 글자도 앞 글자(줄 처음이면 뒤 글자)의 가져온 꾸밈(간격·번짐 등)을 잇는다.
+/// Quill 은 자기가 아는 서식만 잇는다 — 번짐 글 사이에 친 글자만 맨 글자가 된다.
+class _KeepDecorationRule extends InsertRule {
+  const _KeepDecorationRule();
+
+  @override
+  Delta? applyRule(
+    Document document,
+    int index, {
+    int? len,
+    Object? data,
+    Attribute? attribute,
+  }) {
+    if (data is! String || data.contains('\n')) return null;
+    final it = DeltaIterator(document.toDelta());
+    final replaced = len ?? 0;
+    var near = it.skip(replaced == 0 ? index : index + 1);
+    final text = near?.data;
+    if (replaced == 0 &&
+        it.hasNext &&
+        (text is! String || text.endsWith('\n'))) {
+      near = it.next();
+    }
+    final attrs = pageInlineAttrs(near?.attributes ?? const {});
+    if (!attrs.keys.any(pageDecorationKeys.contains)) return null;
+    return Delta()
+      ..retain(index + replaced)
+      ..insert(data, attrs);
+  }
+}
 
 /// 편집기 문서 → (평문, rich). 받는 서식만 남긴다(rich == null = 서식 없음).
 ({String text, String? rich}) pageRichOf(Document doc) {

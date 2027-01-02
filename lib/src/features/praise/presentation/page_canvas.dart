@@ -92,11 +92,7 @@ class PageCanvas extends StatelessWidget {
                     width: element.rect.width * width,
                     height: element.rect.height * height,
                     child: _rotated(element, switch (element) {
-                      PageImageElement(:final path) => RawImage(
-                        image: images[path],
-                        fit: BoxFit.fill,
-                        filterQuality: FilterQuality.high,
-                      ),
+                      PageImageElement() => _image(element),
                       PageShapeElement() => _shape(element),
                       PageTextElement() => _text(element),
                       PageClockElement() => PageClockFace(
@@ -120,6 +116,53 @@ class PageCanvas extends StatelessWidget {
   static Widget _rotated(PageElement e, Widget child) => e.rot == 0
       ? child
       : Transform.rotate(angle: e.rot * math.pi / 180, child: child);
+
+  Widget _image(PageImageElement e) {
+    final image = RawImage(
+      image: images[e.path],
+      fit: BoxFit.fill,
+      filterQuality: FilterQuality.high,
+    );
+    final border = e.stroke != null && e.strokeWidth > 0;
+    if ((!border && e.shadow == null) || images[e.path] == null) return image;
+    // 도형과 같은 그림 도구를 쓴다: 그림자는 그림 뒤, 테두리는 그림 위.
+    PageShapeElement box({Color? fill, Color? stroke, PageShadow? shadow}) =>
+        PageShapeElement(
+          id: e.id,
+          rect: e.rect,
+          kind: PageShapeKind.rect,
+          fill: fill,
+          stroke: stroke,
+          strokeWidth: e.strokeWidth,
+          shadow: shadow,
+        );
+    final half = e.strokeWidth * fontScale / 2;
+    return Stack(
+      fit: StackFit.expand,
+      clipBehavior: Clip.none,
+      children: [
+        if (e.shadow != null)
+          CustomPaint(
+            painter: PageShapePainter(
+              box(fill: Colors.black, shadow: e.shadow),
+              fontScale,
+            ),
+          ),
+        image,
+        if (border)
+          // 도형 테두리는 상자 안쪽에 그려서, 가장자리 가운데에 오게 반 두께만큼 넓힌다.
+          Positioned.fill(
+            left: -half,
+            top: -half,
+            right: -half,
+            bottom: -half,
+            child: CustomPaint(
+              painter: PageShapePainter(box(stroke: e.stroke), fontScale),
+            ),
+          ),
+      ],
+    );
+  }
 
   /// 채우기 → 테두리, 그 위 안쪽 여백 안에 글(선·화살표는 글 없음).
   /// 특수 모양(말풍선 등)은 정의의 글 영역 안에 놓고, 꼬리처럼 상자 밖으로 나간 부분도 자르지 않는다.

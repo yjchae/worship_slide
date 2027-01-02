@@ -321,16 +321,51 @@ def _is_east_asian(text):
     )
 
 
-def _has_text_effect(rpr):
-    if rpr is None:
-        return False
-    effect = rpr.find(f"{_A}effectLst")
-    ln = rpr.find(f"{_A}ln")
-    return (
-        (effect is not None and len(effect) > 0)
-        or (ln is not None and ln.find(f"{_A}noFill") is None and len(ln) > 0)
-        or rpr.find(f"{_A}gradFill") is not None
-    )
+def _text_effects(ctx, nodes, size_scale):
+    """글자 꾸밈 → (앱 글자 서식 {outline·glow·text_shadow}, 못 옮긴 것 있음). 값은 빈칸으로 나눈 글(page_rich_text.dart pageTextShadows)."""
+    out, lost = {}, nodes[0] is not None and nodes[0].find(f"{_A}gradFill") is not None
+    pt = lambda v: _fmt(_int(v) / EMU_PER_PT * size_scale)
+    first = lambda tag: next((n.find(f"{_A}{tag}") for n in nodes if n is not None and n.find(f"{_A}{tag}") is not None), None)
+    ln = first("ln")
+    if ln is not None and ln.find(f"{_A}noFill") is None:
+        color = ctx.colors.first(ln.find(f"{_A}solidFill")) if ln.find(f"{_A}solidFill") is not None else None
+        if color is not None:
+            out["outline"] = f"{color[0]} {_fmt(color[1])} {pt(ln.get('w', 9525))}"
+        else:
+            lost = lost or len(ln) > 0
+    for node in first("effectLst") if first("effectLst") is not None else ():
+        kind, color = _local(node.tag), ctx.colors.first(node)
+        if kind == "glow" and color is not None:
+            if _int(node.get("rad")):  # 반지름 없는 번짐은 안 보인다
+                out["glow"] = f"{color[0]} {_fmt(color[1])} {pt(node.get('rad'))}"
+        elif kind == "outerShdw" and color is not None:
+            out["text_shadow"] = " ".join([color[0], _fmt(color[1]), pt(node.get("blurRad")), pt(node.get("dist")),
+                                           _fmt(_int(node.get("dir")) / 60000 % 360)])
+        else:
+            lost = True
+    return out, lost
+
+
+def _fmt(value):
+    return f"{value:.2f}".rstrip("0").rstrip(".")
+
+
+LINE_EM = 1.2  # PowerPoint 한 줄 높이 = 글자 크기 × 1.2. 글꼴과 상관없다(글에 맞춘 상자 높이로 확인: 맑은 고딕·Arial·나눔손글씨 모두 1.21)
+
+
+def _spacing(pnodes, tag):
+    """문단 간격 lnSpc·spcBef·spcAft → (비율, None) | (None, pt) | None."""
+    node = next((n.find(f"{_A}{tag}/*") for n in pnodes if n is not None and n.find(f"{_A}{tag}/*") is not None), None)
+    if node is None:
+        return None
+    value = _int(node.get("val"))
+    return (None, value / 100) if _local(node.tag) == "spcPts" else (value / 100000, None)
+
+
+def _line_pitch(space, size):
+    """줄 간격 (비율, pt, 줄 앞 간격 pt) → 크기 size 인 줄의 (줄 높이, 앞 간격) pt."""
+    ratio, points, before = space
+    return (points if points is not None else LINE_EM * ratio * size), before
 
 
 def _auto_number(kind, n):
@@ -353,13 +388,14 @@ def _auto_number(kind, n):
     return text + (")" if kind.endswith("ParenR") else "." if kind.endswith("Period") else "")
 
 
-def _read_text(ctx, el, font_scale, size_scale):
-    """도형 글 → (줄 목록 [(spans, list)], list = "bullet" | 감긴 줄 앞 빈칸 수(번호 줄, 음수 = 번호 없이 이어진 줄) | None, 첫 문단 정렬, 효과 있음). span = (글, 서식 dict)."""
+def _read_text(ctx, el, font_scale, size_scale, reduction=0):
+    """도형 글 → (줄 목록 [(spans, list, space)], space = (줄 간격 비율, 정한 pt, 줄 앞 간격 pt), list = "bullet" | 감긴 줄 앞 빈칸 수(번호 줄, 음수 = 번호 없이 이어진 줄) | None, 첫 문단 정렬, 효과 있음). span = (글, 서식 dict)."""
     body = el.find(f"{_P}txBody")
     if body is None:
         return [], "left", False
     style_ref = el.find(f"{_P}style/{_A}fontRef")
     lines, align, effect = [], None, False
+    after = None  # 앞 문단 뒤 간격(pt). 첫 문단 앞·마지막 문단 뒤 간격은 안 보인다
     counters = {}  # 자동 번호: 수준 → (모양, 시작 번호, 지금 번호)
     for para in body.findall(f"{_A}p"):
         ppr = para.find(f"{_A}pPr")
@@ -395,7 +431,8 @@ def _read_text(ctx, el, font_scale, size_scale):
                 continue
             rpr = item.find(f"{_A}rPr")
             nodes = [rpr, *defs]
-            effect = effect or _has_text_effect(rpr)
+            effects, lost = _text_effects(ctx, nodes, size_scale)
+            effect = effect or lost
             size = _int(_first_attr(nodes, "sz"), 1800) / 100 * font_scale * size_scale
             color = None
             for n in nodes:
@@ -435,8 +472,17 @@ def _read_text(ctx, el, font_scale, size_scale):
                 "strike": strike not in (None, "noStrike"),
                 "background": (ctx.colors.first(mark) or (None,))[0] if mark is not None else None,
                 "font": face or "",
+                "spacing": round(_int(_first_attr(nodes, "spc")) / 100 * size_scale, 2),
+                **effects,
             }))
         has_text = any(t.strip() for seg in segments for t, _ in seg)
+        ratio, points = _spacing(pnodes, "lnSpc") or (1, None)
+        ratio = max(ratio - reduction, 0.1) if ratio else None  # '넘치면 줄이기'가 줄인 줄 간격
+        points = points * size_scale if points is not None else None
+        biggest = max((a["size"] for seg in segments for _, a in seg), default=_int(_first_attr([para.find(f"{_A}endParaRPr"), *defs], "sz"), 1800) / 100 * font_scale * size_scale)
+        gap = lambda v: 0 if v is None else v[1] * size_scale if v[1] is not None else v[0] * LINE_EM * biggest
+        before = 0 if after is None else after + gap(_spacing(pnodes, "spcBef"))
+        after = gap(_spacing(pnodes, "spcAft"))
         if align is None and has_text:
             align = _ALIGN.get(_first_attr(pnodes, "algn"), "left")
         # 자동 번호는 PPT 에 보이던 숫자 그대로 글자로 넣는다 — 앱 번호 목록은 늘 1부터라 성경 절 번호(startAt)가 바뀐다.
@@ -464,7 +510,8 @@ def _read_text(ctx, el, font_scale, size_scale):
             segments[0].insert(0, (text + " " * gap, attrs))
         for i, seg in enumerate(segments):
             # 줄바꿈(<a:br>)으로 이어진 줄은 첫 줄만 목록 기호. 번호 줄이면 내어쓰기는 따라간다.
-            lines.append((seg, bullet if (i == 0 and has_text) else follow if any(t.strip() for t, _ in seg) else None))
+            lines.append((seg, bullet if (i == 0 and has_text) else follow if any(t.strip() for t, _ in seg) else None,
+                          (ratio, points, before if i == 0 else 0)))
     return lines, align or "left", effect
 
 
@@ -482,8 +529,8 @@ def _most_common(values):
 def _text_fields(lines, align):
     """줄 목록 → PageTextElement 글 칸(text·font_size·color·bold·align·font_family·rich)."""
     # _keep_words 를 안 거친 글(표 칸·특수 모양·줄바꿈 없는 상자)도 번호 문단의 이어진 줄은 번호 뒤에 맞춘다.
-    lines = [([(" " * -b, spans[0][1]), *spans], None) if isinstance(b, int) and b < 0 else (spans, b) for spans, b in lines]
-    runs = [(text, a) for spans, _ in lines for text, a in spans]
+    lines = [([(" " * -b, spans[0][1]), *spans], None, s) if isinstance(b, int) and b < 0 else (spans, b, s) for spans, b, s in lines]
+    runs = [(text, a) for spans, *_ in lines for text, a in spans]
     weighted = lambda key: _most_common((a[key], len(t)) for t, a in runs)
     clamp = lambda v: min(max(v, MIN_FONT), MAX_FONT)
     box = {
@@ -499,7 +546,9 @@ def _text_fields(lines, align):
             ops[-1]["insert"] += text
         else:
             ops.append({"insert": text, **({"attributes": attrs} if attrs else {})})
-    for spans, bullet in lines:
+    # 한 줄짜리 보통 글은 줄 높이를 안 싣는다(평문 그대로).
+    pitched = len(lines) > 1 or any(s[0] != 1 or s[1] is not None for *_, s in lines)
+    for spans, bullet, space in lines:
         for text, a in spans:
             attrs = {}
             if a["bold"] != box["bold"]:
@@ -515,10 +564,18 @@ def _text_fields(lines, align):
                 attrs["size"] = _fmt_size(clamp(a["size"]))
             if a["font"] and a["font"] != box["font"]:
                 attrs["font"] = a["font"]
+            if a.get("spacing"):
+                attrs["spacing"] = a["spacing"]
+            attrs.update({k: a[k] for k in ("outline", "glow", "text_shadow") if k in a})
             add(text, attrs)
-        add("\n", {"list": bullet} if bullet == "bullet" else {})
+        attrs = {"list": bullet} if bullet == "bullet" else {}
+        if pitched:
+            # 줄 높이(글자 크기의 배수). 앱 줄 높이는 상자 기본 크기와 그 줄 글자 중 큰 쪽에 곱해진다.
+            size = max((a["size"] for _, a in spans), default=box["size"])
+            attrs["line-height"] = round(sum(_line_pitch(space, size)) / max(size, box["size"]), 3)
+        add("\n", attrs)
     fields = {
-        "text": "\n".join("".join(t for t, _ in spans) for spans, _ in lines),
+        "text": "\n".join("".join(t for t, _ in spans) for spans, *_ in lines),
         "font_size": box["size"],
         "color": box["color"],
         "bold": box["bold"],
@@ -773,8 +830,9 @@ def _convert_sp(ctx, frame, el, tf, connector=False):
         raise _Drop("vertical_text")
     autofit = next((c for b in body_prs for c in b if _local(c.tag) in ("normAutofit", "spAutoFit", "noAutofit")), None)
     font_scale = _int(autofit.get("fontScale"), 100000) / 100000 if autofit is not None and _local(autofit.tag) == "normAutofit" else 1
-    lines, align, text_effect = _read_text(ctx, el, font_scale, frame.size_scale)
-    has_text = any(t.strip() for spans, _ in lines for t, _ in spans)
+    reduction = _int(autofit.get("lnSpcReduction")) / 100000 if autofit is not None and _local(autofit.tag) == "normAutofit" else 0
+    lines, align, text_effect = _read_text(ctx, el, font_scale, frame.size_scale, reduction)
+    has_text = any(t.strip() for spans, *_ in lines for t, _ in spans)
     fill, grad = _resolve_fill(ctx, el)
     line = _resolve_line(ctx, el, frame.size_scale)
     effect = _shape_effect(el, shadow_ok=True) or text_effect
@@ -797,7 +855,7 @@ def _convert_sp(ctx, frame, el, tf, connector=False):
             _, _, ew, eh = _xywh(xfrm)
             grow = _fit_grow(ctx, el, insets, ew, eh) if autofit is not None and _local(autofit.tag) == "spAutoFit" else 0
             room = tw * (1 + grow) / EMU_PER_PT * frame.size_scale
-            tight = any(_wrap_breaks(spans, room * 0.95) for spans, _ in lines)
+            tight = any(_wrap_breaks(spans, room * 0.95) for spans, *_ in lines)
             lines = _keep_words(lines, room)
             # 빠듯한 줄이 글자 폭 오차로 또 감기지 않게 조금 더 넓힌다(글 자리는 정렬 기준으로 그대로).
             grow = tw * (grow + (0.05 if tight else 0))
@@ -983,12 +1041,25 @@ def _convert_pic(ctx, frame, el, tf, out_dir, name):
     else:
         path.write_bytes(_without_orientation(part.blob))
     x, y, w, h = _apply(tf, *_xywh(xfrm))
-    ln = el.find(f"{_P}spPr/{_A}ln")
-    border = ln is not None and ln.find(f"{_A}noFill") is None and len(ln) > 0
+    try:
+        line = _resolve_line(ctx, el, frame.size_scale)
+        lost = line is not None and line[3] is not None  # 점선 테두리는 실선으로
+    except _Drop:  # 그라데이션·무늬 테두리는 버린다
+        line, lost = None, True
     image = {"type": "image", "id": _new_id(), "rect": frame.rect(x, y, w, h), "path": str(path)}
     if _rot(xfrm):
         image["rot"] = _rot(xfrm)
-    return [image], border or _shape_effect(el)
+    if line:
+        image.update(stroke=line[0][0], stroke_width=line[1])
+    shadow = _shadow(ctx, el, frame.size_scale)
+    if shadow:
+        # 앱은 네모 그림자만 그린다 — 비치는 그림(오려 낸 사진·로고)은 네모 얼룩이 되니 버리고 센다.
+        with Image.open(path) as file:
+            if "A" in file.getbands() or "transparency" in file.info:
+                lost = True
+            else:
+                image["shadow"] = shadow
+    return [image], lost or _shape_effect(el, shadow_ok=True)
 
 
 # ── 표 ────────────────────────────────────────────────────────────────
@@ -1095,8 +1166,9 @@ def _cell_sp(tc, tc_pr, tbl_pr, style, parts):
 _embedded = []  # 이번 PPT 에 심은 글꼴(_embedded_fonts 결과)
 
 
-def _embedded_face(family, bold):
-    paths = [(f["path"], f["index"]) for f in _embedded if f["family"] == family]
+def _font_file(family, bold):
+    """그 글꼴의 (경로, TTC 번호) — 이 PC 에 깔린 것, 없으면 PPT 에 심은 것. 둘 다 없으면 None."""
+    paths = installed_fonts().get(family) or [(f["path"], f["index"]) for f in _embedded if f["family"] == family]
     return paths[-1 if bold else 0] if paths else None
 
 
@@ -1105,12 +1177,13 @@ def _char_em(ch, family, bold):
     """글자 폭(em) — 이 PC 에 깔린 그 글꼴로, 없으면 앱에 실린 Pretendard 로 잰다."""
     import ppt_tool  # 늦은 import — ppt_tool 이 이 모듈을 부른다
 
-    own = family == "Pretendard"
-    path, face = (not own and (installed_fonts().get(family) or _embedded_face(family, bold))) or (
+    path, face = (family != "Pretendard" and _font_file(family, bold)) or (
         ppt_tool._get_font_path(f"Pretendard-{'Bold' if bold else 'Regular'}.ttf"), None)
-    width = _measure_font(path, face or 0).getlength(ch) / 100
-    if _is_east_asian(ch):  # 없는 글꼴은 대개 맑은 고딕·나눔고딕(0.92~0.94em). 한글이 없는 글꼴이 준 빈칸 폭도 막는다
-        width = max(width, 0.94 if face is None and not own else 0.86)
+    font = _measure_font(path, face or 0)
+    width = font.getlength(ch) / 100
+    # 없는 글꼴은 대개 맑은 고딕·나눔고딕(0.92~0.94em). 그 글꼴에 한글이 없으면 준 폭은 '없는 글자' 네모의 것이다.
+    if _is_east_asian(ch) and (face is None and family != "Pretendard" or bytes(font.getmask(ch)) == bytes(font.getmask("\uffff"))):
+        width = max(width, 0.94)
     return width
 
 
@@ -1128,7 +1201,7 @@ def _wrap_breaks(spans, room, rest=None):
     room -= 0.01  # 폭이 딱 맞으면 넘긴다(LibreOffice 와 같게)
     breaks, used, word, start = [], 0, 0, 0  # used = 이 줄에 확정된 폭, word = 아직 안 끝난 낱말 폭, start = 그 낱말 첫 글자
     for i, (ch, attrs) in enumerate((ch, attrs) for text, attrs in spans for ch in text):
-        width = _char_em(ch, attrs["font"], attrs["bold"]) * attrs["size"]
+        width = _char_em(ch, attrs["font"], attrs["bold"]) * attrs["size"] + attrs.get("spacing", 0)
         if ch.isspace():
             used, word, start = used + word + width, 0, i + 1
             continue
@@ -1164,7 +1237,7 @@ def _keep_words(lines, room):
     목록 줄은 내어쓰기가 풀리므로, 영문만 있는 줄은 Flutter 도 낱말째 넘기므로 그대로 둔다.
     번호 줄은 영문도 나누고, 감긴 줄 앞에 빈칸을 넣어 번호 뒤에 맞춘다(내어쓰기)."""
     out = []
-    for spans, bullet in lines:
+    for spans, bullet, space in lines:
         text = "".join(t for t, _ in spans)
         number = isinstance(bullet, int)
         if number:
@@ -1183,7 +1256,7 @@ def _keep_words(lines, room):
                 part[-1] = (part[-1][0].rstrip(), part[-1][1])
             if number and (a or bullet < 0):
                 part.insert(0, pad)
-            out.append((part, None if number else bullet))
+            out.append((part, None if number else bullet, (*space[:2], 0) if a else space))  # 문단 앞 간격은 첫 줄만
     return out
 
 
@@ -1200,20 +1273,15 @@ def _fit_grow(ctx, el, insets, w, h):
 
 def _cell_height(ctx, sp, tc_pr, width):
     """칸 글이 다 들어가는 높이(EMU). PowerPoint 는 행이 모자라면 이만큼 늘려 그린다.
-    ponytail: 줄 높이는 1.2 고정, 이 PC 에 없는 글꼴은 Pretendard 폭 — 낱말이 칸 끝에 아슬아슬하면 한 줄 어긋날 수 있다."""
+    ponytail: 이 PC 에 없는 글꼴은 Pretendard 폭 — 낱말이 칸 끝에 아슬아슬하면 한 줄 어긋날 수 있다."""
     lines, _, _ = _read_text(ctx, sp, 1, 1)
     defaults = [level.find(f"{_A}defRPr") for level in ctx.level_styles(sp, 0)]
     empty = _int(_first_attr([*sp.iter(f"{_A}endParaRPr"), *defaults], "sz"), 1800) / 100
     room = (width - _int(tc_pr.get("marL"), DEFAULT_INSETS[0]) - _int(tc_pr.get("marR"), DEFAULT_INSETS[2])) / EMU_PER_PT
-    # 줄마다 그 문단의 줄 간격(직접 정한 것만) — _read_text 는 문단을 <a:br> 마다 한 줄로 나눈다.
-    spacing = [para.find(f"{_A}pPr/{_A}lnSpc/*") for para in sp.iter(f"{_A}p") for _ in range(1 + len(para.findall(f"{_A}br")))]
     text = 0
-    for (spans, bullet), space in zip(lines, spacing):
-        height = max((a["size"] for _, a in spans), default=empty) * 1.2
-        if space is not None:
-            value = _int(space.get("val"))
-            height = value / 100 if _local(space.tag) == "spcPts" else height * value / 100000
-        text += height * _wrapped_lines(spans, bullet, room)
+    for spans, bullet, space in lines:
+        pitch, before = _line_pitch(space, max((a["size"] for _, a in spans), default=empty))
+        text += before + pitch * _wrapped_lines(spans, bullet, room)
     return text * EMU_PER_PT + _int(tc_pr.get("marT"), DEFAULT_INSETS[1]) + _int(tc_pr.get("marB"), DEFAULT_INSETS[3])
 
 
@@ -1226,7 +1294,7 @@ def _cell_json(ctx, frame, sp, tc_pr):
     """임시 칸 도형 → (칸 JSON 의 채우기·글 칸, 효과 빠짐 여부). 못 바꾸면 _Drop."""
     fill, grad = _resolve_fill(ctx, sp)
     lines, align, effect = _read_text(ctx, sp, 1, frame.size_scale)
-    blank = not any(t.strip() for spans, _ in lines for t, _ in spans)
+    blank = not any(t.strip() for spans, *_ in lines for t, _ in spans)
     if blank:  # 빈 칸도 나중에 쓸 글 서식을 싣는다 — 글자 하나를 넣어 읽고 글만 비운다
         body = sp.find(f"{_P}txBody")
         style = next(body.iter(f"{_A}rPr", f"{_A}endParaRPr"), None)
@@ -2029,9 +2097,9 @@ def _font_dirs():
     return [Path("/usr/share/fonts"), Path("/usr/local/share/fonts"), home / ".fonts", home / ".local/share/fonts"]
 
 
-def _font_names(f):
-    """TTF/OTF/TTC 파일(바이너리 열기) → {family 이름(name ID 1·4·16, 모든 언어): 글꼴 번호(TTC 안 몇 번째, 아니면 0)}.
-    파일 전체가 아니라 머리·표 목록·name 표만 읽는다(Windows 는 글꼴 폴더가 수백 MB 이고 읽는 파일마다 백신이 검사한다)."""
+def _font_faces(f):
+    """TTF/OTF/TTC 파일(바이너리 열기) → [(이름 목록(name ID 1·4·16, 모든 언어), 글꼴 번호(TTC 안 몇 번째, 아니면 0), 굵기, 기울임)].
+    파일 전체가 아니라 머리·표 목록·name·OS/2 표만 읽는다(Windows 는 글꼴 폴더가 수백 MB 이고 읽는 파일마다 백신이 검사한다)."""
     def read(offset, length):
         f.seek(offset)
         data = f.read(length)
@@ -2043,15 +2111,25 @@ def _font_names(f):
     if read(0, 4) == b"ttcf":
         count = struct.unpack(">I", read(8, 4))[0]
         offsets = list(struct.unpack(f">{count}I", read(12, 4 * count)))
-    names = {}
+    faces = []
     for face, base in enumerate(offsets):
         num = struct.unpack(">H", read(base + 4, 2))[0]
         directory = read(base + 12, 16 * num)
+        names, weight, italic = [], 400, False
         for i in range(num):
             rec = 16 * i
-            if directory[rec:rec + 4] != b"name":
-                continue
+            tag = directory[rec:rec + 4]
             table, size = struct.unpack(">II", directory[rec + 8:rec + 16])
+            if tag == b"OS/2" and size >= 64:
+                data = read(table, 64)
+                selection = struct.unpack(">H", data[62:64])[0]
+                weight = struct.unpack(">H", data[4:6])[0] or 400
+                weight = weight * 100 if weight < 10 else weight
+                if selection & 0x20:  # 굵게 표시가 있으면 굵기 값이 400 이어도 굵은 글꼴
+                    weight = max(weight, 700)
+                italic = bool(selection & 0x01)
+            if tag != b"name":
+                continue
             data = read(table, size)
             _, count, strings = struct.unpack(">HHH", data[:6])
             for j in range(count):
@@ -2060,16 +2138,24 @@ def _font_names(f):
                     continue
                 raw = data[strings + off:strings + off + length]
                 if platform in (0, 3):
-                    names.setdefault(raw.decode("utf-16-be", "ignore").strip(), face)
+                    names.append(raw.decode("utf-16-be", "ignore").strip())
                 elif platform == 1 and enc == 0:
-                    names.setdefault(raw.decode("mac_roman", "ignore").strip(), face)
-    names.pop("", None)
-    return names
+                    names.append(raw.decode("mac_roman", "ignore").strip())
+        faces.append((list(dict.fromkeys(n for n in names if n)), face, weight, italic))
+    return faces
+
+
+def _pick_faces(faces):
+    """한 이름의 글꼴 파일들 [(경로, 번호, 굵기, 기울임)] → [보통(경로, 번호), 굵게(있을 때)]. 기울임은 앱이 기울여 그린다.
+    규칙은 font_library.dart pickFontFaces 와 같다."""
+    regular = min(faces, key=lambda f: (f[3], abs(f[2] - 400)))
+    bold = min((f for f in faces if not f[3] and f[2] >= 600), key=lambda f: abs(f[2] - 700), default=None)
+    return [regular[:2]] + ([bold[:2]] if bold and bold[:2] != regular[:2] else [])
 
 
 @functools.lru_cache(maxsize=None)
 def installed_fonts():
-    """이 PC 에 깔린 글꼴 {이름(한글·영문 모두): (파일 경로, TTC 안 번호)}. 처음 찾은 파일이 이긴다."""
+    """이 PC 에 깔린 글꼴 {이름(한글·영문 모두): [보통(파일 경로, TTC 안 번호), 굵게(있을 때)]}."""
     found = {}
     for folder in _font_dirs():
         if not folder.is_dir():
@@ -2080,12 +2166,13 @@ def installed_fonts():
                     path = Path(root, file)
                     try:
                         with open(path, "rb") as f:
-                            names = _font_names(f)
-                        for name, face in names.items():
-                            found.setdefault(name, (str(path), face))
+                            faces = _font_faces(f)
+                        for names, *face in faces:
+                            for name in names:
+                                found.setdefault(name, []).append((str(path), *face))
                     except (OSError, struct.error, ValueError):
                         pass
-    return found
+    return {name: _pick_faces(faces) for name, faces in found.items()}
 
 
 def _embedded_fonts(pptx_path):
@@ -2322,7 +2409,7 @@ def layout_presentation(pptx_path, out_dir, to_pdf=None, source_name=None, sourc
         "fonts_missing": sorted(used - APP_FONTS - installed.keys() - {f["family"] for f in embedded}),
         # 앱 목록엔 없지만 이 PC 에 깔렸거나 PPT 에 심은 글꼴 — 앱이 이 파일을 읽어 그 이름으로 올린다(복사하지 않는다).
         "fonts_installed": [
-            {"family": f, "path": installed[f][0], "index": installed[f][1]}
-            for f in sorted(used - APP_FONTS) if f in installed
+            {"family": f, "path": path, "index": index}
+            for f in sorted(used - APP_FONTS) for path, index in installed.get(f, ())
         ] + embedded,
     }
